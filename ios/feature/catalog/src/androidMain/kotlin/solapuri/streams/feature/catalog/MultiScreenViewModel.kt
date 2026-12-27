@@ -1,0 +1,211 @@
+package solapuri.streams.feature.catalog
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import solapuri.streams.core.data.AppGraph
+import solapuri.streams.core.data.StreamsGraph
+import solapuri.streams.core.data.userMessage
+import solapuri.streams.core.model.CategoryIds
+import solapuri.streams.core.model.Channel
+import solapuri.streams.core.model.ContentKind
+import solapuri.streams.core.model.PlaybackRequest
+import solapuri.streams.core.player.StreamsPlayers
+
+/**
+ * Multi-screen: 2–4 live channels at once. Each window has its own player. Only the selected window has sound
+ * and audio focus, so the players do not pause each other. Shared by the phone and TV apps.
+ */
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+actual class MultiScreenViewModel actual constructor(graph: StreamsGraph) : ViewModel() {
+    private val graph: AppGraph = graph as AppGraph
+
+    private val players = arrayOfNulls<ExoPlayer>(MAX_SLOTS)
+    private val loadJobs = arrayOfNulls<Job>(MAX_SLOTS)
+    private val _state = MutableStateFlow(MultiScreenState())
+    actual val state: StateFlow<MultiScreenState> = _state.asStateFlow()
+
+    private val playlist = graph.playlists.activePlaylist
+    private val playlistId = playlist.map { it?.id }.distinctUntilChanged()
+
+    init {
+        viewModelScope.launch {
+            playlist.collect { p -> _state.update { it.copy(maxConnections = p?.maxConnections) } }
+        }
+        // A different playlist invalidates every window.
+        viewModelScope.launch {
+            var first = true
+            playlistId.collect {
+                if (!first) (0 until MAX_SLOTS).forEach(::clear)
+                first = false
+            }
+        }
+    }
+
+    /** The player for a window, or null while the window is empty. */
+    fun player(slot: Int): Player? = players[slot]
+
+    actual fun setSlotCount(count: Int) {
+        val n = count.coerceIn(2, MAX_SLOTS)
+        (n until MAX_SLOTS).forEach(::clear)
+        _state.update { s -> s.copy(slotCount = n, audioSlot = if (s.audioSlot >= n) 0 else s.audioSlot) }
+        applyAudio()
+    }
+
+    /** Gives the sound (and audio focus) to [slot]. */
+    actual fun selectAudio(slot: Int) {
+        _state.update { it.copy(audioSlot = slot) }
+        applyAudio()
+    }
+
+    actual fun assign(slot: Int, channel: Channel) {
+        loadJobs[slot]?.cancel()
+        // Created before the state changes, so the screen can attach the video surface straight away.
+        val player = players[slot] ?: StreamsPlayers.create(graph.appContext, handleAudioFocus = false).also {
+            it.addListener(SlotListener(slot))
+            players[slot] = it
+        }
+        player.stop()
+        _state.update { it.withSlot(slot, MultiSlot(channel = channel, loading = true)) }
+        loadJobs[slot] = viewModelScope.launch {
+            try {
+                val item = graph.playback.resolve(PlaybackRequest(channel.playlistId, ContentKind.LIVE, channel.id))
+                player.setMediaItem(StreamsPlayers.mediaItem(item))
+                player.prepare()
+                player.playWhenReady = true
+                if (_state.value.activeStreams == 1) _state.update { it.copy(audioSlot = slot) } // first channel gets the sound
+                applyAudio()
+                runCatching { graph.playback.saveProgress(item, 0, 0) } // "Recently watched"
+            } catch (e: Exception) {
+                _state.update { it.withSlot(slot, MultiSlot(channel = channel, error = e.userMessage())) }
+            }
+        }
+    }
+
+    actual fun retry(slot: Int) {
+        _state.value.slots[slot].channel?.let { assign(slot, it) }
+    }
+
+    actual fun clear(slot: Int) {
+        loadJobs[slot]?.cancel()
+        players[slot]?.let {
+            it.stop()
+            it.clearMediaItems()
+        }
+        _state.update { it.withSlot(slot, MultiSlot()) }
+    }
+
+    /**
+     * Stops every stream while the screen is not visible: this closes the provider connections (pausing live TV
+     * would keep them open and fall behind live). The channels stay assigned; [resumeAll] reconnects.
+     */
+    actual fun pauseAll() = players.forEach { it?.stop() }
+
+    actual fun resumeAll() = players.forEachIndexed { i, p ->
+        if (p != null && p.mediaItemCount > 0 && p.playbackState == Player.STATE_IDLE) {
+            // Show the spinner while reconnecting rather than a black window.
+            _state.update { s -> s.withSlot(i, s.slots[i].copy(loading = true, error = null)) }
+            p.prepare()
+            p.play()
+        }
+    }
+
+    private fun applyAudio() {
+        val audio = _state.value.audioSlot
+        players.forEachIndexed { i, p ->
+            p ?: return@forEachIndexed
+            p.volume = if (i == audio) 1f else 0f
+            p.setAudioAttributes(StreamsPlayers.audioAttributes, i == audio)
+        }
+    }
+
+    private inner class SlotListener(private val slot: Int) : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                _state.update { s -> s.withSlot(slot, s.slots[slot].copy(loading = false, error = null)) }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val message = StreamsPlayers.describe(error)
+            _state.update { s -> s.withSlot(slot, s.slots[slot].copy(loading = false, error = message)) }
+        }
+    }
+
+    // ---- Channel picker ----
+
+    actual val includeLocked: StateFlow<Boolean> = graph.parental.includeLocked.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val lockedLive = playlistId.flatMapLatest { pid ->
+        if (pid == null) flowOf(emptySet()) else graph.parental.lockedKeys(pid)
+    }.map { keys -> keys.filter { it.startsWith("LIVE:") }.map { it.substringAfter(':') }.toSet() }
+
+    /** All, Favourites, then live categories; locked categories are left out until the PIN is entered. */
+    actual val pickerCategories: StateFlow<List<CategoryItem>> = combine(
+        playlistId.flatMapLatest { pid -> if (pid == null) flowOf(emptyList()) else graph.catalog.categories(pid, ContentKind.LIVE) },
+        lockedLive,
+        includeLocked,
+    ) { list, locked, include ->
+        listOf(CategoryItem(CategoryIds.ALL, "All"), CategoryItem(CategoryIds.FAVORITES, "Favourites")) +
+            list.filter { include || it.id !in locked }.map { CategoryItem(it.id, it.name) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val pickerCategory = MutableStateFlow(CategoryIds.ALL)
+    actual val selectedPickerCategory: StateFlow<String> = pickerCategory.asStateFlow()
+    private val pickerQuery = MutableStateFlow("")
+    actual val query: StateFlow<String> = pickerQuery.asStateFlow()
+
+    actual val pickerChannels: StateFlow<List<Channel>> = combine(
+        playlistId,
+        pickerCategory,
+        pickerQuery.debounce(250),
+        includeLocked,
+    ) { pid, cat, q, include -> PickerParams(pid, cat, q.trim(), include) }
+        .mapLatest { p ->
+            when {
+                p.pid == null -> emptyList()
+                p.query.length >= 2 -> graph.catalog.search(p.pid, p.query, p.include, limit = 200).channels
+                else -> graph.catalog.guideChannels(p.pid, p.category, p.include, limit = 500)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    actual fun selectPickerCategory(id: String) {
+        pickerCategory.value = id
+    }
+
+    actual fun setQuery(text: String) {
+        pickerQuery.value = text
+    }
+
+    private data class PickerParams(val pid: Long?, val category: String, val query: String, val include: Boolean)
+
+    override fun onCleared() {
+        players.forEach { it?.release() }
+        players.fill(null)
+        super.onCleared()
+    }
+
+    companion object {
+        const val MAX_SLOTS = MULTI_MAX_SLOTS
+    }
+}

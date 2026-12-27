@@ -1,0 +1,308 @@
+@font-face {
+  font-family: 'Onest';
+  src: url('./fonts/Onest-wght.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg: #121115;
+  --surface: #1A191E;
+  --raised: #232228;
+  --raised2: #2D2C33;
+  --divider: #2B2A31;
+  --text: #F1EFF4;
+  --text2: #ABA7B4;
+  --text3: #75717F;
+  --primary: #A48FD8;
+  --primary-pressed: #9480CC;
+  --accent-text: #C3B4EA;
+  --on-primary: #17131F;
+  --live: #E5484D;
+  --success: #4CB782;
+  --warning: #E2A545;
+  --focus: #C3B4EA;
+  --selected-bg: rgba(164, 143, 216, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Onest', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Samsung AVPlay draws video on a hardware layer under the page: keep the page see-through while it plays. */
+html[data-avplay="true"],
+html[data-avplay="true"] body,
+html[data-avplay="true"] #root {
+  background: transparent !important;
+}
+
+button,
+input {
+  font-family: inherit;
+  color: inherit;
+  outline: none;
+}
+
+.tv-focusable {
+  /* Samsung: transform-only transition keeps focus moves light on 2018-2020 Tizen TVs with 100k+ channel lists. */
+  transition: transform 80ms ease-out;
+  cursor: pointer;
+}
+
+.tv-focusable:focus,
+.tv-focusable.is-focused {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.tv-row-focus:focus,
+.tv-row-focus.is-focused {
+  background: var(--primary) !important;
+  color: var(--on-primary) !important;
+  box-shadow: 0 0 0 2px var(--focus);
+  transform: scale(1.015);
+}
+
+.tv-row-focus:focus .tv-row-dim,
+.tv-row-focus.is-focused .tv-row-dim {
+  color: var(--on-primary) !important;
+  opacity: 0.78;
+}
+
+.tv-poster-focus:focus,
+.tv-poster-focus.is-focused {
+  box-shadow: none !important;
+}
+
+.tv-poster-focus:focus .tv-poster-box,
+.tv-poster-focus.is-focused .tv-poster-box {
+  box-shadow: 0 0 0 2.5px var(--focus);
+  transform: scale(1.045);
+}
+
+.tv-pill-focus:focus,
+.tv-pill-focus.is-focused {
+  background: var(--primary) !important;
+  color: var(--on-primary) !important;
+  box-shadow: 0 0 0 2.5px var(--focus);
+}
+
+/* Android TV ActionButton (CircleShape 42px circular icon button that expands to reveal its label ONLY when focused or active) */
+.tv-action-btn {
+  height: 42px;
+  min-width: 42px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.52);
+  color: var(--text);
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), padding 160ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.tv-action-btn .tv-action-label {
+  display: none;
+}
+
+.tv-action-btn[data-active="true"] {
+  background: rgba(164, 143, 216, 0.22);
+  color: var(--accent-text);
+  box-shadow: 0 0 0 1.5px var(--focus);
+  padding: 0 16px;
+  gap: 8px;
+}
+
+.tv-action-btn[data-active="true"] .tv-action-label {
+  display: inline;
+}
+
+.tv-action-btn:focus,
+.tv-action-btn.is-focused {
+  background: var(--primary) !important;
+  color: var(--on-primary) !important;
+  box-shadow: 0 0 0 2px var(--focus) !important;
+  transform: scale(1.04);
+  padding: 0 16px;
+  gap: 8px;
+}
+
+.tv-action-btn:focus .tv-action-label,
+.tv-action-btn.is-focused .tv-action-label {
+  display: inline;
+}
+
+.tv-focusable:hover:not(:focus):not(.is-focused) {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Start animation (BrandIntro): logo, name, tagline and a filling accent line, then a smooth exit. */
+.brand-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 44%, rgba(164, 143, 216, 0.22) 0%, rgba(164, 143, 216, 0) 62%), var(--bg);
+  transition: opacity 380ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.brand-intro--backdrop {
+  opacity: 0;
+}
+
+.brand-intro__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0 32px;
+  transition: opacity 700ms cubic-bezier(0.4, 0, 0.2, 1), transform 700ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.brand-intro--exit .brand-intro__content,
+.brand-intro--backdrop .brand-intro__content {
+  opacity: 0;
+  transform: translateY(-24px) scale(1.06);
+}
+
+.brand-intro__logo {
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  animation: intro-logo 800ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.brand-intro__name {
+  margin-top: 28px;
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--text);
+  animation: intro-rise 750ms cubic-bezier(0.4, 0, 0.2, 1) 350ms both;
+}
+
+.brand-intro__tagline {
+  margin-top: 10px;
+  font-size: 18px;
+  color: var(--accent-text);
+  animation: intro-rise-small 750ms cubic-bezier(0.4, 0, 0.2, 1) 700ms both;
+}
+
+.brand-intro__track {
+  margin-top: 34px;
+  width: 200px;
+  height: 3px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: rgba(241, 239, 244, 0.1);
+  animation: intro-fade 750ms cubic-bezier(0.4, 0, 0.2, 1) 700ms both;
+}
+
+.brand-intro__fill {
+  width: 100%;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left center;
+  animation: intro-fill var(--intro-fill-ms, 3400ms) linear 900ms both;
+}
+
+@keyframes intro-logo {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes intro-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes intro-rise-small {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes intro-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes intro-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3.5px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--primary);
+  animation: spin 0.8s linear infinite;
+}

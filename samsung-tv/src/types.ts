@@ -1,0 +1,245 @@
+export type PlaylistKind = 'xtream' | 'm3u' | 'stalker';
+
+export interface Playlist {
+  id: string;
+  name: string;
+  kind: PlaylistKind;
+  serverUrl: string;
+  username?: string;
+  password?: string;
+  mac?: string;
+  allowedFormats?: string[];
+  preferredFormat?: 'ts' | 'm3u8';
+  includeLive?: boolean;
+  includeVod?: boolean;
+  customEpgUrl?: string;
+  updateIntervalHours?: number;
+  updateOnStart?: boolean;
+  disabled?: boolean;
+  expiresAt?: string;
+  maxConnections?: string;
+  activeConnections?: string;
+  updatedAt: number;
+  channelCount: number;
+  movieCount?: number;
+  seriesCount?: number;
+  epgUpdatedAt?: number;
+}
+
+export interface Group {
+  id: string;
+  playlistId: string;
+  name: string;
+  order: number;
+}
+
+export interface VodGroup {
+  id: string;
+  playlistId: string;
+  kind: 'movie' | 'series';
+  name: string;
+  order: number;
+}
+
+export interface Channel {
+  id: string;
+  playlistId: string;
+  groupId: string;
+  number: number;
+  name: string;
+  logo?: string;
+  streamUrl: string;
+  epgId?: string;
+}
+
+export interface Movie {
+  id: string;
+  streamId: string;
+  playlistId: string;
+  groupId: string;
+  name: string;
+  poster?: string;
+  rating?: string;
+  year?: string;
+  ext?: string;
+  streamUrl: string;
+  added?: number;
+}
+
+export interface MovieDetails {
+  movie: Movie;
+  plot?: string;
+  genre?: string;
+  director?: string;
+  cast?: string;
+  backdrop?: string;
+  durationSecs?: number;
+  releaseDate?: string;
+}
+
+export interface Series {
+  id: string;
+  seriesId: string;
+  playlistId: string;
+  groupId: string;
+  name: string;
+  cover?: string;
+  rating?: string;
+  genre?: string;
+  plot?: string;
+  releaseDate?: string;
+}
+
+export interface Episode {
+  id: string;
+  episodeId: string;
+  seriesId: string;
+  playlistId: string;
+  season: number;
+  number: number;
+  title: string;
+  image?: string;
+  ext?: string;
+  durationSecs?: number;
+  plot?: string;
+  streamUrl: string;
+}
+
+export interface SeriesDetails {
+  series: Series;
+  plot?: string;
+  genre?: string;
+  backdrop?: string;
+  seasons: number[];
+  episodes: Episode[];
+}
+
+export interface Programme {
+  id: string;
+  playlistId: string;
+  channelEpgId: string;
+  startMs: number;
+  stopMs: number;
+  title: string;
+  description?: string;
+}
+
+export interface NowNextEpg {
+  now?: Programme;
+  next?: Programme;
+}
+
+export interface WatchProgress {
+  id: string;
+  kind: 'movie' | 'episode';
+  playlistId: string;
+  title: string;
+  positionMs: number;
+  durationMs: number;
+  updatedAt: number;
+  seriesId?: string;
+  season?: number;
+  number?: number;
+}
+
+export interface VodPlaybackRequest {
+  kind: 'movie' | 'episode';
+  id: string;
+  playlistId: string;
+  title: string;
+  subtitle?: string;
+  streamUrl: string;
+  startPositionMs?: number;
+  seriesId?: string;
+  season?: number;
+  number?: number;
+  allEpisodes?: Episode[];
+}
+
+export type ScreenTab = 'search' | 'live' | 'movies' | 'shows' | 'mylist' | 'settings';
+
+export type DisplayMode =
+  | 'normal'
+  | 'full'
+  | 'zoom'
+  | 'zoom235'
+  | 'reduced'
+  | 'r43'
+  | 'r169'
+  | 'r235';
+export type GuideSortMode = 'playlist' | 'name' | 'number';
+export type GroupSortMode = 'default' | 'playlist' | 'name' | 'manual';
+export type CornerClockPos = '' | 'top_right' | 'top_left' | 'bottom_right' | 'bottom_left';
+export type FontSizeOption = 'small' | 'normal' | 'medium' | 'large' | 'xlarge';
+export type BufferSizeOption = 'none' | 'small' | 'normal' | 'large' | 'very_large';
+
+export interface PlaylistGroupCustomization {
+  hiddenLiveIds: string[];
+  hiddenMovieIds: string[];
+  hiddenSeriesIds: string[];
+  liveSort: GroupSortMode;
+  movieSort: GroupSortMode;
+  seriesSort: GroupSortMode;
+  liveOrder: string[];
+  movieOrder: string[];
+  seriesOrder: string[];
+}
+
+export interface AppSettings {
+  activePlaylistId: string | null;
+  lastChannelId: string | null;
+  displayMode: DisplayMode;
+  aspectVod: DisplayMode;
+  aspectItems: Record<string, DisplayMode>;
+  audioDelayMs: number;
+  menuHidden: string[];
+  autoPlayLastChannel: boolean;
+  showNextEpisodePrompt: boolean;
+  confirmExit: boolean;
+  userAgent: string;
+  sleepMinutes: number;
+  guideSort: GuideSortMode;
+  guideShowPreview: boolean;
+  guideNamesEditor: boolean;
+  guideShowNumbers: boolean;
+  guideShowNames: boolean;
+  guideTwoLineNames: boolean;
+  guideHighlightChannel: boolean;
+  guideTwoLineTitles: boolean;
+  guideHighlightNow: boolean;
+  guideProgressOnly: boolean;
+  guideDimPast: boolean;
+  guideShowNowLine: boolean;
+  listShowPrograms: boolean;
+  listAutoplay: boolean;
+  listStay: boolean;
+  infoCard: boolean;
+  infoOnSwitch: boolean;
+  infoGroup: boolean;
+  infoShowClock: boolean;
+  infoProgramText: boolean;
+  infoTextOnSwitchOnly: boolean;
+  infoShowNext: boolean;
+  infoMedia: boolean;
+  infoResolutionLabels: boolean;
+  blackOnSwitch: boolean;
+  recentCount: number;
+  panelsTimeoutSec: number;
+  cornerClock: CornerClockPos;
+  groupSortDefault: 'playlist' | 'name';
+  showFavoritesGroup: boolean;
+  showAllGroup: boolean;
+  showRecentGroup: boolean;
+  fontSize: FontSizeOption;
+  themeBackground: string;
+  themeAccent: string;
+  selectionWhite: boolean;
+  uiOpacity: number;
+  bufferSize: BufferSizeOption;
+  vodSkipSecs: number;
+  epgUpdateHours: number;
+  epgUpdateOnStart: boolean;
+  searchShowHistory: boolean;
+  searchFavoritesFirst: boolean;
+  searchStay: boolean;
+}

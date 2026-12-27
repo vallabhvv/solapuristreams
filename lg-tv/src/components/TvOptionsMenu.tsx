@@ -1,0 +1,147 @@
+import { useEffect, useRef } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { isOkHeld, isOkKey } from '../services/heldOk';
+import { moveFocusInList } from '../services/spatialNav';
+
+export interface TvMenuItem {
+  id: string;
+  label: string;
+  icon?: LucideIcon;
+  danger?: boolean;
+  onClick: () => void;
+}
+
+interface Props {
+  title: string;
+  subtitle?: string;
+  items: TvMenuItem[];
+  onDismiss: () => void;
+}
+
+/**
+ * Exact Android TV long-press context popup menu (TvOptionsMenu.kt):
+ * 264px compact card with title, subtitle, hairline divider, and 40px focusable rows.
+ */
+export function TvOptionsMenu({ title, subtitle, items, onDismiss }: Props) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  // Opened by a held OK: that OK (and its repeats) never chooses a row; the next press does.
+  const blockOkRef = useRef(isOkHeld());
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const first = cardRef.current?.querySelector<HTMLElement>('.tv-focusable');
+      first?.focus();
+    }, 35);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (isOkKey(e)) blockOkRef.current = false;
+    };
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
+  }, []);
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 65,
+        background: 'rgba(0, 0, 0, 0.35)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onDismiss();
+      }}
+    >
+      <div
+        ref={cardRef}
+        tabIndex={-1}
+        aria-label={title}
+        onKeyDown={(e) => {
+          if (e.keyCode === 461 || e.keyCode === 27 || e.keyCode === 8 || e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onDismiss();
+            return;
+          }
+          if (e.keyCode === 40 || e.keyCode === 38) {
+            e.preventDefault();
+            e.stopPropagation();
+            moveFocusInList(cardRef.current, e.keyCode === 40 ? 'DOWN' : 'UP');
+            return;
+          }
+          if (e.keyCode === 37 || e.keyCode === 39) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          if (isOkKey(e) && (blockOkRef.current || e.repeat)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        style={{
+          width: 280,
+          maxHeight: 380,
+          borderRadius: 10,
+          background: 'var(--surface)',
+          border: '1px solid var(--divider)',
+          boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
+          padding: '6px 0',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ padding: '4px 14px 2px', fontSize: 14, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {title}
+        </div>
+        {subtitle && (
+          <div style={{ padding: '0 14px', fontSize: 12, color: 'var(--text3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {subtitle}
+          </div>
+        )}
+        <div style={{ margin: '6px 0 4px', height: 1, background: 'rgba(255,255,255,0.08)' }} />
+        <div className="no-scrollbar" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '0 6px' }}>
+          {items.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onDismiss();
+                  item.onClick();
+                }}
+                className="tv-focusable tv-row-focus"
+                style={{
+                  width: '100%',
+                  height: 40,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: 'transparent',
+                  color: item.danger ? 'var(--live)' : 'var(--text)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  fontSize: 14,
+                  fontWeight: 500,
+                  textAlign: 'left',
+                  flexShrink: 0,
+                }}
+              >
+                {Icon && <Icon size={16} style={{ flexShrink: 0 }} />}
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

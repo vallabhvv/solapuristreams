@@ -1,0 +1,174 @@
+name: Mac
+
+# Builds the app and launch-tests it. Nothing is published: the tested files are added to a GitHub release by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      test_run_id:
+        description: 'Only re-run the launch tests, on the app built by this run id'
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    working-directory: macos
+
+jobs:
+  checks:
+    if: ${{ !inputs.test_run_id }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: macos/package.json }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          cache-dependency-path: macos/pnpm-lock.yaml
+      - id: version
+        run: |
+          VERSION=$(node -p "require('./packages/app/src-tauri/tauri.conf.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm --filter @solapuri/ui test
+
+  build-macos:
+    needs: checks
+    name: Build macOS (Apple Silicon)
+    timeout-minutes: 30
+    # Homebrew's libraries only run on the macOS they were built for and newer,
+    # so build on the oldest runner Homebrew still supports.
+    runs-on: macos-15
+    env:
+      VERSION: ${{ needs.checks.outputs.version }}
+      RUST_TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: macos/package.json }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+          cache-dependency-path: macos/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Homebrew media dependencies (mpv + ffmpeg + pkg-config)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          brew install mpv ffmpeg pkg-config
+          echo "PKG_CONFIG_PATH=$(brew --prefix mpv)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "MPV_VERSION=$(brew list --versions mpv | tr ' ' '-')" >> "$GITHUB_ENV"
+
+      # Compiled libraries, about 6 minutes of every build. The app itself is always compiled again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            macos/packages/app/src-tauri/target
+            !macos/packages/app/src-tauri/target/**/bundle
+          key: cargo-${{ runner.os }}-${{ env.MPV_VERSION }}-${{ hashFiles('macos/packages/app/src-tauri/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.MPV_VERSION }}-
+      - name: Drop the previous build of the app itself
+        working-directory: macos/packages/app/src-tauri
+        run: cargo clean --release --target "$RUST_TARGET" -p solapuristreams
+
+      - name: Stage macOS sidecars (mpv, yt-dlp, ffmpeg)
+        env:
+          TAURI_ENV_TARGET_TRIPLE: aarch64-apple-darwin
+        run: |
+          bash scripts/download-mpv-tauri.sh
+          node packages/app/scripts/download-ffmpeg.js
+          ls -la packages/app/src-tauri/bin/
+
+      - name: Build .app (unsigned)
+        env:
+          VITE_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+        run: pnpm --filter @solapuri/app tauri build --ci --target "$RUST_TARGET" --bundles app --no-sign
+
+      - name: Rust tests
+        working-directory: macos/packages/app/src-tauri
+        run: cargo test --release --target "$RUST_TARGET"
+
+      - name: Bundle non-system dylibs and ad-hoc sign .app
+        run: |
+          bash scripts/bundle-macos-dylibs.sh \
+            "packages/app/src-tauri/target/$RUST_TARGET/release/bundle/macos/Solapuri Streams.app" \
+            packages/app/src-tauri/Entitlements.plist
+
+      - name: Package DMG, updater archive, signature and manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          COPYFILE_DISABLE: "1"
+        run: |
+          BUNDLE_MACOS="packages/app/src-tauri/target/$RUST_TARGET/release/bundle/macos"
+          OUT="$PWD/release-artifacts"
+          TAR_NAME="Solapuri.Streams_${VERSION}_aarch64.app.tar.gz"
+          mkdir -p "$OUT"
+
+          DMG_STAGE=$(mktemp -d)
+          cp -R "$BUNDLE_MACOS/Solapuri Streams.app" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "Solapuri Streams" -srcfolder "$DMG_STAGE" -ov -format UDZO \
+            "$OUT/Solapuri.Streams_${VERSION}_aarch64.dmg"
+
+          tar -czf "$OUT/$TAR_NAME" -C "$BUNDLE_MACOS" "Solapuri Streams.app"
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "No update signing key: the update archive must be signed on the owner's computer."
+            exit 0
+          fi
+          pnpm --filter @solapuri/app tauri signer sign "$OUT/$TAR_NAME"
+          node scripts/verify-update-signature.mjs "$OUT/$TAR_NAME" "$OUT/$TAR_NAME.sig" packages/app/src-tauri/tauri.macos.conf.json
+
+          # Installed apps download updates from the latest GitHub release.
+          NOTES=$(sed -n "/^## v$VERSION\$/,/^## /p" CHANGELOG.md | grep -v '^## ')
+          node scripts/make-macos-update-manifest.mjs \
+            --version "$VERSION" \
+            --base-url "https://github.com/${{ github.repository }}/releases/latest/download" \
+            --notes "$NOTES" \
+            --arm64-tar "$OUT/$TAR_NAME" --arm64-sig "$OUT/$TAR_NAME.sig" \
+            --out "$OUT/macos-update.json"
+          ls -la "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-aarch64
+          path: macos/release-artifacts/*
+
+  launch-test:
+    needs: build-macos
+    if: ${{ !cancelled() && (inputs.test_run_id || needs.build-macos.result == 'success') }}
+    name: Launch test (${{ matrix.runner }})
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-aarch64
+          path: macos/dist-dmg
+          run-id: ${{ inputs.test_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install from the DMG, start it, check it runs and plays
+        run: bash scripts/macos-launch-test.sh dist-dmg/*.dmg evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-${{ matrix.runner }}
+          path: macos/evidence

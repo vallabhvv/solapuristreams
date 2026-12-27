@@ -1,0 +1,17 @@
+{
+  "id": "app.solapuristreams.player",
+  "version": "1.0.2",
+  "vendor": "Solapuri Streams",
+  "type": "web",
+  "main": "index.html",
+  "title": "Solapuri Streams",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "iconColor": "#FFFFFF",
+  "bgColor": "#121115",
+  "splashBackground": "splash.png",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": true,
+  "requiredACG": []
+}

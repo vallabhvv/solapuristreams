@@ -1,0 +1,27 @@
+# Each app folder has its own .gitignore as well.
+node_modules/
+dist/
+/web/builds/
+/builds/
+*.tsbuildinfo
+.gradle/
+.kotlin/
+.idea/
+.DS_Store
+.env
+.env.*
+*.log
+
+# Signing keys and release files never belong in the repository (release files go on the Releases page).
+*.keystore
+*.jks
+*.p12
+*.key
+keystore.properties
+signing/
+*.apk
+*.ipa
+*.ipk
+*.wgt
+*.dmg
+*-setup.exe

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Solapuri Streams</title>
+    <script>
+      if (typeof window !== 'undefined' && (window.tizen || /Tizen/i.test(navigator.userAgent))) {
+        document.write('<script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></' + 'script>');
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
