@@ -16,7 +16,7 @@ Desktop IPTV player for Windows built on [Tauri v2](https://tauri.app) and [mpv]
 - **TV Calendar** — track shows and upcoming episodes
 - **Multiview & picture-in-picture**
 - **Cast to TV** on supported devices on your local network
-- **Subtitles** — OpenSubtitles and SubSource search inside the player
+- **Subtitles** — search inside the player with your own SubSource key. OpenSubtitles search only works in a build made with `VITE_OPENSUBTITLES_API_KEY`
 - **24 UI languages**, themes and fully customizable keyboard shortcuts
 - **In-app updates**
 
