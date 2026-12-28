@@ -11,7 +11,7 @@ It takes about 3 minutes. You do not need a computer. Do everything **on the pho
 
 Tap this button:
 
-<a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Android.apk"><img src="../get-android.webp" width="200" alt="Download for Android"></a>
+<a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Android.apk"><img src="../get-android.webp" width="264" alt="Download for Android"></a>
 
 - The phone may ask if you want to download the file **anyway**. Tap **Download anyway**. It asks this for every app that is not from
   Google Play.

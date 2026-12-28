@@ -27,23 +27,28 @@ series with a full TV guide, on the sofa with a remote or on the train with a ph
 
 ## Download
 
-Pick your device. Each button gets the newest version from the
+Click your device: the download starts and the install guide opens. You always get the newest version from the
 [Releases page](https://github.com/vallabhvv/solapuristreams/releases/latest).
 
-<table align="center">
-  <tr>
-    <td align="center" width="25%"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Android.apk"><img src="docs/get-android.webp" width="170" alt="Download for Android phones and tablets"></a></td>
-    <td align="center" width="25%"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Android-TV.apk"><img src="docs/get-android-tv.webp" width="170" alt="Download for Android TV"></a></td>
-    <td align="center" width="25%"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-iOS.ipa"><img src="docs/get-ios.webp" width="170" alt="Download for iPhone and iPad"></a></td>
-    <td align="center" width="25%"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Windows-Setup.exe"><img src="docs/get-windows.webp" width="170" alt="Download for Windows"></a></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Mac.dmg"><img src="docs/get-mac.webp" width="170" alt="Download for Mac"></a></td>
-    <td align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-LG-TV.ipk"><img src="docs/get-lg-tv.webp" width="170" alt="Download for LG TV"></a></td>
-    <td align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Samsung-TV-unsigned.wgt"><img src="docs/get-samsung-tv.webp" width="170" alt="Download for Samsung TV"></a></td>
-    <td align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Web.zip"><img src="docs/get-web.webp" width="170" alt="Download the web player"></a></td>
-  </tr>
-</table>
+<p align="center">
+  <b>Phone and tablet</b><br>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/android/"><img src="docs/get-android.webp" width="264" alt="Download for Android phones and tablets"></a>
+  <a href="docs/install/ios.md"><img src="docs/get-ios.webp" width="264" alt="iPhone and iPad: coming soon"></a>
+</p>
+
+<p align="center">
+  <b>TV</b><br>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/android-tv/"><img src="docs/get-android-tv.webp" width="264" alt="Download for Android TV, Google TV and Fire TV"></a>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/lg-tv/"><img src="docs/get-lg-tv.webp" width="264" alt="Download for LG TV"></a>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/samsung-tv/"><img src="docs/get-samsung-tv.webp" width="264" alt="Download for Samsung TV"></a>
+</p>
+
+<p align="center">
+  <b>Computer and browser</b><br>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/windows/"><img src="docs/get-windows.webp" width="264" alt="Download for Windows"></a>
+  <a href="docs/install/macos.md"><img src="docs/get-mac.webp" width="264" alt="Mac: coming soon"></a>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/web/"><img src="docs/get-web.webp" width="264" alt="Download the web player"></a>
+</p>
 
 > [!NOTE]
 > **Mac, iPhone and iPad:** these two downloads are added shortly after the launch. All other downloads work now.

@@ -1,4 +1,4 @@
-<p align="center"><img src="../get-mac.webp" width="170" alt=""></p>
+<p align="center"><img src="../get-mac.webp" width="264" alt="Mac: coming soon"></p>
 
 # Mac
 

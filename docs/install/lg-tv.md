@@ -36,7 +36,7 @@ Leave this screen open on the TV.
 
 1. The app:
 
-   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-LG-TV.ipk"><img src="../get-lg-tv.webp" width="180" alt="Download for LG TV"></a>
+   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-LG-TV.ipk"><img src="../get-lg-tv.webp" width="264" alt="Download for LG TV"></a>
 
 2. The free helper program **Dev Manager**: open
    [this page](https://github.com/webosbrew/dev-manager-desktop/releases/latest), look under **Assets**, and take

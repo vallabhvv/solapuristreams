@@ -31,7 +31,7 @@ On the remote you only need the **arrows**, **OK** (the middle button), **Back**
 
 1. Click this button and save the file on a USB stick:
 
-   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Android-TV.apk"><img src="../get-android-tv.webp" width="200" alt="Download for Android TV"></a>
+   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Android-TV.apk"><img src="../get-android-tv.webp" width="264" alt="Download for Android TV"></a>
 
 **On the TV:**
 

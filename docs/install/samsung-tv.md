@@ -46,7 +46,7 @@ Enter. Write down the number beside **IPv4 Address**.
 
 1. Download both files. They must be in the **same folder**, for example Downloads:
 
-   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Samsung-TV-unsigned.wgt"><img src="../get-samsung-tv.webp" width="180" alt="Download for Samsung TV"></a>
+   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Samsung-TV-unsigned.wgt"><img src="../get-samsung-tv.webp" width="264" alt="Download for Samsung TV"></a>
 
    and the helper: **[Install-on-Samsung-TV.cmd](https://github.com/vallabhvv/solapuristreams/releases/latest/download/Install-on-Samsung-TV.cmd)**
 

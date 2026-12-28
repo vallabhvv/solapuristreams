@@ -1,4 +1,4 @@
-<p align="center"><img src="../get-windows.webp" width="170" alt=""></p>
+<p align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Windows-Setup.exe"><img src="../get-windows.webp" width="264" alt="Download for Windows"></a></p>
 
 # Windows
 

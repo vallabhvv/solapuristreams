@@ -1,4 +1,4 @@
-<p align="center"><img src="../get-ios.webp" width="170" alt=""></p>
+<p align="center"><img src="../get-ios.webp" width="264" alt="iPhone and iPad: coming soon"></p>
 
 # iPhone and iPad
 

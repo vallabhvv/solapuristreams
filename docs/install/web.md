@@ -1,4 +1,4 @@
-<p align="center"><img src="../get-web.webp" width="170" alt=""></p>
+<p align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Web.zip"><img src="../get-web.webp" width="264" alt="Download the web player"></a></p>
 
 # Web player
 
