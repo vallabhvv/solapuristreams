@@ -72,7 +72,7 @@ This is the hardest part. If typing is difficult, ask someone in the family to d
 
 ## Later
 
-- **New version:** the app tells you. Tap **Update**. Your playlist stays. The first time, the phone asks you to allow it.
+- **New version:** the app shows **Update available**. Tap it. Your playlist stays. The first time, the phone asks you to allow it.
 - **Remove it:** hold your finger on the app's icon and tap **Uninstall**. This also deletes your playlist.
 
 The app works on phones and tablets with Android 7.0 or newer.

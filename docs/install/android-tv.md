@@ -96,7 +96,7 @@ This is the hardest part. If typing with the remote is difficult, ask someone in
 
 ## Later
 
-- **New version:** the app offers it when you open it. Choose **Update**. Your playlist stays. The first time, the TV asks you to allow it.
+- **New version:** the app offers it when you open it. Choose **Update Now**. Your playlist stays. The first time, the TV asks you to allow it.
 - **Remove it:** **Settings > Apps > Solapuri Streams > Uninstall**. This also deletes your playlist.
 
 <details>
