@@ -4,8 +4,8 @@ Pick your device. Every file comes from the [Releases page](https://github.com/v
 
 | Device | Guide | How hard | Time | App store |
 | --- | --- | --- | --- | --- |
-| Android phone or tablet | [Android](android.md) | Easy | 2 minutes | |
-| Android TV, Google TV, Fire TV | [Android TV](android-tv.md) | Easy | 5 minutes | |
+| Android phone or tablet | [Android, with pictures](android.md) | Easy | 3 minutes | |
+| Android TV, Google TV, Fire TV | [Android TV, with pictures](android-tv.md) | Easy | 10 minutes | |
 | Windows | [Windows](windows.md) | Easy | 2 minutes | |
 | Mac | [Mac](macos.md) | Easy | 3 minutes | |
 | iPhone, iPad | [iPhone and iPad](ios.md) | Medium, needs a computer | 15 minutes | |
