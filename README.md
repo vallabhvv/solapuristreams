@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="#download">Download</a> ·
+  <a href="#install-guides">Install guides</a> ·
   <a href="#a-closer-look">A closer look</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -44,21 +45,22 @@ Pick your device. Each button gets the newest version from the
   </tr>
 </table>
 
-<details>
-<summary><b>How to install it on each device</b></summary>
+### Install guides
 
-| Device | Steps |
-| --- | --- |
-| Android, Android TV | Open the `.apk` and allow installs from this source when Android asks. Later versions are offered inside the app. |
-| iPhone, iPad | The `.ipa` is unsigned. Install it with Sideloadly or AltStore, which sign it with your own Apple ID. |
-| Windows | Run the installer. Windows may warn you, because the app has no paid certificate: choose **More info**, then **Run anyway**. |
-| Mac (Apple silicon, macOS 15 or newer) | Open the `.dmg` and drag the app to Applications. The first time, allow it in **System Settings > Privacy & Security**. |
-| LG TV (webOS) | Turn on Developer Mode, then install the `.ipk` with the webOS CLI: `ares-install`. |
-| Samsung TV (Tizen) | Sign the `.wgt` with your own Samsung certificate in Tizen Studio, then install it on a TV in Developer Mode. |
-| Web | Unpack the `.zip` and serve the folder with any web server. |
+Every device has its own step-by-step guide:
 
-</details>
+| Device | Guide | App store |
+| --- | --- | --- |
+| Android phone and tablet | [Install on Android](docs/install/android.md) | |
+| Android TV, Google TV, Fire TV | [Install on Android TV](docs/install/android-tv.md) | |
+| iPhone and iPad | [Install on iPhone and iPad](docs/install/ios.md) | |
+| Windows | [Install on Windows](docs/install/windows.md) | |
+| Mac (Apple silicon, macOS 15 or newer) | [Install on a Mac](docs/install/macos.md) | |
+| LG TV | [Install on an LG TV](docs/install/lg-tv.md) | **LG Content Store: coming soon** |
+| Samsung TV | [Install on a Samsung TV](docs/install/samsung-tv.md) | **Samsung TV app store: coming soon** |
+| Web browser | [Run the web player](docs/install/web.md) | |
 
+The LG and Samsung apps are being reviewed by the stores. Until they are there, the guides show how to install them from a computer.
 ## A closer look
 
 <table>
