@@ -45,6 +45,9 @@ Pick your device. Each button gets the newest version from the
   </tr>
 </table>
 
+> [!NOTE]
+> **Mac, iPhone and iPad:** these two downloads are added shortly after the launch. All other downloads work now.
+
 ### Install guides
 
 Every device has its own step-by-step guide:
