@@ -1,0 +1,2 @@
+# Windows command files only work with Windows line endings.
+*.cmd text eol=crlf

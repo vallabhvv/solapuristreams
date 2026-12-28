@@ -1,97 +1,114 @@
-<p align="center"><img src="../get-lg-tv.webp" width="170" alt=""></p>
-
-# LG TV
+# Install on an LG TV
 
 > [!NOTE]
-> **Coming soon to the LG Content Store.** LG is reviewing the app. When it is there, you can install it with the remote, without a
-> computer. Until then, use this guide.
+> **Coming soon to the LG Content Store.** LG is reviewing the app. Then you install it with the remote, like any other app. **If you can
+> wait, waiting is the easiest way.**
 
-**You need**
+## Do I need a computer?
 
-- an LG TV from 2023 or newer (webOS 23 or newer)
-- a computer in the same network as the TV
-- a free LG developer account
+**To install the app: yes, once, for about 15 minutes.** LG does not let the TV install apps from outside its own store by itself. Someone
+in the family can do it with their laptop. Afterwards the TV works without the computer.
 
-**Good to know before you start:** apps installed this way only stay while the TV's Developer Mode is on. Its time is limited, and you
-extend it with one button (see [Keep it running](#4-keep-it-running)).
+**To watch without installing anything:** if someone you know runs the [web player](web.md), open its address in the **web browser of the
+TV**. It looks and works like the TV app, and needs no computer.
 
-## 1. Switch on Developer Mode
+**You need:** an LG TV from 2023 or newer, a computer (Windows or Mac), and both in the **same Wi-Fi or network**.
 
-1. On the computer, open [webostv.developer.lge.com](https://webostv.developer.lge.com), click **Sign In** and create a free account.
-2. On the TV, open the LG Content Store, search for **Developer Mode** and install it.
-3. Open the Developer Mode app and sign in with your LG developer account.
-4. Switch **Dev Mode Status** on. The TV restarts.
-5. Open the Developer Mode app again and switch **Key Server** on. Leave the app open. You need two things from this screen: the **IP
-   address** and the **passphrase** (6 characters).
+## Step 1: make a free LG account
 
-## 2. Download the app
+On the computer or your phone, open [webostv.developer.lge.com](https://webostv.developer.lge.com), choose **Sign In**, and make a new
+account. Write down the e-mail address and the password: you need them on the TV.
 
-On the computer, download
-[SolapuriStreams-LG-TV.ipk](https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-LG-TV.ipk).
+## Step 2: prepare the TV
 
-## 3. Install it
+1. Press **Home** on the remote and open **Apps**.
+2. Search for **Developer Mode**. Install it and open it.
+3. Sign in with the account from step 1.
+4. Switch **Dev Mode Status** on. **The TV restarts.** That is normal.
+5. Open **Developer Mode** again and switch **Key Server** on.
+6. Write down the **IP Address** and the **Passphrase**. Capital and small letters matter.
 
-### With Dev Manager (easiest, no typing of commands)
+<img src="steps/lg-devmode.webp" width="520" alt="Developer Mode on the TV: Dev Mode Status on, Key Server on. Write down the IP address and the passphrase.">
 
-1. Install [Dev Manager for webOS](https://github.com/webosbrew/dev-manager-desktop/releases/latest). On Windows, take the file that ends
-   with `x64_en-US.msi`; on a Mac, the one that ends with `universal.dmg`.
-2. Open it and add your TV: choose Developer Mode, then enter the TV's IP address and the passphrase.
-3. Open **Apps**, click **Install** and choose `SolapuriStreams-LG-TV.ipk`.
+Leave this screen open on the TV.
 
-### With LG's own tools
+## Step 3: two downloads on the computer
 
-1. Install [Node.js](https://nodejs.org) (LG recommends version 16), then LG's tools:
+1. The app:
 
-   ```
-   npm install -g @webos-tools/cli
-   ```
-2. Add the TV. Put in your TV's IP address:
+   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-LG-TV.ipk"><img src="../get-lg-tv.webp" width="180" alt="Download for LG TV"></a>
 
-   ```
-   ares-setup-device --add tv -i "host=192.168.1.20" -i "port=9922" -i "username=prisoner"
-   ```
-3. Get the key. Enter the passphrase from the TV when it asks; capital letters matter:
+2. The free helper program **Dev Manager**: open
+   [this page](https://github.com/webosbrew/dev-manager-desktop/releases/latest), look under **Assets**, and take
+   - for **Windows** the file that ends with `x64_en-US.msi`
+   - for a **Mac** the file that ends with `universal.dmg`
 
-   ```
-   ares-novacom --device tv --getkey
-   ```
-4. Install and start the app:
+   Install it and open it.
 
-   ```
-   ares-install --device tv SolapuriStreams-LG-TV.ipk
-   ares-launch --device tv app.solapuristreams.player
-   ```
+## Step 4: connect the computer to the TV
 
-**Solapuri Streams** is now with the TV's other apps. [Add your playlist](README.md#add-your-playlist).
+In Dev Manager, choose **Add Device**. Fill in what you wrote down. Leave everything else as it is.
 
-## 4. Keep it running
+<img src="steps/lg-connect.webp" width="520" alt="Dev Manager: fill in the IP address and the passphrase of the TV, then click Add.">
 
-Open the Developer Mode app now and then. **Remain Session** shows the time that is left, and **EXTEND** starts it again. If the time runs
-out, the TV removes the app at its next restart, together with your playlists. You then start again at step 1.4.
+## Step 5: install the app
 
-The TV also ends Developer Mode when it restarts 10 times without a network.
+Click **Apps**, then **Install**, and choose **SolapuriStreams-LG-TV.ipk** in your downloads.
 
-## Update
+<img src="steps/lg-install.webp" width="520" alt="Dev Manager: click Apps, then Install, then choose the file.">
 
-Download the new file and repeat step 3. Your playlists stay.
+**Done!** On the TV, press **Home** and open **Solapuri Streams**. You can switch the computer off.
 
-## When the app is in the LG Content Store
+## Step 6: add your playlist (only once)
 
-The store version is a separate app. Install it, add your playlist there, then remove this one. You no longer need Developer Mode.
+You need three things from your TV provider: the **server address**, your **username** and your **password**. Type them with the remote and
+choose to add the playlist. If typing is difficult, ask someone to do it once: the app remembers it.
 
-## Remove
+## Every month: press EXTEND
 
-Hold **OK** on the app's icon and choose to delete it, or run `ares-install --device tv --remove app.solapuristreams.player`.
+LG gives the Developer Mode a limited time. **When the time is over, the TV deletes the app and your playlist.** So, about once a month:
 
-## Problems
+1. On the TV, open **Developer Mode**.
+2. Choose **EXTEND**.
+
+<img src="steps/lg-extend.webp" width="520" alt="Developer Mode on the TV: choose EXTEND beside Remain Session.">
+
+*Tip: put a reminder in your phone, every 4 weeks: "LG TV: press EXTEND".* When the app is in the LG store, this is no longer needed.
+
+---
+
+## If something goes wrong
 
 | What you see | What to do |
 | --- | --- |
-| The computer cannot connect to the TV | Check the IP address, that both are in the same network, and that **Dev Mode Status** and **Key Server** are on. A VPN on the computer can also block it. |
-| "Authentication failed" or a wrong key | Switch **Key Server** off and on, and get the key again with the new passphrase. |
-| The TV's IP address has changed | Remove the TV with `ares-setup-device --remove tv` and add it again. |
+| Dev Manager cannot find the TV | Is the TV on? Is the Developer Mode app open? Are the TV and the computer in the same Wi-Fi? Check every number of the IP address. |
+| The passphrase is wrong | It is `A1b2C3`, not `a1b2c3`: capital letters matter. Switch **Key Server** off and on, and use the new one. |
+| The app has disappeared from the TV | The time was over. Start again at step 2, number 4. Next time, press **EXTEND** earlier. |
+| "Wrong username or password" in the app | Check every letter of what your provider gave you. |
 
-LG's own explanation: [App testing with the Developer Mode app](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app).
+## Later
+
+- **New version:** download the new file and do step 5 again. Your playlist stays.
+- **The app is in the LG store?** Install it from there, add your playlist, and delete this one.
+
+<details>
+<summary>For experts: LG's own commands instead of Dev Manager</summary>
+
+With [Node.js](https://nodejs.org) (LG recommends version 16):
+
+```
+npm install -g @webos-tools/cli
+ares-setup-device --add tv -i "host=192.168.1.20" -i "port=9922" -i "username=prisoner"
+ares-novacom --device tv --getkey
+ares-install --device tv SolapuriStreams-LG-TV.ipk
+ares-launch --device tv app.solapuristreams.player
+```
+
+The third command asks for the passphrase. To remove the app: `ares-install --device tv --remove app.solapuristreams.player`.
+LG's explanation: [App testing with the Developer Mode app](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app).
+
+</details>
+
 Dev Manager is made by others and is not connected to this project.
 
 [All install guides](README.md)

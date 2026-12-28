@@ -1,104 +1,120 @@
-<p align="center"><img src="../get-samsung-tv.webp" width="170" alt=""></p>
-
-# Samsung TV
+# Install on a Samsung TV
 
 > [!NOTE]
-> **Coming soon to the Samsung TV app store.** Samsung is reviewing the app. When it is there, you can install it with the remote, without
-> a computer. Until then, use this guide.
+> **Coming soon to the Samsung TV app store.** Samsung is reviewing the app. Then you install it with the remote, like any other app. **If
+> you can wait, waiting is the easiest way.**
 
-Samsung only lets a TV run apps that are signed for exactly that TV. That is why you make your own free certificate first. You do this once.
+## Do I need a computer?
 
-**You need**
+**To install the app: yes, once.** This is the longest of all our guides: about 45 minutes, most of it waiting. Ask someone who likes
+computers. Afterwards the TV works without the computer.
 
-- a Samsung TV from 2018 or newer
-- a Windows, Mac or Linux computer in the same network as the TV
-- a free Samsung account
+**To watch without installing anything:** if someone you know runs the [web player](web.md), open its address in the **Internet** app of the
+TV. It looks and works like the TV app, and needs no computer.
 
-## 1. Install Samsung's tools
+**You need:** a Samsung TV from 2018 or newer, a **Windows** computer (Mac and Linux: see the end), a free Samsung account, and both in the
+**same Wi-Fi or network**.
 
-1. Install [Tizen Studio](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html) with the
-   IDE installer, and remember the folder you choose. This guide uses `C:\tizen-studio`.
-2. When the **Package Manager** opens, install:
-   - **Web CLI** (part of the Tizen SDK tools)
-   - on the **Extension SDK** tab: **TV Extensions** (the newest) and **Samsung Certificate Extension**
+## Step 1: install Samsung's program on the computer
 
-## 2. Switch on Developer Mode on the TV
+1. Open [Samsung's download page](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html) and
+   install **Tizen Studio** (the one with **IDE**). Do not change the folder.
+2. At the end, a window called **Package Manager** opens. Click **Install** beside these three:
+   - **Web CLI**
+   - on the tab **Extension SDK**: **Samsung Certificate Extension**
+   - on the tab **Extension SDK**: **TV Extensions** (the newest)
+3. This takes a while. Have a coffee.
 
-1. Find the IP address of your computer. On Windows, run `ipconfig` and look for **IPv4 Address**.
-2. On the TV, open **Apps**, then **App Settings**.
-3. Press **1 2 3 4 5** on the remote. If it has no number keys, use the on-screen number pad.
-4. Switch **Developer mode** on, enter the IP address of your computer and choose **OK**.
-5. Restart the TV: hold the power button until it starts again. **Develop Mode** now shows at the top of **Apps**.
+## Step 2: prepare the TV
 
-## 3. Connect the TV
+First you need the **IP address of the computer**: on the computer, press the Windows key, type `cmd`, press Enter, type `ipconfig` and press
+Enter. Write down the number beside **IPv4 Address**.
 
-1. In Tizen Studio, open **Tools > Device Manager**.
-2. Click **Remote Device Manager**, then **+**. Enter any name and the TV's IP address (you find it in the TV's network settings,
-   under **Network Status**). Leave the port as it is and click **Add**.
-3. Switch **Connection** on. If the TV asks, allow it.
+1. On the TV, open **Apps**, then **App Settings**.
+2. Press **1 2 3 4 5** on the remote. *(No number keys? Use the numbers on the screen.)*
 
-## 4. Make your certificate
+   <img src="steps/samsung-12345.webp" width="520" alt="On the TV in Apps, App Settings: press 1 2 3 4 5.">
 
-1. Open **Tools > Certificate Manager** and click **+**.
-2. Choose **Samsung**, then **TV**, and give the profile the name `MyTV`.
-3. Choose **Create a new author certificate**, fill in a name and a password, and sign in with your Samsung account.
-4. Choose **Create a new distributor certificate**. Click **+** next to your connected TV, so that its ID (**DUID**) is filled in.
-5. Click **Finish**. Back in **Device Manager**, right-click the TV and choose **Permit to install applications**.
+3. A window opens. Switch **Developer mode** on, and type the IP address of the **computer**. Choose **OK**.
 
-Keep a copy of the author certificate and its password. You need them for updates.
+   <img src="steps/samsung-devmode.webp" width="520" alt="Developer mode: switch it on, type the IP address of the computer, choose OK.">
 
-## 5. Sign and install the app
+4. **Restart the TV:** hold the power button on the remote until the TV goes off and on again.
+5. Now write down the **IP address of the TV**. You find it in the network settings of the TV, under **Network Status**.
 
-1. Download
-   [SolapuriStreams-Samsung-TV-unsigned.wgt](https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Samsung-TV-unsigned.wgt)
-   and put it in a folder without spaces in its name, for example `C:\tv`.
-2. Open a command window and sign the file. Always write the full folder names:
+## Step 3: two downloads and a double-click
 
-   ```
-   C:\tizen-studio\tools\ide\bin\tizen.bat package -t wgt -s MyTV -o C:\tv\signed -- C:\tv\SolapuriStreams-Samsung-TV-unsigned.wgt
-   ```
+1. Download both files. They must be in the **same folder**, for example Downloads:
 
-   It is ready when you read **is created successfully**. The signed file has the same name and is in `C:\tv\signed`.
-3. Look up the name of your TV. It is in the last column:
+   <a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Samsung-TV-unsigned.wgt"><img src="../get-samsung-tv.webp" width="180" alt="Download for Samsung TV"></a>
 
-   ```
-   C:\tizen-studio\tools\sdb.exe devices
-   ```
-4. Install and start the app. Put in the name of your TV instead of `UA55AU7000`:
+   and the helper: **[Install-on-Samsung-TV.cmd](https://github.com/vallabhvv/solapuristreams/releases/latest/download/Install-on-Samsung-TV.cmd)**
 
-   ```
-   C:\tizen-studio\tools\ide\bin\tizen.bat install -n SolapuriStreams-Samsung-TV-unsigned.wgt -t UA55AU7000 -- C:\tv\signed
-   C:\tizen-studio\tools\ide\bin\tizen.bat run -p SlpStrms01.SolapuriStreams -t UA55AU7000
-   ```
+2. Double-click **Install-on-Samsung-TV.cmd**. If Windows warns you, choose **More info**, then **Run anyway**.
+3. Type the IP address of the **TV** and press Enter.
 
-On a Mac or Linux the commands are the same, with `tizen` instead of `tizen.bat` and `sdb` instead of `sdb.exe`.
+The first time, the helper opens Samsung's **Certificate Manager**, because every Samsung TV wants its own certificate. You make it once:
 
-**Solapuri Streams** is now with the TV's other apps. [Add your playlist](README.md#add-your-playlist).
+<img src="steps/samsung-certificate.webp" width="640" alt="Certificate Manager: plus, Samsung, TV, new author certificate, new distributor certificate.">
 
-## Update
+1. Click **+**.
+2. Click **Samsung**.
+3. Click **TV**, then **Next**. As the name, type `MyTV`.
+4. **Create a new author certificate:** type your name and a password, and sign in with your Samsung account. *Write the password down.*
+5. **Create a new distributor certificate:** click **+** beside your TV. Then click **Finish**.
 
-Download the new file and repeat step 5 with the same certificate. Your playlists stay. With another certificate the TV refuses the update:
-then remove the old app first.
+Go back to the helper and press a key. It does the rest:
 
-## When the app is in the Samsung store
+<img src="steps/samsung-helper.webp" width="520" alt="The helper: connected, certificate MyTV, installed. READY.">
 
-Install it from there. If the TV says that the app is already installed, remove this one first and add your playlist again.
+**Done!** The app starts on the TV. You can switch the computer off.
 
-## Remove
+## Step 4: add your playlist (only once)
 
-In **Apps > App Settings**, select **Solapuri Streams** and choose **Delete**.
+You need three things from your TV provider: the **server address**, your **username** and your **password**. Type them with the remote and
+choose to add the playlist. If typing is difficult, ask someone to do it once: the app remembers it.
 
-## Problems
+---
+
+## If something goes wrong
 
 | What you see | What to do |
 | --- | --- |
-| The TV does not connect | Check the computer's IP address on the TV's Developer Mode screen. Restart the TV by holding the power button. Switch off a VPN on the computer. |
-| The install fails with a certificate or signature error | The certificate does not belong to this TV. Make a new distributor certificate with the right DUID (step 4) and sign again. |
-| The install stops without a message | Use folders without spaces, and full folder names. |
-| "Author certificate not match" | The installed app was signed with another certificate. Remove it from the TV, then install again. |
-| Certificates cannot be created | Update **Samsung Certificate Extension** in the Package Manager. Versions before 2.0.73 no longer work. |
+| "The TV does not answer" | The helper shows four things to check. The most common one: in step 2, the IP address of the **computer** was wrong, or the TV was not restarted. |
+| Your TV is not in the list when you click **+** in the certificate window | Type its number yourself. On the TV: **Menu > Support > Contact Samsung > Unique Device ID**. |
+| "The TV refused the app" | The certificate is for another TV. Make a new distributor certificate (step 3, number 5). If an older Solapuri Streams is on the TV, delete it first. |
+| Certificates cannot be made | In the Package Manager, update **Samsung Certificate Extension**. Versions before 2.0.73 no longer work. |
+| "Wrong username or password" in the app | Check every letter of what your provider gave you. |
 
-Samsung's own explanations: [connect a TV](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html),
+## Later
+
+- **New version:** download the new app file into the same folder and double-click the helper again. Your playlist stays.
+- **Keep your certificate and its password.** Without them, you have to delete the app before you can install a new version.
+- **The app is in the Samsung store?** Delete this one, install it from the store, and add your playlist again.
+
+<details>
+<summary>For experts, Mac and Linux: the commands</summary>
+
+Make the certificate profile `MyTV` in Certificate Manager first. Use full folder names without spaces. On Windows, the programs are
+`C:\tizen-studio\tools\ide\bin\tizen.bat` and `C:\tizen-studio\tools\sdb.exe`; on a Mac or Linux, they are in the same folders of
+`~/tizen-studio`, as `tizen` and `sdb`.
+
+```
+sdb connect <IP address of the TV>
+sdb devices
+tizen package -t wgt -s MyTV -o /tmp/signed -- /tmp/SolapuriStreams-Samsung-TV-unsigned.wgt
+tizen install -n SolapuriStreams-Samsung-TV-unsigned.wgt -t <name of the TV> -- /tmp/signed
+tizen run -p SlpStrms01.SolapuriStreams -t <name of the TV>
+```
+
+The name of the TV is in the last column of `sdb devices`. If the TV refuses the app, open **Device Manager**, right-click the TV and choose
+**Permit to install applications**. Samsung's explanations:
+[connect a TV](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html),
 [certificates](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html).
+
+</details>
+
+The helper is a small, readable text file. You can look inside it with Notepad, or
+[here](../../samsung-tv/Install-on-Samsung-TV.cmd).
 
 [All install guides](README.md)

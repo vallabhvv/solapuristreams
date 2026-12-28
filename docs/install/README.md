@@ -9,8 +9,8 @@ Pick your device. Every file comes from the [Releases page](https://github.com/v
 | Windows | [Windows](windows.md) | Easy | 2 minutes | |
 | Mac | [Mac](macos.md) | Easy | 3 minutes | |
 | iPhone, iPad | [iPhone and iPad](ios.md) | Medium, needs a computer | 15 minutes | |
-| LG TV | [LG TV](lg-tv.md) | Medium, needs a computer | 20 minutes | **LG Content Store: coming soon** |
-| Samsung TV | [Samsung TV](samsung-tv.md) | Harder, needs a computer | 45 minutes | **Samsung TV app store: coming soon** |
+| LG TV | [LG TV, with pictures](lg-tv.md) | Medium, needs a computer once | 15 minutes | **LG Content Store: coming soon** |
+| Samsung TV | [Samsung TV, with pictures](samsung-tv.md) | Harder, needs a computer once | 45 minutes | **Samsung TV app store: coming soon** |
 | Web browser | [Web player](web.md) | For people who run a web server | 5 minutes | |
 
 The LG and Samsung apps are being reviewed by the stores. Once they are there, you can install them like any other TV app, without a
