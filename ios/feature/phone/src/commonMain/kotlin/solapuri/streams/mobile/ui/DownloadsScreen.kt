@@ -1,5 +1,7 @@
 package solapuri.streams.mobile.ui
 
+import solapuri.streams.core.designsystem.StreamsLineIcons
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -84,7 +86,6 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val confirmCancel = remember { mutableStateOf<MediaJob?>(null) }
     var folder by rememberSaveable { mutableStateOf<Folder?>(null) }
     PlatformBackHandler(enabled = folder != null) { folder = null }
-    MediaMessages(vm)
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Column(Modifier.fillMaxSize().background(extras.surfaces.background).windowInsetsPadding(WindowInsets.statusBars)) {
@@ -96,7 +97,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 Column {
                     Text(open?.label ?: "Downloads", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        if (open != null) "Download/Solapuri/${open.diskName}" else "Saved in Download/Solapuri on this device",
+                        if (open != null) "${solapuri.streams.core.data.media.SAVED_FOLDER}/${open.diskName}" else "Saved in ${solapuri.streams.core.data.media.SAVED_FOLDER}",
                         style = MaterialTheme.typography.bodySmall,
                         color = extras.textSecondary,
                     )
@@ -113,7 +114,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                         item {
                             EmptyMessage(
                                 "Nothing saved yet",
-                                "Download movies, episodes and catch-up from their pages, or record a live channel from the player (⋯ › Record).",
+                                "Download movies, episodes and catch-up from their pages, or record a live channel: play it, tap the picture, then Record.",
                             )
                         }
                     }
@@ -138,6 +139,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                 onCancel = { confirmCancel.value = job },
                                 onRetry = { vm.retry(job.id) },
                                 onDelete = { confirmDelete.value = job },
+                                onPause = { vm.pause(job.id) },
                             )
                         }
                     }
@@ -151,7 +153,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
 
 /** The four folders under Download/Solapuri. */
 private enum class Folder(val label: String, val diskName: String, val kind: MediaKind, val emptyHint: String) {
-    RECORDINGS("Recordings", "Recordings", MediaKind.RECORDING, "Record a live channel from the player: ⋯ › Record."),
+    RECORDINGS("Recordings", "Recordings", MediaKind.RECORDING, "Play a live channel, tap the picture, then Record."),
     MOVIES("Movies", "Movie", MediaKind.MOVIE, "Open a movie and tap Download."),
     SERIES("Series", "Series", MediaKind.EPISODE, "Open a series and tap the download icon next to an episode."),
     CATCH_UP("Catch-Up", "Catch-Up", MediaKind.CATCHUP, "Open Catch-up and tap the download icon next to a programme."),
@@ -162,6 +164,7 @@ private fun FolderRow(folder: Folder, jobs: List<MediaJob>, onOpen: () -> Unit) 
     val extras = StreamsThemeExtras.current
     val active = jobs.filter { it.active }
     val saved = jobs.filter { it.status == MediaStatus.DONE }
+    val scheduled = jobs.count { it.status == MediaStatus.SCHEDULED }
     Row(
         Modifier
             .fillMaxWidth()
@@ -183,7 +186,10 @@ private fun FolderRow(folder: Folder, jobs: List<MediaJob>, onOpen: () -> Unit) 
         Column(Modifier.weight(1f)) {
             Text(folder.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
-                if (saved.isEmpty()) "Empty" else "${saved.size} saved · ${Texts.bytes(saved.sumOf { it.bytes })}",
+                listOfNotNull(
+                    if (saved.isEmpty()) null else "${saved.size} saved · ${Texts.bytes(saved.sumOf { it.bytes })}",
+                    if (scheduled == 0) null else "$scheduled scheduled",
+                ).joinToString(" · ").ifEmpty { "Empty" },
                 style = MaterialTheme.typography.bodySmall,
                 color = extras.textSecondary,
             )
@@ -219,6 +225,7 @@ private fun JobRow(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
+    onPause: () -> Unit,
 ) {
     val extras = StreamsThemeExtras.current
     val done = job.status == MediaStatus.DONE
@@ -248,21 +255,27 @@ private fun JobRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(statusText(job), style = MaterialTheme.typography.bodySmall, color = if (job.status == MediaStatus.FAILED) MaterialTheme.colorScheme.error else extras.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (job.active && job.kind != MediaKind.RECORDING) {
+            if ((job.active || job.status == MediaStatus.PAUSED) && job.kind != MediaKind.RECORDING) {
                 Spacer(Modifier.height(4.dp))
                 val p = job.progress
-                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = extras.focusRing)
-                else LinearProgressIndicator(Modifier.fillMaxWidth(), color = extras.focusRing)
+                val color = if (job.status == MediaStatus.PAUSED) extras.textMuted else extras.focusRing
+                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = color)
+                else if (job.active) LinearProgressIndicator(Modifier.fillMaxWidth(), color = color)
             }
         }
         Spacer(Modifier.width(4.dp))
         when {
             done -> RowIcon(Icons.Filled.PlayArrow, "Play", onPlay)
             job.active && job.kind == MediaKind.RECORDING -> RowIcon(StreamsIcons.Stop, "Stop recording", onStop)
-            job.active -> RowIcon(Icons.Filled.Close, "Cancel download", onCancel)
+            job.active -> {
+                RowIcon(StreamsLineIcons.Pause, "Pause download", onPause)
+                RowIcon(Icons.Filled.Close, "Cancel download", onCancel)
+            }
+            job.status == MediaStatus.PAUSED -> RowIcon(StreamsLineIcons.Play, "Resume download", onRetry)
             job.status == MediaStatus.FAILED && job.kind != MediaKind.RECORDING -> RowIcon(Icons.Filled.Refresh, "Retry", onRetry)
         }
-        if (!job.active) RowIcon(StreamsIcons.Delete, "Delete", onDelete)
+        if (job.status == MediaStatus.SCHEDULED) RowIcon(Icons.Filled.Close, "Cancel recording", onDelete)
+        else if (!job.active) RowIcon(StreamsIcons.Delete, "Delete", onDelete)
     }
 }
 
@@ -278,12 +291,14 @@ private fun kindLabel(kind: MediaKind) = when (kind) {
     MediaKind.CATCHUP -> "Catch-up"
 }
 
-private fun statusText(job: MediaJob): String = when (job.status) {
+internal fun statusText(job: MediaJob): String = when (job.status) {
+    MediaStatus.SCHEDULED -> Texts.scheduled(job)
     MediaStatus.QUEUED -> "Waiting…"
     MediaStatus.RUNNING -> when (job.kind) {
         MediaKind.RECORDING -> "Recording · ${Texts.bytes(job.bytes)}" + (job.stopAtMs?.let { " · until ${Texts.time(it)}" } ?: "")
-        else -> "Downloading · " + (job.progress?.let { "${(it * 100).toInt()}% of ${Texts.bytes(job.totalBytes ?: 0)}" } ?: Texts.bytes(job.bytes))
+        else -> job.error ?: ("Downloading · " + Texts.downloadProgress(job.bytes, job.totalBytes, job.speedBytesPerSec))
     }
+    MediaStatus.PAUSED -> job.error ?: ("Paused · " + Texts.downloadProgress(job.bytes, job.totalBytes, null))
     MediaStatus.DONE -> "${Texts.bytes(job.bytes)} · ${job.location}"
     MediaStatus.FAILED -> job.error ?: "Failed"
     MediaStatus.CANCELLED -> "Cancelled"

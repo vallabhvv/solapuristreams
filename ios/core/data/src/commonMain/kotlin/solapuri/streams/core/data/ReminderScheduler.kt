@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.Flow
  */
 interface ReminderScheduler {
     fun keys(playlistId: Long): Flow<Set<String>>
+
+    /** Every reminder that is still to come, of all playlists (Settings › Other › Reminders). */
+    val all: Flow<List<Reminder>>
     suspend fun set(playlistId: Long, channelId: String, channelName: String, title: String, startMs: Long, minutesBefore: Int)
     suspend fun remove(playlistId: Long, channelId: String, startMs: Long)
 

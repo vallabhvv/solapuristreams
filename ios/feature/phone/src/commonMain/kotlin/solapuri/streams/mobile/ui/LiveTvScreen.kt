@@ -41,7 +41,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -120,17 +119,19 @@ fun LiveScreen(vm: LiveViewModel) {
     val startPlayback = solapuri.streams.feature.catalog.LocalPlay.current
     var askPin by remember { mutableStateOf(false) }
 
+    val rotating = rememberRotating()
     // The preview holds a provider connection only while this screen is visible.
     DisposableEffect(Unit) {
         vm.resumePreview()
-        onDispose { vm.suspendPreview() }
+        // iOS has no ON_STOP when the phone turns: the other screen takes the running stream here.
+        onDispose { if (!rotating() || !vm.handOffPreview()) vm.suspendPreview() }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.suspendPreview() }
+    // Turning the phone hands the running stream to the guide (and back) instead of opening it again.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!rotating() || !vm.handOffPreview()) vm.suspendPreview() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.resumePreview() }
 
     // Turning the phone (landscape shows the TV guide instead): the guide opens in this group on this channel, and
     // coming back from the guide this screen opens where the guide was.
-    val rotating = rememberRotating()
     val spotNow by androidx.compose.runtime.rememberUpdatedState(
         activeId?.let { pid -> solapuri.streams.feature.catalog.LiveSpot.Spot(pid, selected, preview.channel?.id, playing = preview.channel != null) },
     )
@@ -172,7 +173,7 @@ fun LiveScreen(vm: LiveViewModel) {
     // Portrait only: landscape and wide screens show the TV guide instead of this screen.
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            PreviewPane(vm, preview, onBounds, onFullScreen = { preview.channel?.let(openFullScreen) }, onRetry = { preview.channel?.let(vm::preview) }, onStep = { vm.previewNeighbour(order(), it) })
+            PreviewPane(activeId, vm, preview, onBounds, onFullScreen = { preview.channel?.let(openFullScreen) }, onRetry = { preview.channel?.let(vm::preview) }, onStep = { vm.previewNeighbour(order(), it) })
         }
         if (preview.programmes.isNotEmpty()) {
             Box(Modifier.padding(horizontal = 16.dp)) {
@@ -248,9 +249,10 @@ private fun ChannelListOrLocked(
     }
 }
 
-/** The video window: playing channel, idle art before a channel is chosen, loading and error states. */
+/** The video window: playing channel, the playlist's details before a channel is chosen, loading and error states. */
 @Composable
 private fun PreviewPane(
+    playlistId: Long?,
     vm: LiveViewModel,
     state: LivePreviewState,
     onBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
@@ -268,12 +270,13 @@ private fun PreviewPane(
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
-            .videoClip(shape)
+            .then(if (state.channel == null) Modifier.clip(shape) else Modifier.videoClip(shape))
             .background(Color.Black)
             .border(1.dp, extras.divider, shape)
             .clickable(enabled = state.channel != null && state.error == null, onClickLabel = "Full screen", onClick = onFullScreen),
     ) {
         if (state.channel != null && !state.elsewhere) LivePreviewVideo(vm, Modifier.fillMaxSize())
+        if (state.channel != null && state.error == null) KeepScreenOn()
         AnimatedContent(
             targetState = when {
                 state.channel == null -> "idle"
@@ -288,17 +291,7 @@ private fun PreviewPane(
         ) { mode ->
             Box(Modifier.fillMaxSize()) {
                 when (mode) {
-                    "idle" -> Column(
-                        Modifier.fillMaxSize().background(extras.surfaces.container),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Box(Modifier.size(56.dp).clip(CircleShape).background(extras.primary), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = extras.onPrimary, modifier = Modifier.size(30.dp))
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text("Choose a channel to start watching", style = MaterialTheme.typography.bodyMedium, color = extras.textSecondary)
-                    }
+                    "idle" -> PlaylistInfoCard(playlistId)
                     "error" -> Column(
                         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -460,7 +453,7 @@ private fun NowNext(
                 GuideRow(
                     time = timeFormat.format(p.startMs),
                     title = p.title,
-                    tag = if (playable) "▶" else null,
+                    tag = if (playable) "▶︎" else null,
                     tagColor = extras.selected,
                     dim = !playable,
                     onClick = if (playable) ({ onCatchUp(p) }) else null,

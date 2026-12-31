@@ -2,6 +2,7 @@
 
 package solapuri.streams.core.data
 
+import androidx.room.useReaderConnection
 import co.touchlab.stately.collections.ConcurrentMutableMap
 import co.touchlab.stately.collections.ConcurrentMutableSet
 import kotlinx.cinterop.addressOf
@@ -17,11 +18,14 @@ import platform.CoreCrypto.kCCPRFHmacAlgSHA1
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.NSLocale
+import platform.Foundation.NSRecursiveLock
 import platform.Foundation.NSString
 import platform.Foundation.NSTimeZone
 import platform.Foundation.NSUUID
+import platform.Foundation.NSUserDefaults
 import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.Foundation.decomposedStringWithCanonicalMapping
+import platform.Foundation.decomposedStringWithCompatibilityMapping
 import platform.Foundation.localTimeZone
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.timeZoneWithName
@@ -81,6 +85,30 @@ internal actual fun secureRandomBytes(count: Int): ByteArray {
 
 @Suppress("CAST_NEVER_SUCCEEDS")
 internal actual fun normalizeNfd(text: String): String = (text as NSString).decomposedStringWithCanonicalMapping
+
+@Suppress("CAST_NEVER_SUCCEEDS")
+internal actual fun normalizeNfkd(text: String): String = (text as NSString).decomposedStringWithCompatibilityMapping
+
+internal actual class PlatformLock {
+    private val lock = NSRecursiveLock()
+    actual fun lock() = lock.lock()
+    actual fun unlock() = lock.unlock()
+}
+
+internal actual suspend fun readNames(db: solapuri.streams.core.database.StreamsDatabase, sql: String, playlistId: Long, row: (Long, CharArray, Int) -> Unit) =
+    db.useReaderConnection { connection ->
+        connection.usePrepared(sql) { rows ->
+            rows.bindLong(1, playlistId)
+            while (rows.step()) rows.getText(1).toCharArray().let { row(rows.getLong(0), it, it.size) }
+        }
+    }
+
+/** Small texts in NSUserDefaults, under "<name>.<key>". */
+internal class DefaultsTextStore(private val name: String) : TextStore {
+    private val defaults get() = NSUserDefaults.standardUserDefaults
+    override fun get(key: String): String? = defaults.stringForKey("$name.$key")
+    override fun put(key: String, value: String) = defaults.setObject(value, "$name.$key")
+}
 
 internal actual fun defaultTimeZoneId(): String = NSTimeZone.localTimeZone.name
 

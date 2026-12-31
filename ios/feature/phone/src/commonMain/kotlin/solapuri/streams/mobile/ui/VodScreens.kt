@@ -46,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import kotlinx.coroutines.delay
+import solapuri.streams.core.designsystem.PosterHandoff
 import solapuri.streams.core.designsystem.StreamsMotion
 import solapuri.streams.core.designsystem.StreamsThemeExtras
 import solapuri.streams.core.designsystem.pressScale
@@ -167,6 +170,7 @@ private fun <T : Any> VodBrowse(
                     }
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val posterDecodeSize = remember(density) { with(density) { androidx.compose.ui.unit.IntSize(130.dp.roundToPx(), 195.dp.roundToPx()) } }
+                    solapuri.streams.core.player.PrefetchPosters(gridState, items.itemCount, posterDecodeSize) { i -> items.itemSnapshotList.getOrNull(i)?.let { tile(it).image } }
                     LazyVerticalGrid(
                         columns = columns,
                         state = gridState,
@@ -282,13 +286,18 @@ private fun VodPosterCard(
     val extras = StreamsThemeExtras.current
     val interaction = remember { MutableInteractionSource() }
     val shape = MaterialTheme.shapes.medium
+    val place = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     Column(
         Modifier
             .pressScale(interaction)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(
+                interactionSource = interaction, indication = null, onLongClick = onLongClick,
+                onClick = { PosterHandoff.leave(place[0]?.takeIf { it.isAttached }?.boundsInWindow()); onClick() },
+            ),
     ) {
         Box(
             Modifier
+                .onPlaced { place[0] = it }
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(shape)
@@ -303,12 +312,12 @@ private fun VodPosterCard(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
             if (favorite) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Favorite, contentDescription = "Favourite", tint = Color.White, modifier = Modifier.size(13.dp)) }
             }

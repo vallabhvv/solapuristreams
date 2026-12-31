@@ -30,7 +30,13 @@ data class RestoreResult(
     val favorites: Int,
     val progress: Int,
     val locks: Int,
-)
+) {
+    fun summary(): String = buildString {
+        append("Restored: ${createdPlaylistIds.size} new playlist(s), $matchedPlaylists matched, ")
+        append("$favorites favourites, $progress watch positions, $locks locked categories.")
+        if (skipped.isNotEmpty()) append(" Skipped: ${skipped.joinToString("; ")}.")
+    }
+}
 
 /**
  * Settings backup as JSON: playlists (logins only when the user explicitly includes them), favourites,

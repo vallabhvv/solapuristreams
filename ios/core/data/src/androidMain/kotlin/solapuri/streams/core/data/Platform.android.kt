@@ -37,6 +37,25 @@ internal actual fun secureRandomBytes(count: Int): ByteArray = ByteArray(count).
 
 internal actual fun normalizeNfd(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFD)
 
+internal actual fun normalizeNfkd(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKD)
+
+internal actual class PlatformLock {
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+    actual fun lock() = lock.lock()
+    actual fun unlock() = lock.unlock()
+}
+
+/** The letters go straight from the database into one buffer: no text object per title (100,000 of them on a slow TV). */
+internal actual suspend fun readNames(db: solapuri.streams.core.database.StreamsDatabase, sql: String, playlistId: Long, row: (Long, CharArray, Int) -> Unit) {
+    val name = android.database.CharArrayBuffer(256)
+    db.query(sql, arrayOf<Any?>(playlistId)).use { rows ->
+        while (rows.moveToNext()) {
+            rows.copyStringToBuffer(1, name)
+            row(rows.getLong(0), name.data, name.sizeCopied)
+        }
+    }
+}
+
 internal actual fun defaultTimeZoneId(): String = TimeZone.getDefault().id
 
 internal actual fun timeZoneOffsetMs(id: String?, epochMs: Long): Int? {

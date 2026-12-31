@@ -3,17 +3,18 @@ package solapuri.streams.core.data
 import android.view.KeyEvent
 
 /**
- * Held OK on remotes that send no repeats while a key is held: once OK has been down for the long-press time
- * without a repeat or a release, one repeat is sent through [dispatch] (the activity's own key handling), so every
- * screen sees a held OK exactly as from other remotes. A real repeat or the release cancels it.
+ * Held OK (and the other [keys]) on remotes that send no repeats while a key is held: once the key has been down for the
+ * long-press time without a repeat or a release, one repeat is sent through [dispatch] (the activity's own key handling),
+ * so every screen sees a held key exactly as from other remotes. A real repeat or the release cancels it.
  */
-class HeldOkRepeat(private val dispatch: (KeyEvent) -> Boolean) {
+class HeldKeyRepeat(private val keys: Set<RemoteKey> = setOf(RemoteKey.OK), private val dispatch: (KeyEvent) -> Boolean) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var pending: Runnable? = null
 
     /** Call first in the activity's dispatchKeyEvent, for every key event. */
     fun onKey(event: KeyEvent) {
-        if (RemoteKey.of(event.keyCode) != RemoteKey.OK) return
+        val key = RemoteKey.of(event.keyCode)
+        if (key !in keys) return
         cancel()
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val repeat = Runnable {
@@ -21,7 +22,8 @@ class HeldOkRepeat(private val dispatch: (KeyEvent) -> Boolean) {
                 dispatch(KeyEvent.changeTimeRepeat(event, android.os.SystemClock.uptimeMillis(), 1, event.flags or KeyEvent.FLAG_LONG_PRESS))
             }
             pending = repeat
-            main.postDelayed(repeat, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+            // The other keys also act on every repeat: a remote's own first repeat comes before this one.
+            main.postDelayed(repeat, android.view.ViewConfiguration.getLongPressTimeout() + if (key == RemoteKey.OK) 0L else 150L)
         }
     }
 

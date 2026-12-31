@@ -67,7 +67,7 @@ import solapuri.streams.feature.catalog.Texts
 import solapuri.streams.feature.catalog.sharedViewModel
 
 @Composable
-fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?) {
+fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?, onSingleStream: (() -> Unit)? = null) {
     val vm = sharedViewModel(key = "onboarding") { OnboardingViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     val extras = StreamsThemeExtras.current
@@ -80,6 +80,8 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
     LaunchedEffect(s.finished) { if (s.finished) onDone() }
 
     val picker = rememberFilePicker { file, name -> vm.setFile(file, name) }
+
+    val pickBackup = rememberOpenTextFile(onText = { vm.restoreBackup(it) }, onError = { vm.restoreFailed(it) })
 
     // No Surface behind this screen, so text would default to black: use the theme's light text colour.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
@@ -149,7 +151,7 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
                 }
                 OnboardingMode.M3U_URL -> OutlinedTextField(
                     value = s.m3uUrl, onValueChange = vm::setM3uUrl, enabled = !s.busy,
-                    label = { Text("Playlist URL (.m3u / .m3u8)") }, placeholder = { Text("https://example.com/playlist.m3u") },
+                    label = { Text("Playlist URL") }, placeholder = { Text("https://example.com/playlist.m3u") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(), maxLines = 3,
                 )
@@ -195,8 +197,8 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
 
             run {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    CheckLine("Include TV channels", s.includeLive, !s.busy) { vm.setIncludeLive(it) }
-                    CheckLine("Include VOD", s.includeVod, !s.busy) { vm.setIncludeVod(it) }
+                    CheckLine("TV channels", s.includeLive, !s.busy) { vm.setIncludeLive(it) }
+                    CheckLine("Movies and shows", s.includeVod, !s.busy) { vm.setIncludeVod(it) }
                 }
             }
 
@@ -206,6 +208,9 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
                     style = MaterialTheme.typography.bodySmall,
                     color = extras.textMuted,
                 )
+            }
+            if (s.mode == OnboardingMode.STALKER && s.includeVod) {
+                Text(Texts.STALKER_TAKES_TIME, style = MaterialTheme.typography.bodySmall, color = extras.textMuted)
             }
             s.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             s.info?.let { Text(it, color = extras.focusRing, style = MaterialTheme.typography.bodyMedium) }
@@ -229,6 +234,16 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
                     enabled = s.canSubmit,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            // Later on it is in Settings.
+            if (firstRun && s.addedPlaylistId == null) {
+                OutlinedButton(
+                    onClick = { pickBackup() },
+                    enabled = !s.busy, modifier = Modifier.fillMaxWidth(),
+                ) { Text("Restore backup") }
+            }
+            if (onSingleStream != null && s.addedPlaylistId == null) {
+                OutlinedButton(onClick = onSingleStream, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("Play a single stream (no playlist needed)") }
             }
             if (onCancel != null && s.addedPlaylistId == null) {
                 TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel") }

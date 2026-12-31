@@ -234,6 +234,13 @@ object StreamsLineIcons {
         }
     }
 
+    val Pause by lazy {
+        icon("Pause") {
+            moveTo(9f, 5.5f); lineTo(9f, 18.5f)
+            moveTo(15f, 5.5f); lineTo(15f, 18.5f)
+        }
+    }
+
     /** Game pad: remote control. */
     val Remote by lazy {
         icon("Remote") {
@@ -258,5 +265,37 @@ object StreamsLineIcons {
     val ArrowLeft by lazy { icon("ArrowLeft") { moveTo(19.5f, 12f); lineTo(4.5f, 12f); moveTo(10.5f, 6f); lineTo(4.5f, 12f); lineTo(10.5f, 18f) } }
     val Check by lazy { icon("Check") { moveTo(5f, 12.5f); lineTo(9.8f, 17f); lineTo(19f, 7.5f) } }
     val Close by lazy { icon("Close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) } }
+    /** Two joined chain links: a stream opened by its address. */
+    val Link by lazy {
+        icon("Link") {
+            moveTo(10f, 13f); arcToRelative(5f, 5f, 0f, false, false, 7.54f, 0.54f); lineToRelative(3f, -3f)
+            arcToRelative(5f, 5f, 0f, false, false, -7.07f, -7.07f); lineToRelative(-1.72f, 1.71f)
+            moveTo(14f, 11f); arcToRelative(5f, 5f, 0f, false, false, -7.54f, -0.54f); lineToRelative(-3f, 3f)
+            arcToRelative(5f, 5f, 0f, false, false, 7.07f, 7.07f); lineToRelative(1.71f, -1.71f)
+        }
+    }
+
+    /** Loudspeaker: the window with the sound. */
+    val Sound by lazy {
+        icon("Sound") {
+            moveTo(4.5f, 9.5f); lineTo(4.5f, 14.5f); lineTo(8f, 14.5f); lineTo(12.5f, 18.5f); lineTo(12.5f, 5.5f); lineTo(8f, 9.5f); close()
+            moveTo(16f, 9f); quadTo(18f, 12f, 16f, 15f)
+            moveTo(18.5f, 6.5f); quadTo(22f, 12f, 18.5f, 17.5f)
+        }
+    }
+
+    /** Four corners: full screen. */
+    val Expand by lazy {
+        icon("Expand") {
+            moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
+            moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
+            moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
+            moveTo(9f, 20f); lineTo(4f, 20f); lineTo(4f, 15f)
+        }
+    }
+
+    /** Lines getting shorter: sort. */
+    val Sort by lazy { icon("Sort") { moveTo(4f, 7f); lineTo(20f, 7f); moveTo(4f, 12f); lineTo(15f, 12f); moveTo(4f, 17f); lineTo(10f, 17f) } }
+
     val Plus by lazy { icon("Plus") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) } }
 }

@@ -1,45 +1,45 @@
 package solapuri.streams.mobile.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,90 +48,90 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import solapuri.streams.core.designsystem.StreamsDimens
+import solapuri.streams.core.designsystem.StreamsLineIcons
 import solapuri.streams.core.designsystem.StreamsThemeExtras
+import solapuri.streams.core.designsystem.controlTween
+import solapuri.streams.core.designsystem.pressScale
 import solapuri.streams.core.model.Channel
+import solapuri.streams.core.player.PlayerHooks
+import solapuri.streams.feature.catalog.MultiGrid
 import solapuri.streams.feature.catalog.MultiScreenViewModel
 import solapuri.streams.feature.catalog.MultiSlot
+import solapuri.streams.feature.catalog.ON_IOS
+import solapuri.streams.feature.catalog.Texts
 import solapuri.streams.feature.catalog.sharedViewModel
 
-/** Phone/tablet multi-screen: 2–4 live channels; tap a window to give it the sound. */
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+/** The window that adds a channel, among the windows with one (their ids start at 1). */
+private const val ADD_WINDOW = 0
+
+/**
+ * Phone/tablet Multiview: up to nine live channels that share the screen. Tap a window for its sound; the buttons on
+ * top then act on it. Opened from the full-screen player, its channel is already in the first window.
+ */
 @Composable
 fun MultiScreenScreen(onBack: () -> Unit) {
     val vm = sharedViewModel(key = "multi") { MultiScreenViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
     val extras = StreamsThemeExtras.current
-    var pickerFor by remember { mutableStateOf<Int?>(null) }
+    val play = solapuri.streams.feature.catalog.LocalPlay.current
+    // The picker is open: for a new window (ADD_WINDOW), or to change the channel of a window.
+    // Saved: turning the phone keeps it open.
+    var pickerFor by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(null) }
 
     // Stop using provider connections while the screen is not visible; keep the display on while watching.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.pauseAll() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.resumeAll() }
+    // Turning the phone also stops the screen for a moment: the streams play on.
+    val rotating = rememberRotating()
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (ON_IOS || !rotating()) vm.pauseAll() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        vm.takeFromPlayer()
+        vm.resumeAll()
+    }
     KeepScreenOn()
 
-    Scaffold(
-        containerColor = Color.Black,
-        topBar = {
-            TopAppBar(
-                title = { Text("Multi-screen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
-                actions = {
-                    SingleChoiceSegmentedButtonRow(Modifier.padding(end = 8.dp).width(168.dp)) {
-                        (2..4).forEachIndexed { i, n ->
-                            SegmentedButton(
-                                selected = state.slotCount == n,
-                                onClick = { vm.setSlotCount(n) },
-                                shape = SegmentedButtonDefaults.itemShape(i, 3),
-                                icon = {},
-                            ) { Text("$n") }
+    val wide = screenInfo().let { it.landscape || it.widthDp >= 600 }
+    CompositionLocalProvider(LocalContentColor provides extras.text) {
+        Column(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(StreamsLineIcons.ArrowLeft, contentDescription = "Back", modifier = Modifier.size(StreamsDimens.IconBar)) }
+                Text("Multiview", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                val chosen = state.slots.firstOrNull { it.id == state.audioId }
+                if (chosen != null) {
+                    BarAction(StreamsLineIcons.Expand, "Full screen") {
+                        vm.toFullScreen(chosen.id)?.let {
+                            play(it, PlayerHooks.Caller.MULTIVIEW)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = extras.surfaces.background),
-            )
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            if (state.overConnectionLimit) {
+                    BarAction(StreamsLineIcons.Tv, "Change") { pickerFor = chosen.id }
+                    BarAction(StreamsLineIcons.Close, "Remove") { vm.remove(chosen.id) }
+                }
+                BarAction(StreamsLineIcons.Plus, "Add", enabled = !state.full, accent = true) { pickerFor = ADD_WINDOW }
+            }
+            state.exceededLimit?.let { limit ->
                 Text(
-                    "Your provider allows ${state.maxConnections} connection${if (state.maxConnections == 1) "" else "s"} at a time. Some windows may not play.",
+                    "Your provider allows ${Texts.plural(limit, "stream")} at a time. Some windows may not play.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.fillMaxWidth().background(extras.surfaces.background).padding(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
-            val landscape = screenInfo().landscape
-            val slot: @Composable RowScope.(Int) -> Unit = { i ->
-                SlotView(
-                    slot = state.slots[i],
-                    vm = vm,
-                    index = i,
-                    hasAudio = state.audioSlot == i,
-                    showAudioMark = state.activeStreams > 1,
-                    onSelect = { vm.selectAudio(i) },
-                    onPick = { pickerFor = i },
-                    onRetry = { vm.retry(i) },
-                    onRemove = { vm.clear(i) },
-                    modifier = Modifier.weight(1f).fillMaxHeight().padding(2.dp),
-                )
-            }
-            when {
-                state.slotCount == 2 && !landscape -> {
-                    Row(Modifier.weight(1f)) { slot(0) }
-                    Row(Modifier.weight(1f)) { slot(1) }
-                }
-                state.slotCount == 2 -> Row(Modifier.weight(1f)) { slot(0); slot(1) }
-                else -> {
-                    Row(Modifier.weight(1f)) { slot(0); slot(1) }
-                    Row(Modifier.weight(1f)) {
-                        slot(2)
-                        if (state.slotCount == 4) slot(3)
-                    }
+            val windows = state.slots.map { it.id } + if (state.slots.size < 2) listOf(ADD_WINDOW) else emptyList()
+            MultiGrid(windows, wide, gap = 4.dp, modifier = Modifier.weight(1f).fillMaxWidth().padding(4.dp)) { id ->
+                val slot = state.slots.firstOrNull { it.id == id }
+                if (slot == null) {
+                    AddWindow { pickerFor = ADD_WINDOW }
+                } else {
+                    SlotView(slot, vm, hasAudio = state.audioId == id, onSelect = { vm.selectAudio(id) }, onRetry = { vm.retry(id) })
                 }
             }
         }
@@ -141,7 +141,7 @@ fun MultiScreenScreen(onBack: () -> Unit) {
         ChannelPickerSheet(
             vm = vm,
             onPick = { channel ->
-                vm.assign(target, channel)
+                vm.add(channel, replace = target)
                 pickerFor = null
             },
             onDismiss = { pickerFor = null },
@@ -149,114 +149,132 @@ fun MultiScreenScreen(onBack: () -> Unit) {
     }
 }
 
+/** A button of the bar with its name under it. */
 @Composable
-private fun SlotView(
-    slot: MultiSlot,
-    vm: MultiScreenViewModel,
-    index: Int,
-    hasAudio: Boolean,
-    showAudioMark: Boolean,
-    onSelect: () -> Unit,
-    onPick: () -> Unit,
-    onRetry: () -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun BarAction(icon: ImageVector, label: String, enabled: Boolean = true, accent: Boolean = false, onClick: () -> Unit) {
     val extras = StreamsThemeExtras.current
-    val channel = slot.channel
-    val shape = MaterialTheme.shapes.small
-    Box(
-        modifier
-            .videoClip(shape)
-            .background(Color.Black)
-            .border(
-                width = if (hasAudio && channel != null) 2.dp else 1.dp,
-                color = if (hasAudio && channel != null) extras.focusRing else Color.White.copy(alpha = 0.12f),
-                shape = shape,
-            )
-            .clickable(onClickLabel = if (channel == null) "Add channel" else "Turn sound on") { if (channel == null) onPick() else onSelect() },
+    val interaction = remember { MutableInteractionSource() }
+    val color = when { !enabled -> extras.textMuted; accent -> extras.accentText; else -> extras.text }
+    Column(
+        Modifier
+            .pressScale(interaction, 0.9f)
+            .clip(RoundedCornerShape(StreamsDimens.RadiusControl))
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .widthIn(min = 52.dp)
+            .fillMaxHeight()
+            .padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        if (channel != null) MultiSlotVideo(vm, index, Modifier.fillMaxSize())
-        when {
-            channel == null -> Text(
-                "+  Add channel",
-                style = MaterialTheme.typography.titleSmall,
-                color = extras.textSecondary,
-                modifier = Modifier.align(Alignment.Center),
-            )
-            slot.error != null -> Column(
-                Modifier.align(Alignment.Center).padding(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(slot.error!!, style = MaterialTheme.typography.bodySmall, color = Color.White, textAlign = TextAlign.Center)
-                TextButton(onClick = onRetry) { Text("Retry") }
-            }
-            slot.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(32.dp), color = extras.focusRing)
-        }
-        if (channel != null) {
-            Row(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    (if (hasAudio && showAudioMark) "🔊 " else "") + channel.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onPick, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Change channel", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Remove channel", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
+@Composable
+private fun AddWindow(onClick: () -> Unit) {
+    val extras = StreamsThemeExtras.current
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(StreamsDimens.RadiusCard)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .pressScale(interaction)
+            .clip(shape)
+            .background(extras.surfaces.container)
+            .border(1.dp, extras.divider, shape)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(StreamsLineIcons.Plus, contentDescription = null, tint = extras.accentText, modifier = Modifier.size(28.dp))
+        Text("Add channel", style = MaterialTheme.typography.titleSmall, color = extras.textSecondary, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun SlotView(slot: MultiSlot, vm: MultiScreenViewModel, hasAudio: Boolean, onSelect: () -> Unit, onRetry: () -> Unit) {
+    val extras = StreamsThemeExtras.current
+    val shape = RoundedCornerShape(StreamsDimens.RadiusPoster)
+    val ring by animateColorAsState(if (hasAudio) extras.focusRing else Color.White.copy(alpha = 0.12f), controlTween(), label = "ring")
+    Box(
+        Modifier
+            .fillMaxSize()
+            .videoClip(shape)
+            .background(Color.Black)
+            .clickable(onClickLabel = "Turn sound on", onClick = onSelect),
+    ) {
+        if (!slot.away) MultiSlotVideo(vm, slot.id, Modifier.fillMaxSize())
+        when {
+            slot.error != null -> Column(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(slot.error!!, style = MaterialTheme.typography.bodySmall, color = Color.White, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                StreamsTextButton("Retry", onClick = onRetry)
+            }
+            slot.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = extras.primary, strokeWidth = 2.5.dp)
+        }
+        Row(
+            Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasAudio) Icon(StreamsLineIcons.Sound, contentDescription = "Sound on", tint = extras.accentText, modifier = Modifier.padding(end = 4.dp).size(14.dp))
+            Text(slot.channel.name, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(Modifier.fillMaxSize().border(if (hasAudio) 2.dp else 1.dp, ring, shape))
+    }
+}
+
+/** Choose a channel: by group, or by name in every playlist. */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChannelPickerSheet(vm: MultiScreenViewModel, onPick: (Channel) -> Unit, onDismiss: () -> Unit) {
     val categories by vm.pickerCategories.collectAsStateWithLifecycle()
     val selected by vm.selectedPickerCategory.collectAsStateWithLifecycle()
     val channels by vm.pickerChannels.collectAsStateWithLifecycle()
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val extras = StreamsThemeExtras.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = extras.surfaces.container,
-    ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
-            Text("Choose a channel", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+    val keyboard = LocalSoftwareKeyboardController.current
+    val list = rememberLazyListState()
+    var opened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!opened) vm.setQuery("")
+        opened = true
+    }
+    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) keyboard?.hide() }
+    StreamsBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
             OutlinedTextField(
                 value = query,
                 onValueChange = vm::setQuery,
                 singleLine = true,
-                label = { Text("Search channels") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                leadingIcon = { Icon(StreamsLineIcons.Search, contentDescription = null, modifier = Modifier.size(StreamsDimens.IconList)) },
+                trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { vm.setQuery("") }) { Icon(StreamsLineIcons.Close, contentDescription = "Clear search", modifier = Modifier.size(StreamsDimens.IconList)) } }),
+                placeholder = { Text(if (playlists.size > 1) "Search channels in all playlists" else "Search channels") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
             )
-            if (query.trim().length < 2) CategoryChips(categories, selected, vm::selectPickerCategory)
-            Spacer(Modifier.height(4.dp))
-            if (channels.isEmpty()) {
-                Text(
-                    "No channels",
-                    color = extras.textSecondary,
-                    modifier = Modifier.padding(24.dp).align(Alignment.CenterHorizontally),
-                )
-            }
-            LazyColumn(Modifier.fillMaxWidth()) {
-                items(channels, key = { it.id }) { c ->
+            val searching = query.trim().length >= 2
+            if (!searching) CategoryChips(categories, selected, vm::selectPickerCategory)
+            if (channels.isEmpty()) EmptyMessage(if (searching) "No channel found for \"${query.trim()}\"" else "No channels")
+            LazyColumn(Modifier.fillMaxWidth(), state = list) {
+                items(channels, key = { "${it.playlistId}/${it.id}" }) { c ->
                     Row(
                         Modifier.fillMaxWidth().clickable { onPick(c) }.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         LogoBadge(c.logo, c.name, 40.dp)
-                        Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column {
+                            Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (searching && playlists.size > 1) playlists.firstOrNull { it.id == c.playlistId }?.let {
+                                Text(it.name, style = MaterialTheme.typography.bodySmall, color = extras.textSecondary, maxLines = 1)
+                            }
+                        }
                     }
                 }
             }

@@ -203,11 +203,3 @@ actual fun rememberRotating(): () -> Boolean {
     return { activity?.isChangingConfigurations == true }
 }
 
-@Composable
-actual fun rememberScheduleRecording(): ((solapuri.streams.core.model.Channel, solapuri.streams.core.model.Programme) -> Unit)? {
-    val context = LocalContext.current
-    val graph = solapuri.streams.feature.catalog.LocalStreamsGraph.current
-    return { channel, programme ->
-        solapuri.streams.core.data.ScheduledRecording.schedule(context, channel.playlistId, channel.id, programme.title, programme.startMs, programme.stopMs, graph.options.options.value)
-    }
-}

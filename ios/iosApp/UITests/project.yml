@@ -1,0 +1,21 @@
+# XcodeGen spec of the tap-through tests (tools/ci/ui-tests.sh). They use whichever version of the app is installed.
+name: iosAppUITests
+options:
+  deploymentTarget: { iOS: "16.0" }
+targets:
+  iosAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppTests.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.solapuristreams.player.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_IDENTITY: "-"
+schemes:
+  iosAppUITests:
+    build:
+      targets: { iosAppUITests: [test] }
+    test:
+      targets: [iosAppUITests]

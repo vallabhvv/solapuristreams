@@ -26,6 +26,24 @@ private const val SERIES_VISIBLE = "(:includeLocked OR s.categoryId IS NULL OR s
     " AND (s.categoryId IS NULL OR s.categoryId NOT IN " +
     "(SELECT cp.categoryId FROM category_pref cp WHERE cp.playlistId = :playlistId AND cp.kind = 'SERIES' AND cp.hidden = 1))"
 
+/**
+ * Adds the rows that are new and changes the others, as @Upsert does. @Upsert tries to add every row and changes it when
+ * that fails: with a failure for each known row, updating 100,000 channels on iPhone took three times the first import.
+ */
+private inline fun <T> upsertRows(items: List<T>, id: (T) -> String, existing: (List<String>) -> List<String>, add: (List<T>) -> Unit, change: (List<T>) -> Unit) {
+    items.chunked(900).forEach { rows -> // SQLite's limit for a list on old Android versions
+        val known = existing(rows.map(id)).toHashSet()
+        val (new, old) = rows.partition { known.add(id(it)) } // the same id again in one list changes the first
+        if (new.isNotEmpty()) add(new)
+        if (old.isNotEmpty()) change(old)
+    }
+}
+
+/** A row with its database row number ([at]). */
+data class ChannelAt(val at: Long, @androidx.room.Embedded val item: ChannelEntity)
+data class MovieAt(val at: Long, @androidx.room.Embedded val item: MovieEntity)
+data class SeriesAt(val at: Long, @androidx.room.Embedded val item: SeriesEntity)
+
 @Dao
 interface ChannelOrderDao {
     @Query("SELECT * FROM channel_order WHERE playlistId = :playlistId AND groupId = :groupId")
@@ -54,6 +72,9 @@ interface ReminderDao {
 
     @Query("SELECT * FROM reminder WHERE playlistId = :playlistId")
     fun observe(playlistId: Long): Flow<List<ReminderEntity>>
+
+    @Query("SELECT * FROM reminder ORDER BY startMs")
+    fun observeAll(): Flow<List<ReminderEntity>>
 
     @Query("SELECT * FROM reminder WHERE remindAtMs <= :now ORDER BY remindAtMs")
     suspend fun due(now: Long): List<ReminderEntity>
@@ -207,13 +228,27 @@ interface CategoryDao {
 /** Minimal channel row for guide matching. */
 data class ChannelEpgRow(val id: String, val name: String, val epgChannelId: String?)
 
+/** Minimal channel row for sorting a group. */
+data class ChannelSortRow(val id: String, val name: String, val number: Int?)
+
 /** Minimal channel row for guide logos. */
 data class ChannelLogoRow(val id: String, val logo: String?, val epgChannelId: String?)
 
 @Dao
 interface ChannelDao {
-    @Upsert
-    suspend fun upsert(items: List<ChannelEntity>)
+    @Insert
+    suspend fun insertAll(items: List<ChannelEntity>)
+
+    @Update
+    suspend fun updateAll(items: List<ChannelEntity>)
+
+    @Query("SELECT id FROM channel WHERE playlistId = :playlistId AND id IN (:ids)")
+    suspend fun existingIds(playlistId: Long, ids: List<String>): List<String>
+
+    /** [items] of one playlist. */
+    @Transaction
+    suspend fun upsert(items: List<ChannelEntity>) =
+        upsertRows(items, { it.id }, { ids -> existingIds(items.first().playlistId, ids) }, { insertAll(it) }, { updateAll(it) })
 
     @Query("DELETE FROM channel WHERE playlistId = :playlistId AND generation < :generation")
     suspend fun deleteStale(playlistId: Long, generation: Long): Int
@@ -237,16 +272,21 @@ interface ChannelDao {
     fun pageRecent(playlistId: Long, includeLocked: Boolean, since: Long): PagingSource<Int, ChannelEntity>
 
     @Query(
-        "SELECT * FROM channel c WHERE c.playlistId = :playlistId AND c.name LIKE '%' || :query || '%' " +
-            "AND $LIVE_VISIBLE ORDER BY c.sortOrder LIMIT :limit",
+        "SELECT * FROM channel c WHERE c.playlistId = :playlistId AND instr(lower(c.name), :query) > 0 " +
+            "AND $LIVE_VISIBLE ORDER BY (' ' || c.name LIKE '% ' || :query || '%') DESC, c.sortOrder LIMIT :limit",
     )
+    /** [query] in small letters (instr is several times faster than LIKE over 100,000 names). */
     suspend fun search(playlistId: Long, query: String, limit: Int, includeLocked: Boolean): List<ChannelEntity>
+
+    /** The rows Search found in its title list. */
+    @Query("SELECT rowid AS at, * FROM channel WHERE rowid IN (:rows)")
+    suspend fun at(rows: List<Long>): List<ChannelAt>
 
     @Query("SELECT * FROM channel WHERE playlistId = :playlistId AND id = :id")
     suspend fun get(playlistId: Long, id: String): ChannelEntity?
 
-    /** The channel with this number in a playlist (numbers are 1–N per playlist). */
-    @Query("SELECT * FROM channel c WHERE c.playlistId = :playlistId AND c.number = :number AND $LIVE_VISIBLE ORDER BY c.sortOrder LIMIT 1")
+    /** The channel with this number in a playlist (always its place + 1, which has an index: at once in any playlist). */
+    @Query("SELECT * FROM channel c WHERE c.playlistId = :playlistId AND c.sortOrder = :number - 1 AND c.number = :number AND $LIVE_VISIBLE LIMIT 1")
     suspend fun byNumber(playlistId: Long, number: Int, includeLocked: Boolean): ChannelEntity?
 
     @Query("SELECT id FROM channel WHERE playlistId = :playlistId AND categoryId = :categoryId ORDER BY sortOrder")
@@ -254,6 +294,16 @@ interface ChannelDao {
 
     @Query("SELECT c.id FROM channel c WHERE c.playlistId = :playlistId AND $LIVE_VISIBLE ORDER BY c.sortOrder")
     suspend fun allIds(playlistId: Long, includeLocked: Boolean): List<String>
+
+    @Query("SELECT id, name, number FROM channel WHERE playlistId = :playlistId AND categoryId = :categoryId ORDER BY sortOrder")
+    suspend fun sortRowsInCategory(playlistId: Long, categoryId: String): List<ChannelSortRow>
+
+    @Query("SELECT c.id, c.name, c.number FROM channel c WHERE c.playlistId = :playlistId AND $LIVE_VISIBLE ORDER BY c.sortOrder")
+    suspend fun allSortRows(playlistId: Long, includeLocked: Boolean): List<ChannelSortRow>
+
+    /** At most 900 ids at once (SQLite's limit on old Android versions). */
+    @Query("SELECT * FROM channel WHERE playlistId = :playlistId AND id IN (:ids)")
+    suspend fun byIds(playlistId: Long, ids: List<String>): List<ChannelEntity>
 
     /** Channels whose provider keeps an archive (catch-up), in playlist order. */
     @Query("SELECT * FROM channel c WHERE c.playlistId = :playlistId AND c.catchupDays > 0 AND $LIVE_VISIBLE ORDER BY c.sortOrder")
@@ -278,11 +328,12 @@ interface ChannelDao {
     )
     fun observeFavorites(playlistId: Long, includeLocked: Boolean): Flow<List<ChannelEntity>>
 
-    @Query("SELECT id, name, epgChannelId FROM channel WHERE playlistId = :playlistId")
-    suspend fun epgRows(playlistId: Long): List<ChannelEpgRow>
+    /** The next [limit] channels by id after [after] ("" = from the start). */
+    @Query("SELECT id, name, epgChannelId FROM channel WHERE playlistId = :playlistId AND id > :after ORDER BY id LIMIT :limit")
+    suspend fun epgRows(playlistId: Long, after: String, limit: Int): List<ChannelEpgRow>
 
-    @Query("SELECT id, logo, epgChannelId FROM channel WHERE playlistId = :playlistId")
-    suspend fun logoRows(playlistId: Long): List<ChannelLogoRow>
+    @Query("SELECT id, logo, epgChannelId FROM channel WHERE playlistId = :playlistId AND id > :after ORDER BY id LIMIT :limit")
+    suspend fun logoRows(playlistId: Long, after: String, limit: Int): List<ChannelLogoRow>
 
     @Query("UPDATE channel SET logo = :logo WHERE playlistId = :playlistId AND id = :id")
     suspend fun setLogo(playlistId: Long, id: String, logo: String)
@@ -296,8 +347,16 @@ interface ChannelDao {
 
 @Dao
 interface MovieDao {
-    @Upsert
-    suspend fun upsert(items: List<MovieEntity>)
+    @Insert
+    suspend fun insertAll(items: List<MovieEntity>)
+
+    @Update
+    suspend fun updateAll(items: List<MovieEntity>)
+
+    /** [items] of one playlist. */
+    @Transaction
+    suspend fun upsert(items: List<MovieEntity>) =
+        upsertRows(items, { it.id }, { ids -> existingIds(items.first().playlistId, ids) }, { insertAll(it) }, { updateAll(it) })
 
     @Query("DELETE FROM movie WHERE playlistId = :playlistId AND generation < :generation")
     suspend fun deleteStale(playlistId: Long, generation: Long): Int
@@ -346,17 +405,17 @@ interface MovieDao {
     )
     fun observeSaved(playlistId: Long, kind: String, includeLocked: Boolean): Flow<List<MovieEntity>>
 
+    /** Continue watching: started and not finished, like [UserDataDao.observeContinueWatching]. */
     @Query(
         "SELECT m.* FROM movie m INNER JOIN progress p ON p.playlistId = m.playlistId AND p.itemId = m.id " +
-            "AND p.kind = 'MOVIE' WHERE m.playlistId = :playlistId AND $MOVIE_VISIBLE ORDER BY p.updatedAt DESC",
+            "AND p.kind = 'MOVIE' WHERE m.playlistId = :playlistId AND p.positionMs > 0 " +
+            "AND (p.durationMs <= 0 OR p.positionMs * 100 < p.durationMs * 95) AND $MOVIE_VISIBLE ORDER BY p.updatedAt DESC",
     )
     fun pageRecent(playlistId: Long, includeLocked: Boolean): PagingSource<Int, MovieEntity>
 
-    @Query(
-        "SELECT * FROM movie m WHERE m.playlistId = :playlistId AND m.name LIKE '%' || :query || '%' " +
-            "AND $MOVIE_VISIBLE ORDER BY m.sortOrder LIMIT :limit",
-    )
-    suspend fun search(playlistId: Long, query: String, limit: Int, includeLocked: Boolean): List<MovieEntity>
+    /** The rows Search found in its title list. */
+    @Query("SELECT rowid AS at, * FROM movie WHERE rowid IN (:rows)")
+    suspend fun at(rows: List<Long>): List<MovieAt>
 
     @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND id = :id")
     suspend fun get(playlistId: Long, id: String): MovieEntity?
@@ -367,8 +426,16 @@ interface MovieDao {
 
 @Dao
 interface SeriesDao {
-    @Upsert
-    suspend fun upsert(items: List<SeriesEntity>)
+    @Insert
+    suspend fun insertAll(items: List<SeriesEntity>)
+
+    @Update
+    suspend fun updateAll(items: List<SeriesEntity>)
+
+    /** [items] of one playlist. */
+    @Transaction
+    suspend fun upsert(items: List<SeriesEntity>) =
+        upsertRows(items, { it.id }, { ids -> existingIds(items.first().playlistId, ids) }, { insertAll(it) }, { updateAll(it) })
 
     @Query("SELECT COUNT(*) FROM series WHERE playlistId = :playlistId AND categoryId = :categoryId")
     suspend fun countInCategory(playlistId: Long, categoryId: String): Int
@@ -417,11 +484,9 @@ interface SeriesDao {
     )
     fun pageRecent(playlistId: Long, includeLocked: Boolean): PagingSource<Int, SeriesEntity>
 
-    @Query(
-        "SELECT * FROM series s WHERE s.playlistId = :playlistId AND s.name LIKE '%' || :query || '%' " +
-            "AND $SERIES_VISIBLE ORDER BY s.sortOrder LIMIT :limit",
-    )
-    suspend fun search(playlistId: Long, query: String, limit: Int, includeLocked: Boolean): List<SeriesEntity>
+    /** The rows Search found in its title list. */
+    @Query("SELECT rowid AS at, * FROM series WHERE rowid IN (:rows)")
+    suspend fun at(rows: List<Long>): List<SeriesAt>
 
     @Query("SELECT * FROM series WHERE playlistId = :playlistId AND id = :id")
     suspend fun get(playlistId: Long, id: String): SeriesEntity?
@@ -432,8 +497,19 @@ interface SeriesDao {
 
 @Dao
 interface EpisodeDao {
-    @Upsert
-    suspend fun upsert(items: List<EpisodeEntity>)
+    @Insert
+    suspend fun insertAll(items: List<EpisodeEntity>)
+
+    @Update
+    suspend fun updateAll(items: List<EpisodeEntity>)
+
+    @Query("SELECT id FROM episode WHERE playlistId = :playlistId AND id IN (:ids)")
+    suspend fun existingIds(playlistId: Long, ids: List<String>): List<String>
+
+    /** [items] of one playlist. */
+    @Transaction
+    suspend fun upsert(items: List<EpisodeEntity>) =
+        upsertRows(items, { it.id }, { ids -> existingIds(items.first().playlistId, ids) }, { insertAll(it) }, { updateAll(it) })
 
     @Query("DELETE FROM episode WHERE playlistId = :playlistId AND seriesId = :seriesId AND generation < :generation")
     suspend fun deleteStaleForSeries(playlistId: Long, seriesId: String, generation: Long): Int

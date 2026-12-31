@@ -1,8 +1,8 @@
 package solapuri.streams.core.designsystem
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -27,8 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,24 +39,32 @@ import androidx.compose.ui.unit.sp
 fun <T> controlTween() = tween<T>(durationMillis = 180, easing = StreamsMotion.Standard)
 
 /**
- * Toggle, 44 × 26. On: primary track, onPrimary thumb. Off: raised2 track, text2 thumb. The thumb slides and the
- * colours cross-fade. Display only: the row around it handles the click.
+ * Toggle, 44 × 26 (phone and TV). The thumb is the same in both states; only its side and the track colour change.
+ * It stretches while it slides and squashes against the end it lands on. Display only: the row handles the click.
  */
 @Composable
-fun StreamsSwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val x = StreamsThemeExtras.current
-    val track by animateColorAsState(if (checked) x.primary else x.surfaces.containerHigh, controlTween(), label = "track")
-    val thumb by animateColorAsState(if (checked) x.onPrimary else x.textSecondary, controlTween(), label = "thumb")
-    val offset by animateDpAsState(if (checked) 21.dp else 3.dp, controlTween(), label = "thumbX")
-    Box(
-        modifier
-            .size(StreamsDimens.ToggleWidth, StreamsDimens.ToggleHeight)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .clip(CircleShape)
-            .background(track),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(Modifier.offset(x = offset).size(20.dp).clip(CircleShape).background(thumb))
+fun StreamsSwitch(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    trackOn: Color = StreamsThemeExtras.current.primary,
+    trackOff: Color = StreamsThemeExtras.current.surfaces.containerHigh,
+    thumb: Color = StreamsThemeExtras.current.text,
+) {
+    val slide = animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 420f), label = "toggle")
+    // Read only while drawing, so the animation never rebuilds the row.
+    Canvas(modifier.size(StreamsDimens.ToggleWidth, StreamsDimens.ToggleHeight).graphicsLayer { alpha = if (enabled) 1f else 0.45f }) {
+        val f = slide.value
+        drawRoundRect(lerp(trackOff, trackOn, f.coerceIn(0f, 1f)), cornerRadius = CornerRadius(size.height / 2))
+        val margin = 3.dp.toPx()
+        val d = size.height - 2 * margin
+        val moving = (4 * f * (1 - f)).coerceIn(0f, 1f)
+        val center = margin + d / 2 + (size.width - 2 * margin - d) * f
+        val width = d * (1f + 0.4f * moving)
+        val left = (center - width / 2).coerceAtLeast(margin)
+        val right = (center + width / 2).coerceAtMost(size.width - margin)
+        val height = d * (1f - 0.14f * moving)
+        drawRoundRect(thumb, topLeft = Offset(left, (size.height - height) / 2), size = Size(right - left, height), cornerRadius = CornerRadius(height / 2))
     }
 }
 
@@ -120,8 +130,7 @@ fun RatingBadge(value: String, modifier: Modifier = Modifier) {
     Row(
         modifier
             .height(StreamsDimens.RatingBadgeHeight)
-            .clip(RoundedCornerShape(StreamsDimens.RadiusBadge))
-            .background(Color.Black.copy(alpha = 0.78f))
+            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(StreamsDimens.RadiusBadge))
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),

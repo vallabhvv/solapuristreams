@@ -33,6 +33,11 @@ class ReminderRepository(private val context: Context, private val db: StreamsDa
     override fun keys(playlistId: Long): Flow<Set<String>> =
         db.reminders().observe(playlistId).map { list -> list.mapTo(HashSet()) { key(it.channelId, it.startMs) } }
 
+    /** Every reminder that is still to come, of all playlists (Settings › Other › Reminders). */
+    override val all: Flow<List<Reminder>> = db.reminders().observeAll().map { list -> list.map { it.toReminder() } }
+
+    private fun ReminderEntity.toReminder() = Reminder(playlistId, channelId, channelName, title, startMs, remindAtMs)
+
     override suspend fun set(playlistId: Long, channelId: String, channelName: String, title: String, startMs: Long, minutesBefore: Int) {
         val at = (startMs - minutesBefore * 60_000L).coerceAtLeast(System.currentTimeMillis())
         db.reminders().upsert(ReminderEntity(playlistId, channelId, startMs, title, channelName, at))
@@ -55,7 +60,7 @@ class ReminderRepository(private val context: Context, private val db: StreamsDa
         db.reminders().deleteOlderThan(now - 6 * 3_600_000L)
         return db.reminders().due(now).map { r ->
             remove(r.playlistId, r.channelId, r.startMs)
-            Reminder(r.playlistId, r.channelId, r.channelName, r.title, r.startMs, r.remindAtMs)
+            r.toReminder()
         }
     }
 

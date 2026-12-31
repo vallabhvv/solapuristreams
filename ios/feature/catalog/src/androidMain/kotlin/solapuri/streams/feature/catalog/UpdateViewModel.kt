@@ -23,6 +23,7 @@ class UpdateViewModel(private val graph: AppGraph) : ViewModel(), AppUpdates {
     val bubbleDismissed: StateFlow<Boolean> = _bubbleDismissed.asStateFlow()
 
     fun checkIfDue() = updater.checkIfDue()
+    fun checkOnOpen() = updater.checkOnOpen()
     override fun checkNow() = updater.checkNow()
     fun dismissBubble() {
         _bubbleDismissed.value = true

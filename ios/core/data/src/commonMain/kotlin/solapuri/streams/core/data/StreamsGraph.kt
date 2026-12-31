@@ -19,11 +19,14 @@ interface StreamsGraph {
     val sync: SyncManager
     val catalog: CatalogRepository
     val playback: PlaybackRepository
+    val streamHistory: StreamHistory
     val parental: ParentalRepository
     val backup: BackupRepository
     val catchUp: CatchUpRepository
     val reminders: ReminderScheduler
     val media: solapuri.streams.core.data.media.MediaDownloads
+    /** Small texts of one part of the app (search history). */
+    fun textStore(name: String): TextStore
     /** The playlist in use. */
     val activePlaylistId: Long?
 }

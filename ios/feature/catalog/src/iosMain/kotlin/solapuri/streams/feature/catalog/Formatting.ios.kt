@@ -10,6 +10,8 @@ import platform.Foundation.NSLocale
 import platform.Foundation.NSNumber
 import platform.Foundation.NSNumberFormatter
 import platform.Foundation.NSNumberFormatterDecimalStyle
+import platform.Foundation.NSRelativeDateTimeFormatter
+import platform.Foundation.NSRelativeDateTimeFormatterStyleNamed
 import platform.Foundation.currentLocale
 import platform.Foundation.dateWithTimeIntervalSince1970
 
@@ -18,6 +20,11 @@ internal actual fun formatCount(n: Int): String = NSNumberFormatter().apply {
     locale = NSLocale.currentLocale
     usesGroupingSeparator = true
 }.stringFromNumber(NSNumber(int = n)) ?: n.toString()
+
+internal actual fun formatAgo(epochMs: Long): String =
+    NSRelativeDateTimeFormatter().apply { dateTimeStyle = NSRelativeDateTimeFormatterStyleNamed }
+        .localizedStringForDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1000.0), relativeToDate = NSDate())
+        .replaceFirstChar { it.uppercase() }
 
 private fun dateText(epochMs: Long, date: NSDateFormatterStyle, time: NSDateFormatterStyle): String = NSDateFormatter().apply {
     dateStyle = date

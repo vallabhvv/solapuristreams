@@ -147,7 +147,7 @@ private fun TabsScaffold(
             ) {
                 // Same actions as before; the refresh button fades instead of jumping while a sync runs.
                 if (tab == Tab.LIVE) {
-                    BarIconButton(solapuri.streams.core.designsystem.StreamsLineIcons.Grid, "Multi-screen", onOpenMulti)
+                    BarIconButton(solapuri.streams.core.designsystem.StreamsLineIcons.Grid, "Multiview", onOpenMulti)
                     BarIconButton(solapuri.streams.core.designsystem.StreamsLineIcons.Calendar, "TV Guide", onOpenGuide)
                 }
                 androidx.compose.animation.AnimatedVisibility(

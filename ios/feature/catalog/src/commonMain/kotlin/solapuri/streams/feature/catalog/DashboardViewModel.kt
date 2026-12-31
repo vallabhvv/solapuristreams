@@ -40,8 +40,11 @@ class DashboardViewModel(private val graph: StreamsGraph) : ViewModel() {
 
     private val sync = activeId.flatMapLatest { id -> if (id == null) flowOf(SyncState.Idle) else graph.sync.state(id) }
 
-    /** Recounted whenever the playlist changes or a sync finishes. */
-    private val counts = combine(activeId, sync.map { it is SyncState.Running }.distinctUntilChanged()) { id, running -> id to running }
+    /**
+     * Recounted whenever the playlist changes or a sync finishes, and as a Stalker portal's movies and shows arrive
+     * in the background (its finished update's counts grow).
+     */
+    private val counts = combine(activeId, sync.map { (it is SyncState.Running) to (it as? SyncState.Done)?.counts }.distinctUntilChanged()) { id, s -> id to s.first }
         .mapLatest { (id, running) ->
             if (id == null || running) null else graph.catalog.counts(id).let { (c, m, s) -> CatalogCounts(c, m, s) }
         }

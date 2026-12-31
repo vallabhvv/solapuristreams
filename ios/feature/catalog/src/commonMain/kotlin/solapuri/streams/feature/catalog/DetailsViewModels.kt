@@ -10,16 +10,26 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.concurrent.Volatile
 import solapuri.streams.core.data.StreamsGraph
 import solapuri.streams.core.data.CatalogRepository
 import solapuri.streams.core.data.userMessage
 import solapuri.streams.core.model.ContentKind
 import solapuri.streams.core.model.Episode
+import solapuri.streams.core.model.Movie
 import solapuri.streams.core.model.MovieDetails
 import solapuri.streams.core.model.PlaybackRequest
+import solapuri.streams.core.model.Series
 import solapuri.streams.core.model.SeriesDetails
 import solapuri.streams.core.model.WatchProgress
 
+/** The movie or show just tapped: its page opens with the picture and title already there (the rest follows). */
+object DetailsSeed {
+    @Volatile var movie: Movie? = null
+    @Volatile var series: Series? = null
+}
+
+/** [loading] with [details]: the title is known, the plot, cast and backdrop are still on their way. */
 data class MovieDetailsState(
     val loading: Boolean = true,
     val details: MovieDetails? = null,
@@ -27,7 +37,9 @@ data class MovieDetailsState(
 )
 
 class MovieDetailsViewModel(private val graph: StreamsGraph, val playlistId: Long, val movieId: String) : ViewModel() {
-    private val _state = MutableStateFlow(MovieDetailsState())
+    private val _state = MutableStateFlow(
+        MovieDetailsState(details = DetailsSeed.movie?.takeIf { it.playlistId == playlistId && it.id == movieId }?.let { MovieDetails(it, null, null, null, null, null, null, null) }),
+    )
     val state: StateFlow<MovieDetailsState> = _state.asStateFlow()
 
     val isFavorite: StateFlow<Boolean> = graph.catalog.isFavorite(playlistId, ContentKind.MOVIE, movieId)
@@ -44,12 +56,13 @@ class MovieDetailsViewModel(private val graph: StreamsGraph, val playlistId: Lon
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
+                if (_state.value.details == null) graph.catalog.movieNow(playlistId, movieId)?.let { now -> _state.update { it.copy(details = now) } }
                 val details = graph.catalog.movieDetails(playlistId, movieId)
                 _state.value = MovieDetailsState(loading = false, details = details, error = if (details == null) "Movie not found." else null)
                 // Play starts at once: the stream link is ready before the button is pressed (Stalker portals).
                 if (details != null) launch { runCatching { graph.playback.prefetch(playRequest()) } }
             } catch (e: Exception) {
-                _state.value = MovieDetailsState(loading = false, error = e.userMessage())
+                _state.update { it.copy(loading = false, error = e.userMessage()) }
             }
         }
     }
@@ -104,7 +117,10 @@ class SeriesDetailsViewModel(private val graph: StreamsGraph, val playlistId: Lo
             selectedSeason = selected,
             progress = progress,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SeriesDetailsState())
+    }.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5_000),
+        SeriesDetailsState(details = DetailsSeed.series?.takeIf { it.playlistId == playlistId && it.id == seriesId }?.let { SeriesDetails(it, emptyList(), emptyList(), null) }),
+    )
 
     val isFavorite: StateFlow<Boolean> = graph.catalog.isFavorite(playlistId, ContentKind.SERIES, seriesId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)

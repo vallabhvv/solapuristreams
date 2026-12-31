@@ -8,11 +8,17 @@ import okio.BufferedSource
  */
 interface SourceHttp {
     fun get(url: HttpUrl, headers: Map<String, String> = emptyMap()): SourceResponse
+
+    /** The first [bytes] of an answer as text, without waiting for the rest (it may be an endless live stream). */
+    fun head(url: HttpUrl, headers: Map<String, String>, bytes: Long): String =
+        get(url, headers).use { r -> r.body.apply { request(bytes) }.buffer.snapshot().let { it.substring(0, minOf(it.size, bytes.toInt())) }.utf8() }
 }
 
 /** One response; closing it releases the connection. Read the body one way only. */
 abstract class SourceResponse(val code: Int) : AutoCloseable {
     val isSuccessful: Boolean get() = code in 200..299
+
+    open fun header(name: String): String? = null
 
     /** Raw bytes. */
     abstract val body: BufferedSource

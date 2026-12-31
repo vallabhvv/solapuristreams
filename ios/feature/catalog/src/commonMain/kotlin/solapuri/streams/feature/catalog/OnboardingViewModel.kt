@@ -125,6 +125,30 @@ class OnboardingViewModel(private val graph: StreamsGraph) : ViewModel() {
         }
     }
 
+    /** First start: brings back a backup instead of adding a playlist. The app opens as soon as a playlist exists. */
+    fun restoreBackup(text: String) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, error = null, info = "Restoring…") }
+        viewModelScope.launch {
+            try {
+                val result = graph.backup.restore(text)
+                result.createdPlaylistIds.forEach { graph.sync.start(it) }
+                if (result.createdPlaylistIds.isEmpty()) {
+                    _state.update {
+                        it.copy(busy = false, info = "${result.summary()} Add your playlist here, then restore again in Settings to get its favourites back.")
+                    }
+                } else {
+                    reset()
+                    showToast(graph, result.summary(), long = true)
+                }
+            } catch (e: Exception) {
+                restoreFailed(e)
+            }
+        }
+    }
+
+    fun restoreFailed(e: Throwable) = _state.update { it.copy(busy = false, info = null, error = e.userMessage()) }
+
     /** Clears a finished/stale form (e.g. every playlist was deleted and onboarding is shown again). */
     fun reset() {
         syncWatch?.cancel()

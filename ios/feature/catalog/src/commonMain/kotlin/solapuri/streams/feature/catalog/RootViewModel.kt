@@ -29,6 +29,10 @@ sealed interface RootState {
 /** Decides between onboarding and the main screens, and keeps the active playlist's sync state. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RootViewModel(private val graph: StreamsGraph) : ViewModel() {
+    private val startedAt = nowMs()
+
+    /** Read before this start: a playlist added since then does not need the one-time second reading below. */
+    private fun readBefore(p: solapuri.streams.core.model.Playlist) = p.lastSyncedAt?.let { it < startedAt } == true
 
     val state: StateFlow<RootState> = combine(graph.playlists.playlists, graph.playlists.activePlaylist) { all, active ->
         all to active
@@ -74,6 +78,24 @@ class RootViewModel(private val graph: StreamsGraph) : ViewModel() {
         val now = nowMs()
         if (!startChecksDone) {
             startChecksDone = true
+            // Stalker portals: the session opens now, so the first channel, catch-up or search does not wait for it.
+            if (s.playlist.type == solapuri.streams.core.model.PlaylistType.STALKER) graph.catalog.warmUpPortal(pid)
+            // Once after this version: Stalker portals are read again so their channels get catch-up (the archive
+            // flags of many portals were not read before) and their logos.
+            if (o.raw[STALKER_REREAD] != true) {
+                viewModelScope.launch {
+                    graph.options.set(STALKER_REREAD, true)
+                    s.playlists.filter { it.type == solapuri.streams.core.model.PlaylistType.STALKER && it.id != pid && readBefore(it) && o.playlistEnabled(it.id) }.forEach { graph.sync.start(it.id) }
+                    if (s.playlist.type == solapuri.streams.core.model.PlaylistType.STALKER && readBefore(s.playlist) && s.sync !is SyncState.Running) graph.sync.start(pid)
+                }
+            }
+            // Once: M3U playlists were read without their catch-up settings and part of their guide links before.
+            if (o.raw[M3U_REREAD] != true) {
+                viewModelScope.launch {
+                    graph.options.set(M3U_REREAD, true)
+                    s.playlists.filter { it.type == solapuri.streams.core.model.PlaylistType.M3U && readBefore(it) && o.playlistEnabled(it.id) }.forEach { graph.sync.start(it.id).join() }
+                }
+            }
             if (o.updateOnStart(pid) && o.playlistEnabled(pid) && s.sync !is SyncState.Running) {
                 lastAutoUpdate = now
                 graph.sync.start(pid)
@@ -133,6 +155,8 @@ class RootViewModel(private val graph: StreamsGraph) : ViewModel() {
 
     private companion object {
         const val HOUR = 3_600_000L
+        const val STALKER_REREAD = "stalker_reread_0_1_9"
+        const val M3U_REREAD = "m3u_reread_catchup"
     }
 
     fun refresh() {

@@ -55,14 +55,19 @@ object StreamsCast {
     }
 
     /**
-     * The standard Cast button (hidden by the system while no Cast device is on the network), or null when Cast is
-     * not enabled. The button needs an AppCompat theme, so it gets a themed context of its own.
+     * The standard Cast button, or null when Cast is not enabled. It stays visible: a tap lists the Cast devices
+     * (Chromecast, Google TV, TVs with Chromecast built in) or says none was found on the Wi-Fi. The button and its
+     * device picker need an AppCompat theme (the player activity has one; the button gets its own as well).
      */
     fun castButton(context: Context): View? {
         if (!enabled) return null
         return runCatching {
             val themed = ContextThemeWrapper(context, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
-            MediaRouteButton(themed).also { MediaRouteButtonFactory.setUpMediaRouteButton(context, it) }
+            MediaRouteButton(themed).also {
+                it.setAlwaysVisible(true)
+                it.contentDescription = "Cast to a TV"
+                MediaRouteButtonFactory.setUpMediaRouteButton(context, it)
+            }
         }.getOrNull()
     }
 
@@ -85,15 +90,24 @@ object StreamsCast {
 data class CastTarget(val url: String, val mimeType: String)
 
 /**
- * Xtream live channels in MPEG-TS (`/live/u/p/123.ts`) are switched to the provider's HLS output
- * (`/live/u/p/123.m3u8`), because Cast receivers do not play raw MPEG-TS. Every item gets a MIME type,
- * which the Cast converter requires; unknown types are sent as generic video.
+ * Live channels in MPEG-TS are switched to the provider's HLS output, because Cast receivers do not play raw
+ * MPEG-TS: Xtream `/live/u/p/123.ts` and its short form `/u/p/123` become `/live/u/p/123.m3u8`; Stalker / Xtream
+ * portal links (`live.php?…&extension=ts`) ask for `extension=m3u8`. Every item gets a MIME type, which the Cast
+ * converter requires; unknown types are sent as generic video.
  */
 fun castTarget(url: String, mimeType: String?): CastTarget {
     val path = url.substringBefore('?').substringBefore('#')
     val query = url.removePrefix(path)
     if (Regex("/live/[^/]+/[^/]+/[^/]+\\.ts$", RegexOption.IGNORE_CASE).containsMatchIn(path)) {
         return CastTarget(path.dropLast(3) + ".m3u8" + query, MimeTypes.APPLICATION_M3U8)
+    }
+    val tsOrUnknown = mimeType == null || mimeType == MimeTypes.VIDEO_MP2T
+    Regex("^(https?://[^/]+)/([^/]+)/([^/]+)/(\\d+)(\\.ts)?$", RegexOption.IGNORE_CASE).find(path)?.takeIf { tsOrUnknown }?.let { m ->
+        val (root, user, pass, id) = m.destructured
+        return CastTarget("$root/live/$user/$pass/$id.m3u8$query", MimeTypes.APPLICATION_M3U8)
+    }
+    if (tsOrUnknown && Regex("[?&]extension=ts(&|$)", RegexOption.IGNORE_CASE).containsMatchIn(query)) {
+        return CastTarget(path + query.replace(Regex("([?&]extension=)ts(?=&|$)", RegexOption.IGNORE_CASE), "$1m3u8"), MimeTypes.APPLICATION_M3U8)
     }
     if (mimeType != null) return CastTarget(url, mimeType)
     val type = when (path.substringAfterLast('.', "").lowercase()) {

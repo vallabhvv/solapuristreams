@@ -23,15 +23,18 @@ import java.util.concurrent.TimeUnit
 /**
  * The app-wide image loader for posters, covers and channel logos (used by Compose screens and the player
  * overlay alike): a fast artwork HTTP client (short timeouts, high per-host concurrency, dead-host fast-fail),
- * a 25% memory cache and a 256 MB disk cache. Debug builds log failed image requests.
+ * a 25% memory cache and a disk cache of 2 % of the storage (at most 256 MB). Debug builds log failed image requests.
  */
 object StreamsImages {
-    private const val DEAD_HOST_TTL_MS = 2 * 60_000L
+    /** A host is skipped for this long after [DEAD_AFTER] failures in a row (one slow picture is not a dead host). */
+    private const val DEAD_HOST_TTL_MS = 30_000L
+    private const val DEAD_AFTER = 4
     private const val MAX_DEAD_HOSTS = 200
 
     fun newImageLoader(context: Context): ImageLoader {
         val app = context.applicationContext
         val deadHosts = ConcurrentHashMap<String, Long>()
+        val failures = ConcurrentHashMap<String, Int>()
         val imageClient = app.appGraph.httpClient.newBuilder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
@@ -50,11 +53,13 @@ object StreamsImages {
                     throw IOException("Artwork host temporarily unreachable ($key)")
                 }
                 try {
-                    chain.proceed(req)
+                    chain.proceed(req).also { failures.remove(key) }
                 } catch (e: IOException) {
                     if (e is UnknownHostException || e is ConnectException || e is SocketTimeoutException || e.cause is SocketTimeoutException) {
                         if (deadHosts.size >= MAX_DEAD_HOSTS) deadHosts.clear()
-                        deadHosts[key] = System.currentTimeMillis()
+                        val inARow = (failures[key] ?: 0) + 1
+                        failures[key] = inARow
+                        if (inARow >= DEAD_AFTER || e is UnknownHostException) deadHosts[key] = System.currentTimeMillis()
                     }
                     throw e
                 }
@@ -62,12 +67,17 @@ object StreamsImages {
             .build()
         val isTv = solapuri.streams.core.data.DeviceKind.isTv(app)
         return ImageLoader.Builder(app)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { imageClient })) }
+            .components {
+                add(ShownSize)
+                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
+            }
             .memoryCache { MemoryCache.Builder().maxSizePercent(app, 0.25).build() }
             .diskCache {
                 DiskCache.Builder()
                     .directory(app.cacheDir.resolve("artwork"))
-                    .maxSizeBytes(256L * 1024 * 1024)
+                    // 2 % of the storage, at most 256 MB: a Fire TV Stick has 5 GB for everything.
+                    .maxSizePercent(0.02)
+                    .maximumMaxSizeBytes(256L * 1024 * 1024)
                     .build()
             }
             // Parallel decoding keeps poster grids snappy while scrolling; TV disables crossfade and prefers RGB565.
@@ -78,6 +88,8 @@ object StreamsImages {
                     allowRgb565(true)
                 } else {
                     crossfade(120)
+                    // Phones with little memory: half the memory per picture.
+                    if ((app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice) allowRgb565(true)
                 }
             }
             .apply { if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) logger(DebugLogger()) }

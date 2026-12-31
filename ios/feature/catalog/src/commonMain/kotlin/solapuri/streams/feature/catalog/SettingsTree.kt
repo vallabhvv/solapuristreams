@@ -91,8 +91,8 @@ data class SetAction(
 data class SetInfo(override val id: String, val title: String, val value: String) : SettingItem
 
 /**
- * A row that can be moved up and down (Manage groups › Reorder groups). TV: OK picks it up, Up/Down move it, OK
- * drops it. Phone: arrow buttons.
+ * A row that can be moved up and down (Manage groups › Reorder groups); a step past the end stops there. TV: OK picks it
+ * up, Up/Down move it (hold Left / Right: to the top / bottom), OK drops it. Phone: hold and drag, or its buttons.
  */
 data class SetMove(override val id: String, val title: String, val onMove: (Int) -> Unit) : SettingItem
 
@@ -130,6 +130,7 @@ data class SettingsInputs(
     val updatesEnabled: Boolean,
     val version: String,
     val website: String,
+    val reminders: List<solapuri.streams.core.data.Reminder>,
 )
 
 /** Collects [SettingsInputs] and returns a page builder for the current values. */
@@ -147,8 +148,9 @@ fun rememberSettingsTree(version: String, website: String, host: SettingsHost): 
     val unlocked by parental.unlocked.collectAsStateWithLifecycle()
     val lockable by parental.categories.collectAsStateWithLifecycle()
     val update by updates.state.collectAsStateWithLifecycle()
+    val reminders by graph.reminders.all.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
-    val inputs = SettingsInputs(options, rows, sources, playerMode, pinSet, unlocked, lockable, update, updates.enabled, version, website)
+    val inputs = SettingsInputs(options, rows, sources, playerMode, pinSet, unlocked, lockable, update, updates.enabled, version, website, reminders)
     val builder = remember(settings, parental, updates, host) { SettingsBuilder(graph, settings, parental, updates, host, scope) }
     return inputs to builder
 }
@@ -236,15 +238,15 @@ class SettingsBuilder(
         }
 
     fun page(id: String, i: SettingsInputs): SettingsPage = when {
-        id == ROOT -> SettingsPage(ROOT, "Settings", listOf(
+        id == ROOT -> SettingsPage(ROOT, "Settings", listOfNotNull(
             SetLink("general", "General", null, "general"),
             SetLink("playlists", "Playlists", "${i.rows.size} playlist" + if (i.rows.size == 1) "" else "s", "playlists"),
             SetLink("epg", "EPG", "TV guide", "epg"),
             SetLink("appearance", "Appearance", null, "appearance"),
             SetLink("playback", "Playback", null, "playback"),
-            SetLink("remote", "Remote control", null, "remote"),
+            SetLink("remote", "Remote control", null, "remote").takeIf { host.isTv },
             SetLink("parental", "Parental controls", if (i.pinSet) "On" else "Off", "parental"),
-            SetLink("other", "Other", "Search, reminders, recording, VOD", "other"),
+            SetLink("other", "Other", "Search, reminders, recording, single stream", "other"),
             SetLink("about", "About", i.version, "about"),
         ))
         id == "general" -> generalPage(i)
@@ -263,10 +265,10 @@ class SettingsBuilder(
     // --- General ---------------------------------------------------------------------------------
 
     private fun generalPage(i: SettingsInputs) = SettingsPage("general", "General", buildList {
-        add(toggle(i, Opt.AUTO_BOOT, "Auto start app on boot", "May not work on all devices"))
-        add(toggle(i, Opt.AUTO_WAKE, "Auto start app on wake up from sleep mode", "May not work on all devices"))
+        if (!ON_IOS) add(toggle(i, Opt.AUTO_BOOT, "Auto start app on boot", "May not work on all devices"))
+        if (!ON_IOS) add(toggle(i, Opt.AUTO_WAKE, "Auto start app on wake up from sleep mode", "May not work on all devices"))
         if (host.isTv) add(toggle(i, Opt.LAST_CHANNEL, "Turn on last channel on app start"))
-        if (!host.isTv) add(toggle(i, Opt.PIP_HOME, "Switch to picture-in-picture mode on press Home"))
+        if (!host.isTv && !ON_IOS) add(toggle(i, Opt.PIP_HOME, "Switch to picture-in-picture mode on press Home"))
         if (host.isTv) add(toggle(i, Opt.CONFIRM_EXIT, "Confirm exit by second press Back"))
         add(SetText("ua", "User-Agent", i.options.string(Opt.USER_AGENT), hint = "Leave empty for the app's own", display = i.options.string(Opt.USER_AGENT).ifBlank { "Not set" }) { v ->
             launch { opts.set(Opt.USER_AGENT, v) }
@@ -331,14 +333,14 @@ class SettingsBuilder(
             add(SetToggle("use", "Use this playlist", if (row.active) "In use" else "Switch the app to this playlist", row.active, enabled = !row.active && enabled) { settings.setActive(pid) })
             add(SetText("name", "Playlist name", p.name) { v -> launch { graph.playlists.rename(pid, v) } })
             add(SetLink("epgSources", "EPG sources", if (row.active) "${i.sources.size} source" + if (i.sources.size == 1) "" else "s" else "Open EPG while this playlist is in use", "epg", enabled = row.active))
-            add(SetLink("catchup", "Catch-up", when (p.type) { PlaylistType.XTREAM -> "Xtream Codes"; PlaylistType.STALKER -> "Not available for portals yet"; else -> "From the playlist" }, "playlist/$pid/catchup"))
+            add(SetLink("catchup", "Catch-up", when (p.type) { PlaylistType.XTREAM -> "Xtream Codes"; PlaylistType.STALKER -> "From the portal"; else -> "From the playlist" }, "playlist/$pid/catchup"))
             val ua = i.options.playlistUserAgent(pid)
             add(SetText("ua", "User-Agent", ua, hint = "Leave empty to use the general one", display = ua.ifBlank { "Not set" }) { v -> launch { opts.set(Opt.P_USER_AGENT + pid, v) } })
             if (xtream) add(SetLink("xtream", "Xtream Codes parameters", p.serverUrl, "playlist/$pid/xtream"))
             if (p.type == PlaylistType.STALKER) add(SetLink("stalker", "Stalker portal parameters", p.serverUrl, "playlist/$pid/stalker"))
             if (p.type == PlaylistType.M3U) {
                 add(SetToggle("live", "Include TV channels", "Applied on the next playlist update", i.options.includeLive(pid)) { v -> launch { opts.set(Opt.P_NO_LIVE + pid, !v) } })
-                add(SetToggle("vod", "Include VOD", "Movies and shows; applied on the next playlist update", i.options.includeVod(pid)) { v -> launch { opts.set(Opt.P_NO_VOD + pid, !v) } })
+                add(SetToggle("vod", "Include movies and shows", "Applied on the next playlist update", i.options.includeVod(pid)) { v -> launch { opts.set(Opt.P_NO_VOD + pid, !v) } })
             }
             add(SetLink("groups", "Manage groups", "Show, hide and order groups", "playlist/$pid/groups"))
             add(SetAction("account", "Account information", "Connections, expiry, status") { host.showAccount(pid) })
@@ -358,7 +360,7 @@ class SettingsBuilder(
         val p = i.rows.firstOrNull { it.playlist.id == pid }?.playlist ?: return page(ROOT, i)
         val offset = i.options.catchupOffsetSec(pid)
         return SettingsPage(id, "Catch-up", listOf(
-            SetInfo("type", "Type", when (p.type) { PlaylistType.XTREAM -> "Xtream Codes"; PlaylistType.STALKER -> "Stalker portal (not available yet)"; else -> "From the playlist (catch-up attributes)" }),
+            SetInfo("type", "Type", when (p.type) { PlaylistType.XTREAM -> "Xtream Codes"; PlaylistType.STALKER -> "Stalker portal (TV archive)"; else -> "From the playlist (catch-up attributes)" }),
             SetChoice("days", "Duration, days", listOf("0" to "As the provider says") + listOf(1, 2, 3, 5, 7, 14, 30).map { it.toString() to it.toString() }, i.options.catchupDays(pid).toString(),
                 note = "How far back the guide offers catch-up on channels that have an archive.") { v -> launch { opts.set(Opt.P_CATCHUP_DAYS + pid, v.toInt()) } },
             SetText("offset", "Start time offset, h:min:sec", formatOffset(offset), hint = "-0:30:00", display = formatOffset(offset)) { v ->
@@ -393,7 +395,7 @@ class SettingsBuilder(
                 settings.setLiveFormat(pid, StreamFormat.valueOf(v))
             })
             add(SetToggle("live", "Include TV channels", "Applied on the next playlist update", i.options.includeLive(pid)) { v -> launch { opts.set(Opt.P_NO_LIVE + pid, !v) } })
-            add(SetToggle("vod", "Include VOD", "Movies and shows; applied on the next playlist update", i.options.includeVod(pid)) { v -> launch { opts.set(Opt.P_NO_VOD + pid, !v) } })
+            add(SetToggle("vod", "Include movies and shows", "Applied on the next playlist update", i.options.includeVod(pid)) { v -> launch { opts.set(Opt.P_NO_VOD + pid, !v) } })
             add(SetInfo("expires", "Expiration date", p.expiresAt?.let { Texts.date(it) } ?: "–"))
             add(SetInfo("connections", "Connections allowed", p.maxConnections?.toString() ?: "–"))
         })
@@ -444,7 +446,7 @@ class SettingsBuilder(
                 add(SetAction("discard", "Discard changes") { stalkerDrafts.remove(pid) })
             }
             add(SetToggle("live", "Include TV channels", "Applied on the next playlist update", i.options.includeLive(pid)) { v -> launch { opts.set(Opt.P_NO_LIVE + pid, !v) } })
-            add(SetToggle("vod", "Include VOD", "Movies and shows; applied on the next playlist update", i.options.includeVod(pid)) { v -> launch { opts.set(Opt.P_NO_VOD + pid, !v) } })
+            add(SetToggle("vod", "Include movies and shows", "Applied on the next playlist update", i.options.includeVod(pid)) { v -> launch { opts.set(Opt.P_NO_VOD + pid, !v) } })
             add(SetInfo("expires", "Expiration date", p.expiresAt?.let { Texts.date(it) } ?: "–"))
         })
     }
@@ -484,7 +486,8 @@ class SettingsBuilder(
         // Reordering means manual order from now on.
         if (graph.options.options.value.groupSort(pid, kind.name) != GroupSort.MANUAL) launch { opts.set(sortKey, GroupSort.MANUAL.name) }
         val list = groupsOf(pid, kind).orEmpty()
-        return SettingsPage(id, "Reorder groups · ${kindTitle(kind)}", list.map { g ->
+        val help = if (host.isTv) emptyList() else listOf(SetHeader("help", "Hold a group, then drag it"))
+        return SettingsPage(id, "Reorder groups · ${kindTitle(kind)}", help + list.map { g ->
             SetMove("m${g.category.id}", g.category.name + if (g.hidden) "  (hidden)" else "") { delta -> moveGroup(pid, kind, g.category.id, delta) }
         })
     }
@@ -522,17 +525,17 @@ class SettingsBuilder(
     // --- Appearance ------------------------------------------------------------------------------
 
     private fun appearancePage(id: String, i: SettingsInputs): SettingsPage = when (id) {
-        "appearance" -> SettingsPage(id, "Appearance", listOf(
+        "appearance" -> SettingsPage(id, "Appearance", listOfNotNull(
             SetLink("guide", "TV guide", null, "appearance/guide"),
             SetLink("player", "Player", null, "appearance/player"),
             SetLink("groups", "Groups", null, "appearance/groups"),
             SetLink("logos", "Logos", null, "appearance/logos"),
             choice(i, Opt.FONT, "Font size", i.options.fontSize, { it.label }),
             SetLink("colors", "Color theme", if (i.options.background == i.options.accent) i.options.background.label else "${i.options.background.label} background · ${i.options.accent.label} accent", "appearance/colors"),
-            numbers(i, Opt.OPACITY, "User interface transparency, %", (1..10).map { it * 10 }, note = "100 = solid panels; lower values let more of the picture show through Settings."),
+            numbers(i, Opt.OPACITY, "User interface transparency, %", (1..10).map { it * 10 }, note = "100 = solid panels; lower values let more of the picture show through Settings.").takeIf { host.isTv },
         ))
-        "appearance/guide" -> SettingsPage(id, "TV guide", listOf(
-            choice(i, Opt.GUIDE_SORT, "Channels sorting", i.options.guideSort, { it.label }),
+        // The rest is the TV's guide; the phone's has its own look.
+        "appearance/guide" -> SettingsPage(id, "TV guide", listOf(choice(i, Opt.GUIDE_SORT, "Channels sorting", i.options.guideSort, { it.label })) + if (!host.isTv) emptyList() else listOf(
             toggle(i, Opt.GUIDE_PREVIEW, "Preview", "The small picture at the top of the guide"),
             toggle(i, Opt.CHANNEL_NAMES_EDITOR, "Channel names editor", "Adds Rename channel to the long-press menu in the guide"),
             toggle(i, Opt.GUIDE_NUMBERS, "Show channel numbers"),
@@ -559,9 +562,9 @@ class SettingsBuilder(
             numbers(i, Opt.PANELS_TIMEOUT, "Panels timeout, sec", listOf(3, 5, 7, 10, 15, 20, 30)),
             toggle(i, Opt.BLACK_ON_SWITCH, "Show black screen when switching channels"),
         ))
-        "appearance/player/list" -> SettingsPage(id, "Channels list", listOf(
+        "appearance/player/list" -> SettingsPage(id, "Channels list", listOfNotNull(
             toggle(i, Opt.LIST_PROGRAMS, "Show programs"),
-            toggle(i, Opt.LIST_AUTOPLAY, "Autoplay channels", "Moving through the list switches the channel"),
+            toggle(i, Opt.LIST_AUTOPLAY, "Autoplay channels", "Moving through the list switches the channel").takeIf { host.isTv },
             toggle(i, Opt.LIST_STAY, "Stay on list when switching channels"),
         ))
         "appearance/player/info" -> SettingsPage(id, "Info panel", listOf(
@@ -586,7 +589,7 @@ class SettingsBuilder(
         "appearance/player/menu" -> SettingsPage(id, "Menu", buildList {
             add(SetHeader("visible", "Visible buttons"))
             val hidden = i.options.menuHidden
-            solapuri.streams.core.player.PlayerMenuButtons.forEach { (key, label) ->
+            solapuri.streams.core.player.PlayerMenuButtons.filterNot { ON_IOS && it.first in setOf("pip", "video") }.forEach { (key, label) ->
                 add(SetToggle("b$key", label, null, key !in hidden) { v ->
                     val next = if (v) hidden - key else hidden + key
                     launch { opts.set(Opt.MENU_HIDDEN, next.joinToString(",")) }
@@ -621,13 +624,13 @@ class SettingsBuilder(
     private fun playbackPage(id: String, i: SettingsInputs): SettingsPage = when (id) {
         "playback/afr" -> SettingsPage(id, "Auto frame rate (AFR)", listOf(
             toggle(i, Opt.AFR_TV, "Enable for TV"),
-            toggle(i, Opt.AFR_VOD, "Enable for VOD"),
+            toggle(i, Opt.AFR_VOD, "Enable for movies and shows"),
             toggle(i, Opt.AFR_50_60, "Switch rate for 50/60 FPS only", enabled = i.options.bool(Opt.AFR_TV) || i.options.bool(Opt.AFR_VOD)),
             toggle(i, Opt.AFR_RESOLUTION, "Switch screen resolution", enabled = i.options.bool(Opt.AFR_TV) || i.options.bool(Opt.AFR_VOD)),
             numbers(i, Opt.AFR_DELAY, "Delay before switching, sec", listOf(0, 1, 2, 3, 5), enabled = i.options.bool(Opt.AFR_TV) || i.options.bool(Opt.AFR_VOD),
                 note = "Switches the TV's refresh rate to match the video's frame rate for smoother motion. Not all devices support it."),
         ))
-        else -> SettingsPage("playback", "Playback", listOf(
+        else -> SettingsPage("playback", "Playback", listOfNotNull(
             SetChoice(
                 Opt.BUFFER, "Buffer size", BufferSize.entries.map { it.name to it.label }, i.options.bufferSize.name,
                 note = "How much video is downloaded before playback starts. Larger helps if a channel often buffers, but channels take longer to start.",
@@ -635,21 +638,23 @@ class SettingsBuilder(
             SetChoice(
                 Opt.SOFTWARE_AUDIO, "Audio decoder", listOf("hw" to "Hardware", "sw" to "Software"), if (i.options.softwareAudio) "sw" else "hw",
                 note = "Try the software audio decoder if your device has issues decoding audio with the hardware decoder.",
-            ) { v -> launch { opts.setSoftwareAudio(v == "sw") } },
+            ) { v -> launch { opts.setSoftwareAudio(v == "sw") } }.takeUnless { ON_IOS },
             SetChoice(
                 Opt.SOFTWARE_VIDEO, "Video decoder", listOf("hw" to "Hardware", "sw" to "Software"), if (i.options.softwareVideo) "sw" else "hw",
                 note = "Try the software video decoder if your device has issues decoding video with the hardware decoder.",
             ) { v -> launch { opts.set(Opt.SOFTWARE_VIDEO, v == "sw") } },
             SetChoice(
                 Opt.DEINTERLACE, "Deinterlace", listOf("auto" to "Auto", "on" to "On", "off" to "Off"), i.options.string(Opt.DEINTERLACE),
-                note = "Removes the comb lines interlaced channels show on movement. Auto: only for interlaced channels, like VLC (TV boxes use their own video hardware). On: every channel (can make video stutter on slower devices). Not used for protected (DRM) streams.",
+                note = "Removes the comb lines interlaced channels show on movement. " +
+                    if (ON_IOS) "Auto: only for interlaced channels. On: every channel. A change applies from the next channel."
+                    else "Auto: only for interlaced channels, like VLC (TV boxes use their own video hardware). On: every channel (can make video stutter on slower devices). Not used for protected (DRM) streams.",
             ) { v -> launch { opts.set(Opt.DEINTERLACE, v) } },
-            SetLink("afr", "Auto frame rate (AFR)", if (i.options.bool(Opt.AFR_TV) || i.options.bool(Opt.AFR_VOD)) "On" else "Off", "playback/afr"),
-            toggle(i, Opt.SURROUND, "Select surround audio track by default", "5.1 / 7.1 when a channel offers it"),
-            toggle(i, Opt.PASSTHROUGH, "Audio passthrough", "Sends Dolby / DTS sound to the TV or receiver as it is"),
+            SetLink("afr", "Auto frame rate (AFR)", if (i.options.bool(Opt.AFR_TV) || i.options.bool(Opt.AFR_VOD)) "On" else "Off", "playback/afr").takeUnless { ON_IOS },
+            toggle(i, Opt.SURROUND, "Select surround audio track by default", "5.1 / 7.1 when a channel offers it").takeUnless { ON_IOS },
+            toggle(i, Opt.PASSTHROUGH, "Audio passthrough", "Sends Dolby / DTS sound to the TV or receiver as it is").takeUnless { ON_IOS },
             SetChoice("player", "Use external player", listOf(PlayerMode.BUILT_IN.name to "No", PlayerMode.EXTERNAL.name to "Yes (another app)"), i.playerMode.name,
                 note = "Another app receives the stream link, which includes your playlist login.",
-            ) { v -> settings.setPlayerMode(PlayerMode.valueOf(v)) },
+            ) { v -> settings.setPlayerMode(PlayerMode.valueOf(v)) }.takeUnless { ON_IOS },
             numbers(i, Opt.SKIP, "Skip steps", listOf(5, 10, 15, 30, 60), { "$it seconds" }),
         ))
     }
@@ -727,30 +732,40 @@ class SettingsBuilder(
     // --- Other -----------------------------------------------------------------------------------
 
     private fun otherPage(id: String, i: SettingsInputs): SettingsPage = when (id) {
-        "other/search" -> SettingsPage(id, "Search", listOf(
-            toggle(i, Opt.SEARCH_VOICE, "Prefer voice search", "Search opens listening (devices with voice input)"),
+        "other/search" -> SettingsPage(id, "Search", listOfNotNull(
+            toggle(i, Opt.SEARCH_VOICE, "Prefer voice search", "Search opens listening (devices with voice input)").takeIf { host.isTv },
             toggle(i, Opt.SEARCH_HISTORY, "Show search history"),
             toggle(i, Opt.SEARCH_FAVORITES_FIRST, "Show favorite channels first"),
-            toggle(i, Opt.SEARCH_STAY, "Stay on search screen when switching channels", "Back from a channel opened in Search returns to Search"),
+            // The phone always returns to Search.
+            toggle(i, Opt.SEARCH_STAY, "Stay on search screen when switching channels", "Back from a channel opened in Search returns to Search").takeIf { host.isTv },
         ))
         "other/recording" -> SettingsPage(id, "Recording", listOf(
-            SetInfo("folder", "Recordings folder", "Download/Solapuri/Recordings"),
+            SetInfo("folder", "Recordings folder", "${solapuri.streams.core.data.media.SAVED_FOLDER}/Recordings" + if (ON_IOS) ". Keep the app open while it records: iPhone and iPad stop it when you leave." else ""),
             numbers(i, Opt.RECORD_BEFORE, "Start recording before program start, min", listOf(0, 1, 2, 5, 10, 15, 30), note = "For recordings scheduled from the TV guide (long press on a programme that has not started)."),
             numbers(i, Opt.RECORD_AFTER, "Stop recording after program end, min", listOf(0, 1, 2, 5, 10, 15, 30)),
         ))
-        "other/vod" -> SettingsPage(id, "VOD", listOf(toggle(i, Opt.AUTOPLAY_NEXT, "Autoplay next episode")))
-        "other/reminders" -> SettingsPage(id, "Reminders", listOf(
+        "other/vod" -> SettingsPage(id, "Movies and shows", listOf(toggle(i, Opt.AUTOPLAY_NEXT, "Autoplay next episode")))
+        "other/stream" -> SettingsPage(id, "Single stream", listOf(
+            toggle(i, Opt.STREAM_HISTORY, "Save history", "Remembers the streams you open by their address, on this device only"),
+            SetAction("clear", "Delete history", "Every stream in the list", confirm = "Delete the whole single stream history?", destructive = true) { graph.streamHistory.clear() },
+        ))
+        "other/reminders" -> SettingsPage(id, "Reminders", listOfNotNull(
             numbers(i, Opt.REMIND_BEFORE, "Remind before program start, min", listOf(0, 1, 2, 3, 4, 5, 10, 15, 20, 30)),
             numbers(i, Opt.REMIND_TIMEOUT, "Popup timeout, sec", listOf(0, 5, 10, 15, 20, 30, 40, 50, 60), { if (it == 0) "None" else it.toString() }),
             SetChoice(Opt.REMIND_ACTION, "Default action", listOf("WATCH" to "Watch", "DISMISS" to "Dismiss"), i.options.string(Opt.REMIND_ACTION),
                 note = "What happens when the reminder pop-up times out.") { v -> launch { opts.set(Opt.REMIND_ACTION, v) } },
-            toggle(i, Opt.REMIND_WAKE, "Wake up from sleep mode", "Opens the app on the channel when the reminder is due. May not work on all devices"),
-        ))
+            toggle(i, Opt.REMIND_WAKE, "Wake up from sleep mode", "Opens the app on the channel when the reminder is due. May not work on all devices").takeUnless { ON_IOS },
+        ) + if (i.reminders.isEmpty()) emptyList() else listOf(SetHeader("set", "Your reminders")) + i.reminders.map { r ->
+            SetAction("r${r.playlistId}/${r.channelId}/${r.startMs}", r.title, "${Texts.dateTime(r.startMs)} · ${r.channelName}", confirm = "Remove this reminder?") {
+                launch { graph.reminders.remove(r.playlistId, r.channelId, r.startMs) }
+            }
+        })
         else -> SettingsPage("other", "Other", listOf(
             SetLink("search", "Search", null, "other/search"),
             SetLink("reminders", "Reminders", null, "other/reminders"),
             SetLink("recording", "Recording", null, "other/recording"),
-            SetLink("vod", "VOD", null, "other/vod"),
+            SetLink("vod", "Movies and shows", null, "other/vod"),
+            SetLink("stream", "Single stream", null, "other/stream"),
         ))
     }
 

@@ -1,6 +1,10 @@
 package solapuri.streams.mobile.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,14 +16,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,22 +38,31 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -55,6 +74,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import solapuri.streams.brand.Brand
 import solapuri.streams.core.data.update.AppRelease
+import solapuri.streams.core.designsystem.StreamsDimens
+import solapuri.streams.core.designsystem.StreamsSwitch
 import solapuri.streams.core.designsystem.StreamsThemeExtras
 import solapuri.streams.feature.catalog.ParentalViewModel
 import solapuri.streams.feature.catalog.PinDialog
@@ -68,6 +89,7 @@ import solapuri.streams.feature.catalog.SetLink
 import solapuri.streams.feature.catalog.SetMove
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import solapuri.streams.feature.catalog.SetText
 import solapuri.streams.feature.catalog.SetToggle
 import solapuri.streams.feature.catalog.SettingItem
@@ -77,6 +99,7 @@ import solapuri.streams.feature.catalog.SettingsPage
 import solapuri.streams.feature.catalog.SettingsViewModel
 import solapuri.streams.feature.catalog.sharedViewModel
 import solapuri.streams.feature.catalog.rememberSettingsTree
+import kotlin.math.abs
 
 /**
  * Phone Settings, the same tree as on TV (analysis/tv-interface-spec.md › Settings). Portrait: the section list,
@@ -183,19 +206,18 @@ fun SettingsScreen(onAddPlaylist: () -> Unit, @Suppress("UNUSED_PARAMETER") onOp
             title = { Text(c.title) },
             text = {
                 // Long lists (colours, languages) scroll inside the dialog, opening at the selected option.
-                Column {
-                    val selectedIndex = c.options.indexOfFirst { it.first == c.selected }.coerceAtLeast(0)
-                    val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (selectedIndex - 2).coerceAtLeast(0))
-                    androidx.compose.foundation.lazy.LazyColumn(state = listState, modifier = Modifier.weight(1f, fill = false)) {
-                        items(c.options.size) { i ->
-                            val (value, label) = c.options[i]
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { c.onPick(value); choice = null }, verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = value == c.selected, onClick = { c.onPick(value); choice = null })
-                                Text(label)
-                            }
+                // The note scrolls with them: in landscape it used to push all options but the first out of sight.
+                val selectedIndex = c.options.indexOfFirst { it.first == c.selected }.coerceAtLeast(0)
+                val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (selectedIndex - 2).coerceAtLeast(0))
+                LazyColumn(state = listState) {
+                    items(c.options.size) { i ->
+                        val (value, label) = c.options[i]
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(value == c.selected, role = Role.RadioButton) { c.onPick(value); choice = null }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = value == c.selected, onClick = null, modifier = Modifier.padding(12.dp))
+                            Text(label)
                         }
                     }
-                    c.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = StreamsThemeExtras.current.textMuted, modifier = Modifier.padding(top = 8.dp)) }
+                    c.note?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = StreamsThemeExtras.current.textMuted, modifier = Modifier.padding(top = 8.dp)) } }
                 }
             },
             confirmButton = { TextButton(onClick = { choice = null }) { Text("Close") } },
@@ -306,12 +328,142 @@ private fun SettingsPageList(
 ) {
     // Each page opens at its top (not at the scroll position of the page shown before).
     val listState = androidx.compose.runtime.remember(page.id) { androidx.compose.foundation.lazy.LazyListState() }
-    LazyColumn(modifier, state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-        items(page.items, key = { page.id + it.id }) { item ->
-            SettingListItem(item, selected = item is SetLink && item.target == selected, onOpen, onChoice, onEdit, onConfirm)
+    val drag = remember(listState) { RowDrag(listState) }
+    LaunchedEffect(drag.key) { if (drag.key != null) drag.scrollAtEdges() }
+    val items by rememberUpdatedState(page.items)
+    val haptics = LocalHapticFeedback.current
+    val dragging = if (page.items.none { it is SetMove }) Modifier else Modifier.pointerInput(drag) {
+        detectDragGesturesAfterLongPress(
+            onDragStart = { at -> if (drag.start(at.y, items)) haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+            onDrag = { change, by ->
+                change.consume()
+                drag.moveBy(by)
+            },
+            onDragEnd = drag::stop,
+            onDragCancel = drag::stop,
+        )
+    }
+    // While a row is held, the finger moves the row and not the list.
+    LazyColumn(modifier.then(dragging), state = listState, contentPadding = PaddingValues(bottom = 24.dp), userScrollEnabled = drag.key == null) {
+        items(page.items, key = { page.id + it.id }, contentType = { it::class }) { item ->
+            val key = page.id + item.id
+            val move = when {
+                item !is SetMove -> Modifier
+                // The row under the finger follows it; the others slide aside.
+                drag.key == key -> Modifier.zIndex(1f).graphicsLayer {
+                    translationY = drag.offset
+                    rotationZ = drag.lean
+                    rotationX = -drag.tilt
+                    // A little smaller than the full-width row, so it looks like a card in the hand.
+                    scaleX = 1f - 0.05f * drag.lifted
+                    scaleY = 1f - 0.05f * drag.lifted
+                    shadowElevation = 14.dp.toPx() * drag.lifted
+                    shape = RoundedCornerShape(StreamsDimens.RadiusCard)
+                    clip = true
+                }.background(StreamsThemeExtras.current.surfaces.containerHigh)
+                else -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+            }
+            Box(move) {
+                SettingListItem(item, selected = item is SetLink && item.target == selected, onOpen, onChoice, onEdit, onConfirm)
+            }
         }
     }
 }
+
+/**
+ * Hold and drag of a [SetMove] row: the order changes as the row passes the middle of its neighbours. The held row
+ * lifts, tilts with the finger's movement like a card in the hand, and glides into its place when let go.
+ */
+private class RowDrag(private val list: LazyListState) {
+    /** The row being dragged, and how far it is drawn from its place in the list. */
+    var key by mutableStateOf<String?>(null)
+        private set
+    var offset by mutableFloatStateOf(0f)
+        private set
+    private var item: SetMove? = null
+
+    /** The held row's look: tilt up/down and lean sideways in degrees, and how far it is lifted (0..1). */
+    var tilt by mutableFloatStateOf(0f)
+        private set
+    var lean by mutableFloatStateOf(0f)
+        private set
+    var lifted by mutableFloatStateOf(0f)
+        private set
+    private var pull = Offset.Zero
+    private var held = false
+
+    /** Picks up the row at [y]; false when it is not one that moves. */
+    fun start(y: Float, items: List<SettingItem>): Boolean {
+        val row = list.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size } ?: return false
+        item = items.getOrNull(row.index) as? SetMove ?: return false
+        offset = 0f
+        pull = Offset.Zero
+        held = true
+        key = row.key as String
+        return true
+    }
+
+    fun moveBy(by: Offset) {
+        if (!held) return
+        offset += by.y
+        pull += by
+        swap()
+    }
+
+    /** Let go: the row glides into its place (see [scrollAtEdges]), then it is a normal row again. */
+    fun stop() {
+        held = false
+    }
+
+    private fun settle() {
+        pull *= 0.8f
+        tilt += ((pull.y * 0.45f).coerceIn(-12f, 12f) - tilt) * 0.25f
+        lean += ((pull.x * 0.12f + pull.y * 0.05f).coerceIn(-4f, 4f) - lean) * 0.25f
+        lifted += ((if (held) 1f else 0f) - lifted) * 0.25f
+        if (held) return
+        pull = Offset.Zero
+        offset *= 0.72f
+        if (abs(offset) < 0.5f && lifted < 0.02f) {
+            key = null
+            tilt = 0f
+            lean = 0f
+            lifted = 0f
+        }
+    }
+
+    private fun swap() {
+        val rows = list.layoutInfo.visibleItemsInfo
+        val own = rows.firstOrNull { it.key == key } ?: return
+        val middle = own.offset + offset + own.size / 2f
+        val target = rows.firstOrNull { it.index != own.index && it.contentType == own.contentType && middle >= it.offset && middle < it.offset + it.size } ?: return
+        val step = target.index - own.index
+        // The row stays under the finger: its place in the list moves by this much.
+        offset -= if (step > 0) target.offset + target.size - own.offset - own.size else target.offset - own.offset
+        item?.onMove(step)
+        // The list would otherwise follow its first row, which may be the one that moved.
+        list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+    }
+
+    /** Dragging near the top or bottom scrolls the list, faster closer to the edge. */
+    suspend fun scrollAtEdges() {
+        while (key != null) {
+            withFrameNanos { }
+            settle()
+            if (!held) continue
+            val info = list.layoutInfo
+            val own = info.visibleItemsInfo.firstOrNull { it.key == key } ?: continue
+            val top = own.offset + offset
+            val above = info.viewportStartOffset + own.size - top
+            val below = top + 2 * own.size - info.viewportEndOffset
+            val by = when { above > 0 -> -above; below > 0 -> below; else -> continue } / 6f
+            offset += list.scrollBy(by)
+            swap()
+        }
+    }
+}
+
+/** More steps than any list has rows: the move stops at the first or last place. */
+private const val MOVE_TO_END = 1_000_000
 
 @Composable
 private fun SettingListItem(
@@ -328,19 +480,23 @@ private fun SettingListItem(
         supportingColor = extras.textSecondary,
     )
     @Composable
-    fun row(title: String, subtitle: String?, color: Color = Color.Unspecified, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
+    fun row(title: String, subtitle: String?, color: Color = Color.Unspecified, trailing: (@Composable () -> Unit)? = null, checked: Boolean? = null, onClick: (() -> Unit)?) {
         ListItem(
             headlineContent = { Text(title, color = color) },
             supportingContent = subtitle?.let { { Text(it, maxLines = 3) } },
             trailingContent = trailing,
             colors = colors,
-            modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+            modifier = when {
+                onClick == null -> Modifier
+                checked != null -> Modifier.toggleable(checked, role = Role.Switch) { onClick() }
+                else -> Modifier.clickable(onClick = onClick)
+            },
         )
     }
     when (item) {
         is SetHeader -> Text(item.text, style = MaterialTheme.typography.labelLarge, color = extras.focusRing, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
         is SetLink -> row(item.title, item.subtitle, color = if (item.enabled) Color.Unspecified else extras.textMuted, trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }) { if (item.enabled) onOpen(item.target) }
-        is SetToggle -> row(item.title, item.subtitle, trailing = { Switch(checked = item.checked, onCheckedChange = item.onChange, enabled = item.enabled) }) {
+        is SetToggle -> row(item.title, item.subtitle, checked = item.checked.takeIf { item.enabled }, trailing = { StreamsSwitch(item.checked, enabled = item.enabled) }) {
             if (item.enabled) item.onChange(!item.checked)
         }
         is SetChoice -> row(item.title, item.selectedLabel, color = if (item.enabled) Color.Unspecified else extras.textMuted) { if (item.enabled) onChoice(item) }
@@ -349,6 +505,14 @@ private fun SettingListItem(
             Row {
                 IconButton(onClick = { item.onMove(-1) }) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up") }
                 IconButton(onClick = { item.onMove(1) }) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down") }
+                var more by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More for ${item.title}") }
+                    DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                        DropdownMenuItem(text = { Text("To the top") }, onClick = { more = false; item.onMove(-MOVE_TO_END) })
+                        DropdownMenuItem(text = { Text("To the bottom") }, onClick = { more = false; item.onMove(MOVE_TO_END) })
+                    }
+                }
             }
         }, onClick = null)
         is SetAction -> row(item.title, item.subtitle, color = when { item.destructive -> MaterialTheme.colorScheme.error; item.highlight -> MaterialTheme.colorScheme.primary; else -> Color.Unspecified }) {

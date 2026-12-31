@@ -57,48 +57,65 @@ data class LivePreviewState(
     val elsewhere: Boolean = false,
 )
 
-/** Multi-screen windows at most. */
-const val MULTI_MAX_SLOTS = 4
+/** Multiview windows at most: as many as this device plays smoothly (Android: nine). */
+expect val MULTI_MAX_SLOTS: Int
 
-/** One multi-screen window: the channel shown in it, or empty. */
+/** One Multiview window. [id] stays with it while other windows come and go. */
 data class MultiSlot(
-    val channel: Channel? = null,
-    val loading: Boolean = false,
+    val id: Int,
+    val channel: Channel,
+    val loading: Boolean = true,
     val error: String? = null,
+    /** Playing full screen: the window lets go of the player, so that it shows its picture again when it is back. */
+    val away: Boolean = false,
 )
 
 data class MultiScreenState(
-    /** Number of windows on screen: 2, 3 or 4. */
-    val slotCount: Int = 2,
-    val slots: List<MultiSlot> = List(MULTI_MAX_SLOTS) { MultiSlot() },
+    val slots: List<MultiSlot> = emptyList(),
     /** The window whose sound is on; the others are muted. */
-    val audioSlot: Int = 0,
-    /** The provider's simultaneous-connection limit, when it reports one (Xtream `max_connections`). */
-    val maxConnections: Int? = null,
+    val audioId: Int? = null,
+    /** Playlist id -> simultaneous connections its provider allows (when it says so). */
+    val limits: Map<Long, Int> = emptyMap(),
 ) {
-    val visibleSlots: List<MultiSlot> get() = slots.take(slotCount)
-    val activeStreams: Int get() = visibleSlots.count { it.channel != null }
+    val full: Boolean get() = slots.size >= MULTI_MAX_SLOTS
 
-    /** More streams than the provider allows: the extra ones are likely to be refused. */
-    val overConnectionLimit: Boolean get() = maxConnections != null && maxConnections > 0 && activeStreams > maxConnections
+    /** More windows from one playlist than its provider allows (the extra ones are likely to be refused): its limit. */
+    val exceededLimit: Int?
+        get() = slots.groupingBy { it.channel.playlistId }.eachCount().firstNotNullOfOrNull { (playlist, n) -> limits[playlist]?.takeIf { it in 1 until n } }
+
+    companion object {
+        /** Columns for [windows] on a [wide] (landscape, TV) or upright screen. */
+        fun columns(windows: Int, wide: Boolean): Int = when {
+            wide -> if (windows <= 1) 1 else if (windows <= 4) 2 else 3
+            else -> if (windows <= 3) 1 else 2
+        }
+    }
 }
 
-internal fun MultiScreenState.withSlot(index: Int, slot: MultiSlot) =
-    copy(slots = slots.toMutableList().also { it[index] = slot })
-
-/** Multi-screen: 2–4 live channels at once, each in its own player; only the selected window has sound. */
+/** Multiview: several live channels at once, each in its own player; only the selected window has sound. */
 expect class MultiScreenViewModel(graph: StreamsGraph) : ViewModel {
     val state: StateFlow<MultiScreenState>
-    fun setSlotCount(count: Int)
-    fun selectAudio(slot: Int)
-    fun assign(slot: Int, channel: Channel)
-    fun retry(slot: Int)
-    fun clear(slot: Int)
+
+    /** The screen opens: what the full-screen player was showing takes the first window, still playing. */
+    fun takeFromPlayer()
+
+    /** Adds [channel] in a new window, or puts it in window [replace]. */
+    fun add(channel: Channel, replace: Int? = null)
+    fun retry(id: Int)
+    fun remove(id: Int)
+
+    /** Gives the sound to window [id]. */
+    fun selectAudio(id: Int)
+
+    /** Window [id] goes full screen with its running stream, which comes back with [resumeAll]. Returns what to play there. */
+    fun toFullScreen(id: Int): PlaybackRequest?
 
     /** Stops every stream while the screen is not visible (closes the provider connections). */
     fun pauseAll()
     fun resumeAll()
 
+    /** The playlists in use (a found channel's playlist is named when there are several). */
+    val playlists: StateFlow<List<solapuri.streams.core.model.Playlist>>
     val includeLocked: StateFlow<Boolean>
     val pickerCategories: StateFlow<List<CategoryItem>>
     val selectedPickerCategory: StateFlow<String>

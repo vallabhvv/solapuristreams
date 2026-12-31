@@ -168,3 +168,24 @@ object RemoteMap {
         (o.raw[GUIDE_PREFIX + name(key, long)] as? String)?.let { v -> GuideKeyAction.entries.firstOrNull { it.name == v } } ?: guideDefault(key, long)
 }
 
+/**
+ * How many rows one repeat of a held Up/Down moves in a list of [size] rows: one at first, more the longer the key has
+ * been held ([heldMs]). Short lists stay slow enough to stop on the right row.
+ */
+fun heldStep(heldMs: Long, size: Int): Int = when {
+    heldMs < 1_500 -> 1
+    heldMs < 3_000 -> 2
+    heldMs < 5_000 -> 4
+    heldMs < 8_000 -> 8
+    else -> 16
+}.coerceAtMost(1 + size / 40)
+
+/**
+ * How far a list is scrolled so that a row from [top] to [bottom] is in view with [margin] beyond it: [from] when it
+ * already is. [height]: the part of the list on screen; [end]: where its last row ends.
+ */
+fun listScroll(top: Int, bottom: Int, from: Int, height: Int, margin: Int, end: Int): Int = when {
+    top - margin < from -> top - margin
+    bottom + margin > from + height -> bottom + margin - height
+    else -> from
+}.coerceIn(0, (end - height).coerceAtLeast(0))

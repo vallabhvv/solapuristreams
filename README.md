@@ -94,8 +94,8 @@ The LG and Samsung apps are being reviewed by the stores. Until they are there, 
 | Movies and series | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Audio tracks and subtitles | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Catch-up | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Play one link without a playlist | ✓ | | ✓ | ✓ | ✓ | ✓ |
-| Multi-screen | up to 9 | up to 4 | up to 9 | up to 9 | | |
+| Play one link without a playlist | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Multi-screen | up to 9 | up to 9 | up to 9 | up to 9 | | |
 | Downloads | ✓ | ✓ | ✓ | ✓ | | |
 | Backup and restore | ✓ | ✓ | ✓ | ✓ | | |
 | Recording | ✓ | ✓ | | ✓ | | |

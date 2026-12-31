@@ -14,12 +14,14 @@ import okio.Path.Companion.toPath
 import platform.Foundation.NSTemporaryDirectory
 import solapuri.streams.core.data.stalker.StalkerClient
 import solapuri.streams.core.data.stalker.StalkerVod
+import solapuri.streams.core.database.ChannelEntity
 import solapuri.streams.core.database.StreamsDatabase
 import solapuri.streams.core.model.EpgState
 import solapuri.streams.core.model.SyncState
 import solapuri.streams.source.xtream.UrlSessionSourceHttp
 import solapuri.streams.source.xtream.XtreamClient
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -29,6 +31,27 @@ import kotlin.test.fail
  * Skipped when the file is missing (no mock server, e.g. a plain local run).
  */
 class MockXtreamIosTest {
+    /** An update changes the channels it knows and adds the new ones, also when the playlist has one twice. */
+    @Test
+    fun savingChannelsAgain() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder<StreamsDatabase>().setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(Dispatchers.IO).build()
+        fun channel(id: String, name: String, generation: Long) = ChannelEntity(
+            playlistId = 1, id = id, name = name, logo = null, categoryId = "g", number = 1, epgChannelId = null, catchupDays = 0,
+            directUrl = "http://x/$id", sortOrder = 0, generation = generation,
+        )
+        try {
+            db.channels().upsert(emptyList())
+            db.channels().upsert((1..2_000).map { channel("c$it", "old $it", 1) })
+            db.channels().upsert((1_001..3_000).map { channel("c$it", "new $it", 2) } + channel("c3000", "last", 2) + channel("c1", "again", 2))
+            assertEquals(3_000, db.channels().count(1))
+            assertEquals(listOf("again", "old 2", "new 1001", "last"), listOf("c1", "c2", "c1001", "c3000").map { db.channels().get(1, it)?.name })
+            db.channels().deleteStale(1, 2)
+            assertEquals(2_001, db.channels().count(1))
+        } finally {
+            db.close()
+        }
+    }
+
     @Test
     fun loginSyncAndGuideImport() = runBlocking {
         val marker = "/tmp/mock-xtream-url".toPath()

@@ -108,11 +108,14 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     private var favouriteJob: Job? = null
     private var guideJob: Job? = null
     private var handedBack = false
+    /** When this player was opened (see dispatchKeyEvent). */
+    private var openedAt = 0L
 
     private val isTv by lazy { solapuri.streams.core.data.DeviceKind.isTv(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedAt = android.os.SystemClock.uptimeMillis()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
 
@@ -244,7 +247,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         val controller = StreamsCast.wrap(this, KeepAlive(exo))
         controller.addListener(listener)
         player = controller
-        PictureGuard.setPlayer(playerView, controller)
+        PictureGuard.setPlayer(playerView, controller, exo, scales = true)
         session = MediaSession.Builder(this, controller).setId("streams-${System.identityHashCode(this)}-${System.nanoTime()}").build()
         exo.setPlaybackParameters(PlaybackParameters(ui.speed))
         syncFromPlayer()
@@ -326,11 +329,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                 return
             }
             val p = player ?: return
-            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                p.seekToDefaultPosition()
-                p.prepare()
-                return
-            }
+            if (StreamsPlayers.rejoinLive(p, error)) return
             if (!item.isLive) {
                 val timeline = catchupTimelineMs()
                 val dur = if (timeline > 0) timeline else p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ui.durationMs
@@ -348,9 +347,11 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                     return
                 }
             }
-            if (item.isLive && liveRetries < MAX_LIVE_RETRIES) {
+            // A single stream that played and has no end is live as well.
+            val live = item.isLive || (item.request.kind == ContentKind.STREAM && pictureShown && (p.isCurrentMediaItemLive || p.duration == C.TIME_UNSET))
+            if (live && liveRetries < MAX_LIVE_RETRIES && error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
                 liveRetries++
-                ui.message = PlayerMessage("Reconnecting… ($liveRetries/$MAX_LIVE_RETRIES)", emptyList())
+                ui.message = PlayerMessage("Reconnecting… ($liveRetries/$MAX_LIVE_RETRIES)" + if (solapuri.streams.core.data.noInternet() != null) "\nNo internet at the moment." else "", emptyList())
                 lifecycleScope.launch {
                     delay(1_500L * liveRetries)
                     p.prepare()
@@ -358,10 +359,16 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                 }
                 return
             }
+            // An address that does not say what it is: look at it once, then play it as what it is (DASH, HLS…).
+            if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
+                lifecycleScope.launch {
+                    if (graph.playback.learnType(item) && current === item) play(item.request) else showError(StreamsPlayers.describe(error))
+                }
+                return
+            }
             showError(StreamsPlayers.describe(error))
         }
     }
-
     // ---- Frame rate: many IPTV streams do not declare it, so it is measured from the frames shown ----
 
     private var fpsSampleAt = 0L
@@ -475,10 +482,17 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     private fun onTracks(tracks: Tracks) {
         preferSurround(tracks)
         updateBadges()
+        ui.tracks++
         ui.videoLabel = StreamsPlayers.trackChoices(tracks, C.TRACK_TYPE_VIDEO).firstOrNull { it.selected }?.label?.takeIf { videoOverridden() } ?: "Auto"
         ui.audioLabel = StreamsPlayers.trackChoices(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.selected }?.label ?: "Default"
         ui.subtitleLabel = StreamsPlayers.trackChoices(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.selected }?.label ?: "Off"
         StreamsPlayers.unsupportedAudio(tracks)?.let(::showUnsupportedAudio)
+    }
+
+    /** Which of [list] is in use: the one chosen, at once, also while the player is still switching to it. */
+    private fun inUse(list: List<StreamsPlayers.TrackChoice>, type: Int): StreamsPlayers.TrackChoice? {
+        val chosen = player?.trackSelectionParameters?.overrides?.values?.firstOrNull { it.type == type }
+        return list.firstOrNull { chosen != null && it.group?.mediaTrackGroup == chosen.mediaTrackGroup && it.index in chosen.trackIndices } ?: list.firstOrNull { it.selected }
     }
 
     private fun videoOverridden(): Boolean =
@@ -596,8 +610,12 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             ui.ended = false
             ui.message = null
             ui.isLive = item.isLive
+            ui.single = request.kind == ContentKind.STREAM
+            ui.canFavourite = request.kind != ContentKind.STREAM && request.kind != ContentKind.LOCAL
             ui.catchup = request.kind == ContentKind.CATCHUP
-            ui.downloadable = request.kind == ContentKind.MOVIE || request.kind == ContentKind.EPISODE || request.kind == ContentKind.CATCHUP
+            val saveable = solapuri.streams.core.model.StreamAddress.saveable(item.drm, item.mimeTypeHint)
+            ui.downloadable = saveable && (request.kind == ContentKind.MOVIE || request.kind == ContentKind.EPISODE || request.kind == ContentKind.CATCHUP)
+            ui.recordable = saveable && request.kind == ContentKind.LIVE
             ui.recording = request.kind == ContentKind.LIVE && request.itemId in recordingIds
             ui.title = item.title
             ui.subtitle = item.subtitle
@@ -864,6 +882,12 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         if (channelList.none { it.id == request.itemId }) {
             val includeLocked = graph.parental.includeLocked.first()
             val here = graph.catalog.channel(request.playlistId, request.itemId)
+            // Known before the group's list is read (seconds for a huge group on a slow TV): Back meanwhile hands the
+            // guide a picture that says which channel it is.
+            if (here != null) {
+                ui.channel = here
+                PlayerHandoff.channelInPlayer.value = here
+            }
             // Opened from Favourites: zapping stays in Favourites; otherwise the channel's own group.
             val group = request.contextId?.takeIf { (it == CategoryIds.FAVORITES || it == here?.categoryId) && channelList.isEmpty() }
                 ?: here?.categoryId
@@ -942,7 +966,26 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
 
     override fun close() {
         markReturn()
-        handBackIfLive()
+        when (PlayerHooks.caller) {
+            // Nobody takes the stream there: it ends with the player.
+            PlayerHooks.Caller.SEARCH, PlayerHooks.Caller.GUIDE -> { handedBack = true; engine?.playWhenReady = false }
+            PlayerHooks.Caller.MULTIVIEW -> handBackIfLive(always = true)
+            null -> handBackIfLive()
+        }
+        PlayerHooks.caller = null
+        finishSoftly()
+    }
+
+    /** To another part of the app: the channel stops here (no "back to this channel", no sound left behind). */
+    private fun leaveFor(destination: PlayerHooks.Destination) {
+        handedBack = true
+        engine?.playWhenReady = false
+        PlayerHooks.caller = null
+        PlayerHooks.open(this, destination)
+        finishSoftly()
+    }
+
+    private fun finishSoftly() {
         // A short fade back to the guide / app.
         if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.streams_fade_in, R.anim.streams_fade_out)
         finish()
@@ -1040,29 +1083,24 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         }
     }
 
+    /** Multiview starts with what is on screen in its first window; the running player moves there (no reload). */
     override fun openMultiview() {
-        PlayerHooks.open(this, PlayerHooks.Destination.MULTIVIEW)
-        close()
+        val item = current
+        val channel = if (ui.single && item != null) Channel(PlayerHandoff.NO_PLAYLIST, item.request.itemId, item.title, null, null, null, null, 0) else ui.channel
+        if (channel != null && !casting) {
+            val playing = engine?.takeIf { it.playerError == null && it.playbackState != Player.STATE_IDLE }
+            if (playing != null) detach()
+            PlayerHandoff.giveToMultiview(channel, playing)
+            PlayerHandoff.setFullPlayerOpen(false)
+        }
+        leaveFor(PlayerHooks.Destination.MULTIVIEW)
     }
 
-    /**
-     * Settings keeps the stream playing: on TV it opens over the picture; on phones it opens in the app while the
-     * stream continues in picture-in-picture.
-     */
+    /** Settings opens beside the picture, on the right; the stream keeps playing. */
     override fun openSettings() {
-        if (isTv && PlayerHooks.settingsPanel != null) {
-            ui.sheet = null
-            ui.overlay = Overlay.NONE
-            ui.settingsOpen = true
-            return
-        }
-        if (pipSupported && ui.canPip && wantsPip() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            enterPip()
-            PlayerHooks.open(this, PlayerHooks.Destination.SETTINGS)
-        } else {
-            PlayerHooks.open(this, PlayerHooks.Destination.SETTINGS)
-            close()
-        }
+        ui.sheet = null
+        ui.overlay = Overlay.NONE
+        ui.settingsOpen = true
     }
 
     /** The group the live channel is watched in: the next app start (last channel) zaps in it and Back shows it. */
@@ -1074,6 +1112,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     private fun markReturn() {
         val channel = ui.channel ?: return
         if (current?.isLive != true) return
+        if (PlayerHooks.caller != null) return
         PlayerHooks.returnTo.value = PlayerHooks.ReturnTarget(channel.playlistId, channel.id, ui.groupId ?: channel.categoryId)
     }
 
@@ -1126,8 +1165,12 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             openSettings()
             return
         }
-        PlayerHooks.open(this, destination)
-        close()
+        if (destination == PlayerHooks.Destination.GUIDE) {
+            PlayerHooks.open(this, destination)
+            close()
+        } else {
+            leaveFor(destination)
+        }
     }
 
     override fun playRequest(request: PlaybackRequest) {
@@ -1142,8 +1185,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
 
     override fun openInApp(destination: PlayerHooks.Destination) {
         ui.settingsOpen = false
-        PlayerHooks.open(this, destination)
-        close()
+        leaveFor(destination)
     }
 
     override fun setAudioDelay(ms: Int) {
@@ -1159,21 +1201,24 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             Sheet.VIDEO -> {
                 val list = StreamsPlayers.trackChoices(tracks, C.TRACK_TYPE_VIDEO)
                 val overridden = videoOverridden()
+                val used = inUse(list, C.TRACK_TYPE_VIDEO)
                 listOf(Choice("Auto", "Best quality for the connection", selected = !overridden) { clearOverride(C.TRACK_TYPE_VIDEO); ui.videoLabel = "Auto" }) +
-                    list.map { c -> Choice(c.label, c.detail, selected = overridden && c.selected) { select(c); ui.videoLabel = c.label } }
+                    list.map { c -> Choice(c.label, c.detail, selected = overridden && c === used) { select(c); ui.videoLabel = c.label } }
             }
             Sheet.AUDIO -> {
                 val list = StreamsPlayers.trackChoices(tracks, C.TRACK_TYPE_AUDIO)
-                if (list.isEmpty()) listOf(Choice("No audio tracks")) else list.map { c -> Choice(c.label, c.detail, c.selected) { select(c); ui.audioLabel = c.label } }
+                val used = inUse(list, C.TRACK_TYPE_AUDIO)
+                if (list.isEmpty()) listOf(Choice("No audio tracks")) else list.map { c -> Choice(c.label, c.detail, c === used) { select(c); ui.audioLabel = c.label } }
             }
             Sheet.SUBTITLES -> {
                 val list = StreamsPlayers.trackChoices(tracks, C.TRACK_TYPE_TEXT)
-                val off = p?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true || list.none { it.selected }
+                val used = inUse(list, C.TRACK_TYPE_TEXT)
+                val off = p?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true || used == null
                 listOf(Choice("Off", selected = off) {
                     player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
                     ui.subtitleLabel = "Off"
                 }) + list.map { c ->
-                    Choice(c.label, c.detail, !off && c.selected) {
+                    Choice(c.label, c.detail, !off && c === used) {
                         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build() }
                         select(c)
                         ui.subtitleLabel = c.label
@@ -1249,6 +1294,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         }
         StreamsPlayers.scanOf(engine)?.timeJumps?.takeIf { it > 0 }?.let { add(Choice("Time jumps", "$it smoothed over")) }
         StreamsPlayers.scanOf(engine)?.parameterChanges?.takeIf { it > 0 }?.let { add(Choice("Video setup changes", "$it (decoder updated)")) }
+        StreamsPlayers.scanOf(engine)?.heldPictures?.takeIf { it > 0 }?.let { add(Choice("Stream errors", "$it hidden (picture held)")) }
         current?.drm?.let { add(Choice("Protection", it.scheme.replaceFirstChar(Char::uppercase))) }
         af?.let { f ->
             add(Choice("Audio", listOfNotNull(
@@ -1262,6 +1308,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     private fun select(choice: StreamsPlayers.TrackChoice) {
         val p = player ?: return
         val group = choice.group ?: return
+        StreamsPlayers.trackChanged(p)
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.index))
             .build()
@@ -1426,6 +1473,8 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     // ---- Keys (TV remotes, keyboards) ----
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Held Back in the TV guide opened this player: the rest of that press must not close it again.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.downTime < openedAt) return true
         heldOk.onKey(event)
         val item = current
         val down = event.action == KeyEvent.ACTION_DOWN
@@ -1434,8 +1483,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         // The remote's Search key: the app's own search (the player closes, like the Guide key).
         if (event.keyCode == KeyEvent.KEYCODE_SEARCH) {
             if (event.action == KeyEvent.ACTION_UP) {
-                PlayerHooks.open(this, PlayerHooks.Destination.SEARCH)
-                close()
+                leaveFor(PlayerHooks.Destination.SEARCH)
             }
             return true
         }
@@ -1529,7 +1577,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     private val keyPress = RemotePress()
 
     // Held OK works the same on remotes that send no key repeats.
-    private val heldOk = solapuri.streams.core.data.HeldOkRepeat { dispatchKeyEvent(it) }
+    private val heldOk = solapuri.streams.core.data.HeldKeyRepeat { dispatchKeyEvent(it) }
 
     /**
      * Seeking with the remote only seeks: the play/pause controls do not open. With the controls already on screen
@@ -1570,7 +1618,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                 seekBy(ui.skipMs); remoteSeekFeedback("+${ui.skipMs / 1000} s")
             }
             PlayerKeyAction.GO_LIVE -> jumpToLive()
-            PlayerKeyAction.RECORD -> if (live) ui.sheet = Sheet.RECORD else return false
+            PlayerKeyAction.RECORD -> if (live && ui.recordable) ui.sheet = Sheet.RECORD else return false
             PlayerKeyAction.FAVOURITE -> toggleFavourite()
             PlayerKeyAction.CATCHUP -> if (ui.catchupAvailable) ui.sheet = Sheet.CATCH_UP else ui.pill = "No catch-up on this channel"
             PlayerKeyAction.SETTINGS -> openSettings()
@@ -1589,8 +1637,8 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         timeshift(at)
     }
     /**
-     * Back: close a sheet, then the overlay. Phone live channels go back to the app's preview (the stream continues
-     * there); other phone playback goes to picture-in-picture while playing; else close.
+     * Back: close a sheet, then the overlay, then the player. Phone live channels go on in the app's preview; the mini
+     * player only comes when it is asked for (its button, or leaving the app).
      */
     private fun onBackKey() {
         when {
@@ -1598,15 +1646,9 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             ui.sheet == Sheet.CHANNELS && ui.listLevel > 0 -> ui.listLevel--
             ui.sheet != null -> ui.sheet = null
             ui.overlay != Overlay.NONE -> ui.overlay = Overlay.NONE
-            !isTv && current?.isLive == true -> close()
-            ui.canPip && wantsPip() -> { markReturn(); enterPip() }
             // TV, live: Back opens the guide; the channel keeps playing in its preview, and the picture zooms
             // back into it.
-            isTv && current?.isLive == true && PlayerHooks.returnToCaller -> {
-                PlayerHooks.returnToCaller = false
-                close()
-            }
-            isTv && current?.isLive == true -> {
+            isTv && current?.isLive == true && PlayerHooks.caller == null -> {
                 // The guide opens this channel's group and highlights it.
                 markReturn()
                 if (isTaskRoot) PlayerHooks.open(this, PlayerHooks.Destination.GUIDE) else PlayerHooks.request(PlayerHooks.Destination.GUIDE)
@@ -1656,7 +1698,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
 
     /** Number keys on a remote: collect digits, then jump to that channel number after a short pause. */
     private fun onDigit(digit: Int) {
-        if (numberBuffer.length >= 5) return
+        if (numberBuffer.length >= MAX_DIGITS) return
         numberBuffer += digit
         ui.number = numberBuffer
         numberJob?.cancel()
@@ -1709,7 +1751,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                 watchForNoSignal(next)
                 return@launch
             }
-            val text = when {
+            val text = solapuri.streams.core.data.noInternet() ?: when {
                 item.isLive -> "$NO_SIGNAL: this channel isn't sending a picture right now. It may be off air at the provider."
                 item.request.kind == ContentKind.CATCHUP -> "This catch-up recording isn't starting. The provider may not have it, or catch-up may not work for this channel."
                 else -> "This video isn't starting. The provider isn't sending it right now."
@@ -1762,6 +1804,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         super.onNewIntent(intent)
         // singleTask: a new title chosen while this player is open (for example in picture-in-picture).
         val request = requestFrom(intent) ?: return
+        openedAt = android.os.SystemClock.uptimeMillis()
         setIntent(intent)
         if (request.contextId != current?.request?.contextId || request.kind != ContentKind.LIVE) {
             channelList = emptyList()
@@ -1829,6 +1872,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) ui.settingsOpen = false
         pipActivity = if (isInPictureInPictureMode) java.lang.ref.WeakReference(this) else null
         if (isInPictureInPictureMode) {
             ui.overlay = Overlay.NONE
@@ -1888,12 +1932,15 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         if (isTaskRoot) finishAndRemoveTask() else finish()
     }
 
-    /** Live channel playing locally: park the player for the live preview so the stream continues there. */
-    private fun handBackIfLive() {
+    /**
+     * Live channel playing locally: park the player for the live preview so the stream continues there. [always]: any
+     * stream (back to its Multiview window).
+     */
+    private fun handBackIfLive(always: Boolean = false) {
         if (handedBack) return
         val item = current ?: return
         val exo = engine ?: return
-        if (!item.isLive || casting || exo.playerError != null || exo.playbackState == Player.STATE_IDLE) return
+        if (!(item.isLive || always) || casting || exo.playerError != null || exo.playbackState == Player.STATE_IDLE) return
         handedBack = true
         val channel = ui.channel
         detach()
@@ -1911,6 +1958,9 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     }
 
     companion object {
+        /** Longest channel number that can be typed (playlists with millions of channels). */
+        const val MAX_DIGITS = 7
+
         private const val EXTRA_PLAYLIST = "playlistId"
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_ITEM = "itemId"

@@ -27,19 +27,6 @@ expect fun rememberSavePermissions(): (() -> Unit) -> Unit
 /** Downloads and recordings (one per screen, as before). */
 @Composable
 fun mediaViewModel(): MediaViewModel = sharedViewModel(key = "media") { MediaViewModel(it) }
-/** Shows the view model's last message (download started, or why it could not) as a toast. */
-@Composable
-fun MediaMessages(vm: MediaViewModel) {
-    val toast = rememberToast()
-    val message by vm.message.collectAsStateWithLifecycle()
-    LaunchedEffect(message) {
-        message?.let {
-            toast(it)
-            vm.clearMessage()
-        }
-    }
-}
-
 /** A date in the device's language, Android DateFormat [pattern] such as "EEE, d MMM" (iOS: the same fields, localised). */
 expect fun formatLocalDate(epochMs: Long, pattern: String): String
 
@@ -95,6 +82,3 @@ expect fun rememberPlayFrom(): (solapuri.streams.core.model.PlaybackRequest, and
 @Composable
 expect fun rememberRotating(): () -> Boolean
 
-/** Records a future programme when it airs (Android); null where the app cannot record in the background (iOS). */
-@Composable
-expect fun rememberScheduleRecording(): ((solapuri.streams.core.model.Channel, solapuri.streams.core.model.Programme) -> Unit)?

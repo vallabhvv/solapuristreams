@@ -231,7 +231,7 @@ private fun PinPicker(digits: SnapshotStateList<Int>, onDone: () -> Unit) {
             }
         }
     }
-    Text("▲ ▼ change  ·  ◀ ▶ move  ·  OK to confirm", style = MaterialTheme.typography.labelSmall)
+    Text("▲ ▼ change  ·  ◀︎ ▶︎ move  ·  OK to confirm", style = MaterialTheme.typography.labelSmall)
 }
 /** Remote/keyboard digits 0-9 (Android KEYCODE_0..KEYCODE_9). */
 private val DIGIT_KEYS = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)

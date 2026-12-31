@@ -8,22 +8,22 @@ import solapuri.streams.core.data.nowMs
  * the same group with the same channel highlighted (and playing, if it was).
  */
 object LiveSpot {
-    class Spot(val playlistId: Long, val groupId: String, val channelId: String?, val playing: Boolean) {
-        val at: Long = nowMs()
-    }
+    class Spot(val playlistId: Long, val groupId: String, val channelId: String?, val playing: Boolean)
 
     @Volatile
     private var pending: Spot? = null
+    private var leftAt = 0L
 
     /** Called by a closing Live TV / guide screen when the activity is being recreated (the phone turned). */
     fun leave(spot: Spot) {
         pending = spot
+        leftAt = nowMs()
     }
 
     /** The spot left a moment ago by the turn, once (null otherwise). */
     fun take(): Spot? {
         val s = pending ?: return null
         pending = null
-        return s.takeIf { nowMs() - it.at < 10_000 }
+        return s.takeIf { nowMs() - leftAt < 10_000 }
     }
 }

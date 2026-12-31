@@ -27,9 +27,10 @@ object Playback {
 
     /**
      * [from] and [bounds] (window coordinates of the preview the video is playing in): the player grows out of
-     * that rectangle, so going full screen looks like the preview expanding.
+     * that rectangle, so going full screen looks like the preview expanding. [caller]: the page Back returns to.
      */
-    fun start(context: Context, request: PlaybackRequest, from: View? = null, bounds: Rect? = null) {
+    fun start(context: Context, request: PlaybackRequest, from: View? = null, bounds: Rect? = null, caller: PlayerHooks.Caller? = null) {
+        PlayerHooks.caller = caller
         val graph = context.appGraph
         graph.appScope.launch(Dispatchers.Main) {
             if (graph.settings.playerMode.first() == PlayerMode.BUILT_IN) {

@@ -15,6 +15,7 @@ class OkHttpSourceHttp(private val http: OkHttpClient) : SourceHttp {
 
 /** OkHttp's own decoding: charset from Content-Type, BOM, then UTF-8 (string() / charStream()). */
 class OkHttpSourceResponse(private val response: Response) : SourceResponse(response.code) {
+    override fun header(name: String): String? = response.header(name)
     override val body: BufferedSource get() = response.body.source()
     override fun readText(): String = response.body.string()
     override fun lineReader(): () -> String? = response.body.charStream().buffered(64 * 1024)::readLine

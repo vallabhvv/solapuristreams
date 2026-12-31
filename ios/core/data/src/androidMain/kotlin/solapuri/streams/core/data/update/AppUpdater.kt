@@ -71,6 +71,31 @@ class AppUpdater(
         checkNow()
     }
 
+    /**
+     * TV, at every opening of the app: a newer version already known is offered at once, and the server is asked again
+     * in the background (without leaving the offer meanwhile).
+     */
+    fun checkOnOpen() {
+        if (!config.enabled) return
+        val s = _state.value
+        if (s is UpdateState.Downloading || s is UpdateState.Installing || s is UpdateState.NeedsPermission) return
+        cachedRelease()?.takeIf { it.versionCode > config.versionCode && (it.minSdk ?: 0) <= Build.VERSION.SDK_INT }
+            ?.let { _state.value = UpdateState.Available(it) }
+        if (job?.isActive == true) return
+        job = scope.launch {
+            val release = runCatching { fetchRelease() }.getOrElse { return@launch } // offline: keep what is known
+            prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+            val now = _state.value
+            if (now is UpdateState.Downloading || now is UpdateState.Installing || now is UpdateState.NeedsPermission) return@launch
+            _state.value = if (release != null && release.versionCode > config.versionCode && (release.minSdk ?: 0) <= Build.VERSION.SDK_INT) {
+                cache(release)
+                UpdateState.Available(release)
+            } else {
+                UpdateState.UpToDate(System.currentTimeMillis())
+            }
+        }
+    }
+
     fun checkNow() {
         if (!config.enabled) return
         if (job?.isActive == true) return

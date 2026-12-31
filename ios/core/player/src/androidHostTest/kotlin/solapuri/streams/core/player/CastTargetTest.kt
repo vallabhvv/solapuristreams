@@ -10,6 +10,17 @@ class CastTargetTest {
         assertEquals("http://host:8080/live/user/pass/123.m3u8", t.url)
         assertEquals("application/x-mpegURL", t.mimeType)
         assertEquals("http://h/live/u/p/9.m3u8?token=1", castTarget("http://h/live/u/p/9.ts?token=1", null).url)
+        // Short Xtream form (M3U playlists).
+        assertEquals("http://h:80/live/u/p/9.m3u8", castTarget("http://h:80/u/p/9", null).url)
+        assertEquals("http://h:80/live/u/p/9.m3u8", castTarget("http://h:80/u/p/9.ts", "video/mp2t").url)
+    }
+
+    @Test
+    fun portalLiveLinksAskForHls() {
+        val t = castTarget("http://h:8080/play/live.php?mac=00:1A&stream=5&extension=ts&play_token=x", null)
+        assertEquals("http://h:8080/play/live.php?mac=00:1A&stream=5&extension=m3u8&play_token=x", t.url)
+        assertEquals("application/x-mpegURL", t.mimeType)
+        assertEquals("http://h/live.php?stream=5&extension=m3u8", castTarget("http://h/live.php?stream=5&extension=ts", null).url)
     }
 
     @Test

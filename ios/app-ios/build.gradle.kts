@@ -22,6 +22,7 @@ kotlin {
             implementation(project(":feature:phone"))
             implementation(project(":core:data"))
             api(project(":core:player"))
+            implementation(libs.coil.core)
             implementation(libs.cmp.runtime)
             implementation(libs.cmp.foundation)
             implementation(libs.cmp.ui)

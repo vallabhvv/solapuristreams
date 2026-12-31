@@ -22,10 +22,12 @@ import solapuri.streams.core.database.StreamsDatabase
  * it is not, a local notification (iOS shows none while the app is in front, so there is no double alert there).
  */
 class IosReminders(private val db: StreamsDatabase) : ReminderScheduler {
-    private val center get() = UNUserNotificationCenter.currentNotificationCenter()
-
     override fun keys(playlistId: Long): Flow<Set<String>> =
         db.reminders().observe(playlistId).map { list -> list.mapTo(HashSet()) { "${it.channelId}@${it.startMs}" } }
+
+    override val all: Flow<List<Reminder>> = db.reminders().observeAll().map { list -> list.map { it.toReminder() } }
+
+    private fun ReminderEntity.toReminder() = Reminder(playlistId, channelId, channelName, title, startMs, remindAtMs)
 
     override suspend fun set(playlistId: Long, channelId: String, channelName: String, title: String, startMs: Long, minutesBefore: Int) {
         val at = (startMs - minutesBefore * 60_000L).coerceAtLeast(nowMs())
@@ -35,29 +37,14 @@ class IosReminders(private val db: StreamsDatabase) : ReminderScheduler {
 
     override suspend fun remove(playlistId: Long, channelId: String, startMs: Long) {
         db.reminders().delete(playlistId, channelId, startMs)
-        center.removePendingNotificationRequestsWithIdentifiers(listOf(id(playlistId, channelId, startMs)))
+        cancelNotice(id(playlistId, channelId, startMs))
     }
 
     override suspend fun takeDue(now: Long): List<Reminder> {
         db.reminders().deleteOlderThan(now - 6 * 3_600_000L)
         return db.reminders().due(now).map { r ->
             remove(r.playlistId, r.channelId, r.startMs)
-            Reminder(r.playlistId, r.channelId, r.channelName, r.title, r.startMs, r.remindAtMs)
-        }
-    }
-
-    /** Asks for permission the first time (iOS shows its own dialog once), then schedules the alert. */
-    private fun notifyAt(id: String, title: String, body: String, atMs: Long) {
-        center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { granted, _ ->
-            if (!granted) return@requestAuthorizationWithOptions
-            val content = UNMutableNotificationContent().apply {
-                setTitle(title)
-                setBody(body)
-                setSound(UNNotificationSound.defaultSound)
-            }
-            val seconds = ((atMs - nowMs()) / 1000.0).coerceAtLeast(1.0)
-            val trigger = UNTimeIntervalNotificationTrigger.triggerWithTimeInterval(seconds, repeats = false)
-            center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, trigger), withCompletionHandler = null)
+            r.toReminder()
         }
     }
 
@@ -68,3 +55,22 @@ class IosReminders(private val db: StreamsDatabase) : ReminderScheduler {
         timeStyle = NSDateFormatterShortStyle
     }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(epochMs / 1000.0))
 }
+
+private val center get() = UNUserNotificationCenter.currentNotificationCenter()
+
+/** Asks for permission the first time (iOS shows its own dialog once), then schedules the alert. */
+internal fun notifyAt(id: String, title: String, body: String, atMs: Long) {
+    center.requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { granted, _ ->
+        if (!granted) return@requestAuthorizationWithOptions
+        val content = UNMutableNotificationContent().apply {
+            setTitle(title)
+            setBody(body)
+            setSound(UNNotificationSound.defaultSound)
+        }
+        val seconds = ((atMs - nowMs()) / 1000.0).coerceAtLeast(1.0)
+        val trigger = UNTimeIntervalNotificationTrigger.triggerWithTimeInterval(seconds, repeats = false)
+        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, trigger), withCompletionHandler = null)
+    }
+}
+
+internal fun cancelNotice(id: String) = center.removePendingNotificationRequestsWithIdentifiers(listOf(id))

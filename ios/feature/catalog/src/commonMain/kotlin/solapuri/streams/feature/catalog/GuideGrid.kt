@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.collectLatest
 import solapuri.streams.core.model.Channel
 import solapuri.streams.core.model.Programme
 
@@ -85,7 +83,7 @@ private const val HOUR_MS = 3_600_000L
  */
 @Composable
 fun GuideGrid(
-    rows: List<GuideRow>,
+    rows: GuideRows,
     windowStart: Long,
     windowEnd: Long,
     now: Long,
@@ -103,8 +101,8 @@ fun GuideGrid(
     corner: @Composable () -> Unit = {},
     /** The channel list's scroll state (the TV guide scrolls it while reordering channels). */
     listState: androidx.compose.foundation.lazy.LazyListState? = null,
-    /** The channels in view (and a few below), whenever that changes: for guides fetched per channel. */
-    onVisibleRows: ((List<GuideRow>) -> Unit)? = null,
+    /** The rows on screen (first, last), whenever they change: the ones around them are read ahead. */
+    onVisibleRows: ((GuideRows, Int, Int) -> Unit)? = null,
 ) {
     val minutes = ((windowEnd - windowStart) / 60_000).toInt()
     val totalWidth = dpPerMinute * minutes
@@ -158,16 +156,13 @@ fun GuideGrid(
             LaunchedEffect(rowsState, onVisibleRows) {
                 androidx.compose.runtime.snapshotFlow {
                     val visible = rowsState.layoutInfo.visibleItemsInfo
-                    (visible.firstOrNull()?.index ?: 0) to visible.size
-                }.collectLatest { (first, count) ->
-                    kotlinx.coroutines.delay(250) // only once the list stops (not on every row while a key is held)
-                    val list = currentRows
-                    if (list.isNotEmpty()) onVisibleRows(list.subList(first.coerceIn(0, list.size), (first + count + 8).coerceIn(0, list.size)))
-                }
+                    Triple(currentRows, visible.firstOrNull()?.index ?: 0, visible.lastOrNull()?.index ?: 0)
+                }.collect { (list, first, last) -> onVisibleRows(list, first, last) }
             }
         }
         LazyColumn(Modifier.fillMaxSize(), state = rowsState, contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(rows, key = { it.channel.id }) { row ->
+            items(rows.size, key = { rows.key(it)!! }) { i ->
+                val row = rows[i]
                 Row(Modifier.height(rowHeight)) {
                     Box(Modifier.width(channelColumnWidth).fillMaxHeight()) { channelCell(row.channel) }
                     // Worked out once per row and window, not on every redraw (D-pad moves redraw often on TV).

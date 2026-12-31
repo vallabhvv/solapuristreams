@@ -89,6 +89,34 @@ class M3uParserTest {
     }
 
     @Test
+    fun readsCatchUpSettingsOfChannelsAndHeaders() {
+        val (entries, _) = parse(
+            """
+            #EXTM3U catchup="append" catchup-days='5' catchup-source="?utc={utc}"
+            #EXTINF:-1,A
+            http://h/1.m3u8
+            #EXTINF:-1 catchup-type="default" catchup-source="http://h/a/{utc}" catchup-days="8",B
+            http://h/2.m3u8
+            #EXTINF:-1 catchup="none",C
+            http://h/3.m3u8
+            #EXTM3U
+            #EXTINF:-1 tvg-rec="3",D
+            http://h/4.m3u8
+            """.trimIndent(),
+        )
+        assertEquals(listOf("append", "default", null, null), entries.map { it.catchup })
+        assertEquals(listOf("?utc={utc}", "http://h/a/{utc}", null), entries.filter { it.catchupDays > 0 }.map { it.catchupSource })
+        assertEquals(listOf(5, 8, 0, 3), entries.map { it.catchupDays })
+    }
+
+    @Test
+    fun keepsTheGuideLinksOfEveryHeader() {
+        val reader = M3uReader(lines("#EXTM3U x-tvg-url=http://a.example/1.xml\n#EXTINF:-1,A\nhttp://h/1.ts\n#EXTM3U url-tvg='http://b.example/2.xml'\n#EXTM3U x-tvg-url=\"http://c.example/3.xml\"\n#EXTM3U\n#EXTINF:-1,B\nhttp://h/2.ts\n"))
+        while (true) reader.next() ?: break
+        assertEquals(setOf("http://a.example/1.xml", "http://b.example/2.xml", "http://c.example/3.xml"), reader.guideUrls.toSet())
+    }
+
+    @Test
     fun classifiesLiveMovieAndEpisode() {
         fun entry(title: String, url: String) = M3uEntry(title, url, emptyMap(), -1, null)
         assertEquals(M3uKind.LIVE, M3uClassifier.classify(entry("News", "http://h/live/u/p/1.ts")))

@@ -35,6 +35,7 @@ import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
+import platform.Security.SecItemDelete
 import platform.Security.errSecSuccess
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -92,6 +93,10 @@ class KeychainCredentialVault(private val service: String = "solapuristreams.cre
         return bytes.decodeToString()
     }
 
+    override fun forget(sealed: String) {
+        if (sealed.startsWith(PREFIX)) withQuery(sealed.removePrefix(PREFIX)) { SecItemDelete(it) }
+    }
+
     /**
      * Generic-password query for [account] plus [extra] entries, built with CoreFoundation itself: values must reach the
      * Keychain as Apple's own constants (a Kotlin-bridged true is not kCFBooleanTrue and gives errSecParam, -50).
@@ -134,9 +139,12 @@ class IosPlaylistFiles(private val dir: String = appSupportDir() + "/playlists")
     }
 
     override fun open(path: String): TextLines =
-        FileSystem.SYSTEM.source(path.toPath()).buffer().let { s -> TextLines({ s.readUtf8Line() }, s::close) }
+        FileSystem.SYSTEM.source(here(path)).buffer().let { s -> TextLines({ s.readUtf8Line() }, s::close) }
 
     override fun delete(path: String) {
-        FileSystem.SYSTEM.delete(path.toPath(), mustExist = false)
+        FileSystem.SYSTEM.delete(here(path), mustExist = false)
     }
+
+    /** iOS moves the app's folders with every new version: the saved path counts from its last folder on. */
+    private fun here(path: String) = "$dir/${path.substringAfterLast('/')}".toPath()
 }

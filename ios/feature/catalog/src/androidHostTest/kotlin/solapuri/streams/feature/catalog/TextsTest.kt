@@ -15,6 +15,20 @@ class TextsTest {
     }
 
     @Test
+    fun syncDoneSaysWhenStalkerTitlesStillLoad() {
+        val text = Texts.sync(SyncState.Done(SyncCounts(2, 1, 1), 0, loadingMore = true))
+        assertEquals(true, text.endsWith("series. Movies and series are still loading. You can watch meanwhile."))
+    }
+
+    @Test
+    fun downloadProgressShowsPercentSizeAndSpeed() {
+        val mb = 1L shl 20
+        assertEquals("45% · 450 MB / 1000 MB · 2.5 MB/s", Texts.downloadProgress(450 * mb, 1000 * mb, 5 * mb / 2).replace(',', '.'))
+        assertEquals("12 MB", Texts.downloadProgress(12 * mb, null, null))
+        assertEquals("0% · 0 KB / 100 MB · 512 KB/s", Texts.downloadProgress(0, 100 * mb, 512 * 1024))
+    }
+
+    @Test
     fun durationAndRating() {
         assertEquals("1h 40m", Texts.duration(6000))
         assertEquals("9m", Texts.duration(540))

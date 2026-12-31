@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,8 @@ import solapuri.streams.core.database.SeriesEntity
 import solapuri.streams.core.database.StreamsDatabase
 import solapuri.streams.core.model.CategoryIds
 import solapuri.streams.core.model.ContentKind
+import solapuri.streams.core.model.CatchupAddress
+import solapuri.streams.core.model.StreamAddress
 import solapuri.streams.core.model.SyncCounts
 import solapuri.streams.core.model.SyncStage
 import solapuri.streams.core.model.SyncState
@@ -49,6 +52,7 @@ class SyncManager(
     private val epg: EpgRepository,
     private val options: OptionsRepository,
     private val stalker: solapuri.streams.core.data.stalker.StalkerClient,
+    private val stalkerVod: solapuri.streams.core.data.stalker.StalkerVod? = null,
 ) {
     private val _states = MutableStateFlow<Map<Long, SyncState>>(emptyMap())
     val states: StateFlow<Map<Long, SyncState>> = _states.asStateFlow()
@@ -66,11 +70,11 @@ class SyncManager(
                 set(playlistId, SyncState.Running(SyncStage.CONNECTING, 0))
                 val counts = when (val source = playlists.source(playlistId)) {
                     is PlaylistSource.Xtream -> syncXtream(playlistId, source.credentials)
-                    is PlaylistSource.M3uUrl -> syncM3u(playlistId) { openUrl(source.url) }
+                    is PlaylistSource.M3uUrl -> syncM3u(playlistId) { openPlaylist(StreamAddress.decode(source.url)) }
                     is PlaylistSource.M3uFile -> syncM3u(playlistId) { playlists.openM3uFile(source) }
                     is PlaylistSource.Stalker -> syncStalker(playlistId, source.account)
                 }
-                set(playlistId, SyncState.Done(counts, nowMs()))
+                set(playlistId, SyncState.Done(counts, nowMs(), loadingMore = stalkerVodLoading(playlistId)))
                 // Refresh the TV guide against the new channel list (runs separately; failures don't affect the sync).
                 if (counts.live > 0) epg.start(playlistId)
             } catch (e: CancellationException) {
@@ -86,6 +90,7 @@ class SyncManager(
 
     fun cancel(playlistId: Long) {
         jobs.remove(playlistId)?.cancel()
+        vodLock.withLock { stalkerVodJobs.remove(playlistId)?.cancel() }
     }
 
     private fun set(id: Long, state: SyncState) = _states.update { it + (id to state) }
@@ -160,8 +165,8 @@ class SyncManager(
     // --- Stalker portal --------------------------------------------------------------------------
 
     /**
-     * Stalker portal: live groups and channels, and the movie / show groups. Movies and shows themselves are listed by
-     * the portal 14 at a time, so a group's titles are loaded when it is first opened ([StalkerVod]).
+     * Stalker portal: live groups and channels, then every movie and show, group by group ([StalkerVod.loadAll]; the
+     * portal lists them 14 at a time, so this part takes a while: the channels can be watched meanwhile).
      */
     private suspend fun syncStalker(pid: Long, account: solapuri.streams.core.data.stalker.StalkerAccount): SyncCounts {
         val generation = nowMs()
@@ -170,12 +175,23 @@ class SyncManager(
         set(pid, SyncState.Running(SyncStage.LIVE, 0))
         val live = Batcher<ChannelEntity>(db.channels()::upsert) { set(pid, SyncState.Running(SyncStage.LIVE, it)) }
         if (o.includeLive(pid)) {
-            saveCategories(pid, ContentKind.LIVE, generation, stalker.genres(account).map { it.id to it.title })
-            stalker.channels(account).forEach { c ->
+            val genres = stalker.genres(account)
+            val channels = stalker.channels(account, genres)
+            // A busy portal can answer with part of the list: far fewer channels than last time keeps the saved list.
+            val before = db.channels().count(pid)
+            if (before >= 100 && channels.size < before * 7 / 10) {
+                throw UserFacingException("The portal sent only ${channels.size} of $before channels (it may be busy). The channel list was kept; try the update again later.")
+            }
+            // Channels whose group the portal does not list go to "Other" (instead of only showing under All).
+            val known = genres.mapTo(HashSet()) { it.id }
+            val groupOf = { c: solapuri.streams.core.data.stalker.StalkerChannel -> c.genreId?.takeIf { it in known } ?: CategoryIds.UNCATEGORIZED }
+            val other = if (channels.any { groupOf(it) == CategoryIds.UNCATEGORIZED }) listOf(CategoryIds.UNCATEGORIZED to "Other") else emptyList()
+            saveCategories(pid, ContentKind.LIVE, generation, genres.map { it.id to it.title } + other)
+            channels.forEach { c ->
                 live.add(
                     ChannelEntity(
-                        playlistId = pid, id = c.id, name = c.name, logo = c.logo, categoryId = c.genreId ?: CategoryIds.UNCATEGORIZED,
-                        number = live.count + 1, epgChannelId = c.id, catchupDays = 0, directUrl = STALKER_PREFIX + c.cmd,
+                        playlistId = pid, id = c.id, name = c.name, logo = c.logo, categoryId = groupOf(c),
+                        number = live.count + 1, epgChannelId = c.id, catchupDays = c.archiveDays, directUrl = STALKER_PREFIX + c.cmd,
                         sortOrder = live.count, generation = generation,
                     ),
                 )
@@ -185,6 +201,8 @@ class SyncManager(
         }
         live.flush()
         db.channels().deleteStale(pid, generation)
+        // The channels are ready: the app opens on them while the movies and shows load.
+        db.playlists().updateSyncInfo(pid, nowMs(), info?.expiresAtMs, null, info?.status, null)
         set(pid, SyncState.Running(SyncStage.MOVIES, 0))
         if (o.includeVod(pid)) {
             val portalMovieGroups = stalker.vodCategories(account, "vod")
@@ -209,17 +227,110 @@ class SyncManager(
                 val showGroups = portalMovieGroups.filter { (it.id in known || it.id in showsOnly || SHOW_GROUP_NAME.containsMatchIn(it.title)) && it.id !in moviesOnly }
                 saveCategories(pid, ContentKind.SERIES, generation, showGroups.map { it.id to it.title })
             }
+            // The update ends here; the movies and shows load in the background (see startStalkerVod).
+            if (stalkerVod != null) startStalkerVod(pid, account, portalMovieGroups, portalShowGroups, generation, live.count)
         }
         set(pid, SyncState.Running(SyncStage.FINISHING, live.count))
         db.playlists().updateSyncInfo(pid, nowMs(), info?.expiresAtMs, null, info?.status, null)
-        return SyncCounts(live.count, 0, 0)
+        return SyncCounts(live.count, db.movies().count(pid), db.series().count(pid))
+    }
+
+    /** Stalker movies / shows loading after an update, per playlist (a newer update or removal replaces it). */
+    private val stalkerVodJobs = HashMap<Long, Job>()
+    private val vodLock = PlatformLock()
+
+    private fun stalkerVodLoading(pid: Long) = vodLock.withLock { stalkerVodJobs[pid]?.isActive == true }
+
+    /**
+     * Every movie and show of a Stalker portal, in the background: the playlist is ready as soon as its channels are,
+     * and the lists fill while the app is used. It runs on low-priority threads ([StalkerVod.loadAll]), so the screens
+     * and playback come first. The playlist's "Updated" line counts the titles as they arrive.
+     */
+    private fun startStalkerVod(
+        pid: Long,
+        account: solapuri.streams.core.data.stalker.StalkerAccount,
+        movieGroups: List<solapuri.streams.core.data.stalker.StalkerGenre>,
+        showGroups: List<solapuri.streams.core.data.stalker.StalkerGenre>,
+        generation: Long,
+        liveCount: Int,
+    ) {
+        val vod = stalkerVod ?: return
+        val job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            // Big catalogues load group by group as opened: the portal's own count stands for the titles not loaded yet.
+            var portalTotal: Int? = null
+            var split: Pair<Int, Int>? = null
+            suspend fun showCounts(loading: Boolean = true) {
+                // Only over a finished update's line (a new update in progress shows its own).
+                if (_states.value[pid] is SyncState.Done) {
+                    // Big catalogues: the portal's own sizes, group by group (movies / shows), as other players show them.
+                    val shows = db.series().count(pid).let { known -> split?.let { maxOf(known, it.second) } ?: known }
+                    val movies = db.movies().count(pid).let { known -> split?.let { maxOf(known, it.first) } ?: portalTotal?.let { maxOf(known, it - shows) } ?: known }
+                    set(pid, SyncState.Done(SyncCounts(liveCount, movies, shows), nowMs(), loading))
+                }
+            }
+            val ticker = launch {
+                while (true) {
+                    delay(3_000)
+                    showCounts()
+                }
+            }
+            try {
+                val load = vod.loadAll(pid, account, movieGroups, showGroups, generation) { }
+                portalTotal = load.portalTotal
+                split = if (load.movieTotal != null && load.showTotal != null) load.movieTotal to load.showTotal else null
+                // Kept for the home screen's counts (CatalogRepository.counts); removed once every title is loaded.
+                options.set(PORTAL_COUNTS + pid, split?.let { "${it.first},${it.second}" } ?: "")
+                if (load.complete) {
+                    db.movies().deleteStale(pid, generation)
+                    db.series().deleteStale(pid, generation)
+                    if (showGroups.isEmpty()) {
+                        // Shows listed with the movies: each group goes where its titles are (both lists when mixed).
+                        saveCategories(pid, ContentKind.MOVIE, generation, movieGroups.filter { db.movies().countInCategory(pid, it.id) > 0 }.map { it.id to it.title })
+                        saveCategories(pid, ContentKind.SERIES, generation, movieGroups.filter { db.series().countInCategory(pid, it.id) > 0 }.map { it.id to it.title })
+                    }
+                } else if (showGroups.isEmpty() && load.portalTotal != null) {
+                    // Big catalogue, first page of each group read: groups whose titles so far are all shows go to Series
+                    // only; groups with shows also appear in Series; the rest stay in Movies.
+                    val shows = movieGroups.associate { it.id to db.series().countInCategory(pid, it.id) }
+                    val movies = movieGroups.associate { it.id to db.movies().countInCategory(pid, it.id) }
+                    saveCategories(pid, ContentKind.MOVIE, generation, movieGroups.filter { (movies[it.id] ?: 0) > 0 || (shows[it.id] ?: 0) == 0 }.map { it.id to it.title })
+                    saveCategories(pid, ContentKind.SERIES, generation, movieGroups.filter { (shows[it.id] ?: 0) > 0 }.map { it.id to it.title })
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A portal that stops answering: what was loaded stays; groups go on loading when opened.
+            } finally {
+                ticker.cancel()
+            }
+            showCounts(loading = false)
+        }
+        vodLock.withLock { stalkerVodJobs.put(pid, job)?.cancel() }
+        job.start()
     }
 
     // --- M3U -------------------------------------------------------------------------------------
 
-    private fun openUrl(url: String): TextLines {
+    /** The playlist file at [address]; a link that turns out to be one stream (a DASH or HLS manifest) is refused with a hint. */
+    private fun openPlaylist(address: StreamAddress.Parsed): TextLines {
+        val lines = openUrl(address.url, address.headers)
+        val head = ArrayDeque<String>()
+        var length = 0
+        while (length < 4_096) {
+            val line = lines.readLine() ?: break
+            head += line
+            length += line.length + 1
+        }
+        if (StreamAddress.manifestType(head.joinToString("\n").take(4_096)) != null) {
+            lines.close()
+            throw UserFacingException(ONE_STREAM)
+        }
+        return TextLines({ head.removeFirstOrNull() ?: lines.readLine() }, lines::close)
+    }
+
+    private fun openUrl(url: String, headers: Map<String, String>): TextLines {
         // Like OkHttp's Request.Builder().url(String): an address that is not http(s) is an IllegalArgumentException.
-        val response = http.get(url.toHttpUrlOrNull() ?: throw IllegalArgumentException("Not an http(s) address"))
+        val response = http.get(url.toHttpUrlOrNull() ?: throw IllegalArgumentException("Not an http(s) address"), headers)
         if (!response.isSuccessful) {
             val code = response.code
             response.close()
@@ -230,9 +341,13 @@ class SyncManager(
 
     /** The entry's address with its playback properties (headers, DRM licence, manifest type), see StreamAddress. */
     private fun stored(entry: solapuri.streams.source.m3u.M3uEntry): String =
-        solapuri.streams.core.model.StreamAddress.encode(
+        StreamAddress.encode(
             entry.url,
-            entry.props.fold(LinkedHashMap<String, String>()) { acc, (kind, text) -> acc.apply { putAll(solapuri.streams.core.model.StreamAddress.propsFromLine(kind, text)) } },
+            entry.props.fold(LinkedHashMap<String, String>()) { acc, (kind, text) -> acc.apply { putAll(StreamAddress.propsFromLine(kind, text)) } }.apply {
+                entry.catchup?.let { put(CatchupAddress.MODE, it) }
+                entry.catchupSource?.let { put(CatchupAddress.SOURCE, it) }
+                entry.catchupCorrection?.let { put(CatchupAddress.CORRECTION, it) }
+            },
         )
 
     private suspend fun syncM3u(pid: Long, open: () -> TextLines): SyncCounts {
@@ -353,6 +468,9 @@ class SyncManager(
     companion object {
         /** Stored instead of a stream address: the portal command, turned into a link when played. */
         const val STALKER_PREFIX = "stalker:"
+
+        /** Option key + playlist id: "movies,shows" as a big Stalker portal counts them (empty when all are loaded). */
+        const val PORTAL_COUNTS = "stalker_portal_counts_"
 
         /** Movie group names that suggest shows (Stalker portals that list shows with the movies). */
         private val SHOW_GROUP_NAME = Regex("seri|show|season|drama|episod|novela|anime|\\btv\\b|web", RegexOption.IGNORE_CASE)

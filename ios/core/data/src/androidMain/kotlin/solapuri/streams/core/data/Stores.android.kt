@@ -10,6 +10,15 @@ import kotlinx.coroutines.CoroutineScope
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 private val Context.optionsStore: DataStore<Preferences> by preferencesDataStore(name = "options")
 
+/** Small texts in the app's own SharedPreferences file [name]. */
+internal class PrefsTextStore(context: Context, name: String) : TextStore {
+    private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+    override fun get(key: String): String? = prefs.getString(key, null)
+    override fun put(key: String, value: String) {
+        prefs.edit().putString(key, value).commit()
+    }
+}
+
 fun SettingsRepository(context: Context): SettingsRepository = SettingsRepository(context.applicationContext.settingsStore)
 
 fun OptionsRepository(context: Context, scope: CoroutineScope): OptionsRepository =

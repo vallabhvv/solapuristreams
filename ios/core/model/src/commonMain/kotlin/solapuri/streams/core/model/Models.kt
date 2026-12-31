@@ -4,8 +4,11 @@ package solapuri.streams.core.model
 enum class PlaylistType { XTREAM, M3U, STALKER }
 
 /** Catalogue sections. EPISODE is used for playback and progress only; CATCHUP is playback of a past programme. */
-/** LOCAL: a saved download or recording on this device ([PlaybackRequest.itemId] is its file address). */
-enum class ContentKind { LIVE, MOVIE, SERIES, EPISODE, CATCHUP, LOCAL }
+/**
+ * LOCAL: a saved download or recording on this device ([PlaybackRequest.itemId] is its file address). STREAM: a single
+ * stream opened by its address ([PlaybackRequest.itemId] is [StreamLink.address]; no playlist).
+ */
+enum class ContentKind { LIVE, MOVIE, SERIES, EPISODE, CATCHUP, LOCAL, STREAM }
 
 /** Container requested for Xtream live streams. */
 enum class StreamFormat(val extension: String) {
@@ -149,7 +152,8 @@ data class SyncCounts(val live: Int, val movies: Int, val series: Int)
 sealed interface SyncState {
     data object Idle : SyncState
     data class Running(val stage: SyncStage, val itemsDone: Int) : SyncState
-    data class Done(val counts: SyncCounts, val finishedAt: Long) : SyncState
+    /** [loadingMore]: a Stalker portal's movies and shows are still loading in the background. */
+    data class Done(val counts: SyncCounts, val finishedAt: Long, val loadingMore: Boolean = false) : SyncState
     data class Failed(val message: String) : SyncState
 }
 
@@ -187,6 +191,9 @@ fun Channel.canCatchUp(programme: Programme, now: Long): Boolean =
 
 sealed interface EpgState {
     data object Idle : EpgState
+
+    /** The playlist comes without a TV guide and none was added: nothing went wrong. */
+    data object NoSource : EpgState
     data class Running(val programmes: Int, val source: String) : EpgState
     data class Done(val programmes: Int, val channelsMatched: Int, val finishedAt: Long, val warnings: List<String>) : EpgState
     data class Failed(val message: String) : EpgState

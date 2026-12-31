@@ -82,10 +82,16 @@ class MediaStorage(private val context: Context) {
         return name
     }
 
-    /** The newest file in Download/Solapuri/[folder] whose name ends with [suffix] (one this app saved), or null. */
+    /** The newest file in Download/Solapuri/[folder] whose name ends with [suffix], or null. Files saved by an earlier install need storage access. */
     fun newest(folder: String, suffix: String): Uri? {
+        // The folder first: it also has files copied over USB, which the media index may not list.
+        @Suppress("DEPRECATION")
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "$ROOT/$folder")
+            .listFiles { f -> f.name.endsWith(suffix, ignoreCase = true) }
+            ?.maxByOrNull { it.lastModified() }
+            ?.let { return Uri.fromFile(it) }
         val relative = "${Environment.DIRECTORY_DOWNLOADS}/$ROOT/$folder"
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME),
@@ -98,15 +104,9 @@ class MediaStorage(private val context: Context) {
                         return android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
                     }
                 }
-                null
             }
-        } else {
-            @Suppress("DEPRECATION")
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "$ROOT/$folder")
-                .listFiles { f -> f.name.endsWith(suffix, ignoreCase = true) }
-                ?.maxByOrNull { it.lastModified() }
-                ?.let { Uri.fromFile(it) }
         }
+        return null
     }
 
     fun readText(uri: Uri): String =

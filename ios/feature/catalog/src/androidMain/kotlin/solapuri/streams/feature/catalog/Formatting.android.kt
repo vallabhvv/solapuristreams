@@ -6,6 +6,8 @@ import java.util.Locale
 
 internal actual fun formatCount(n: Int): String = String.format(Locale.getDefault(), "%,d", n)
 
+internal actual fun formatAgo(epochMs: Long): String = android.text.format.DateUtils.getRelativeTimeSpanString(epochMs).toString()
+
 internal actual fun formatDate(epochMs: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(epochMs))
 
 internal actual fun formatDateTime(epochMs: Long): String =

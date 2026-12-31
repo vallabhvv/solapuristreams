@@ -21,7 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
+import solapuri.streams.feature.catalog.toastMessage
 import platform.Foundation.NSDate
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,9 +50,6 @@ import platform.Foundation.NSDateFormatterShortStyle
 import platform.Foundation.NSLocale
 import platform.Foundation.currentLocale
 import platform.Foundation.dateWithTimeIntervalSince1970
-
-/** The message on screen now (shown by [ToastHost] at the iOS app's root). */
-private val toastMessage = MutableStateFlow<String?>(null)
 
 // shortcut: one display time (2.5 s) for short and long messages on iOS; add a duration if owners ask.
 @Composable
@@ -198,28 +195,15 @@ actual fun rememberOpenTextFile(onText: suspend (String) -> Unit, onError: (Thro
 /** iOS apps are updated by the App Store: Settings shows no update entry here (AppUpdates.enabled is false). */
 @Composable
 actual fun rememberInstallUpdate(): (AppRelease) -> Unit = {}
-@OptIn(ExperimentalForeignApi::class)
 @Composable
 actual fun LivePreviewVideo(vm: solapuri.streams.feature.catalog.LiveViewModel, modifier: Modifier) {
     val engine by vm.engine.collectAsState()
-    val e = engine ?: return
-    // Not interactive: taps go to the Compose preview box (full screen) above it.
-    androidx.compose.ui.viewinterop.UIKitView(
-        factory = { e.view },
-        modifier = modifier,
-        properties = androidx.compose.ui.viewinterop.UIKitInteropProperties(interactionMode = null),
-    )
+    engine?.let { solapuri.streams.core.player.EngineView(it, modifier) }
 }
 
-@OptIn(ExperimentalForeignApi::class)
 @Composable
 actual fun MultiSlotVideo(vm: solapuri.streams.feature.catalog.MultiScreenViewModel, slot: Int, modifier: Modifier) {
-    val e = vm.engine(slot) ?: return
-    androidx.compose.ui.viewinterop.UIKitView(
-        factory = { e.view },
-        modifier = modifier,
-        properties = androidx.compose.ui.viewinterop.UIKitInteropProperties(interactionMode = null),
-    )
+    vm.engine(slot)?.let { solapuri.streams.core.player.EngineView(it, modifier) }
 }
 
 @Composable
@@ -245,7 +229,3 @@ actual fun rememberRotating(): () -> Boolean {
     val now by rememberUpdatedState(landscape)
     return { now != opened }
 }
-
-// shortcut: iOS apps cannot record a stream in the background at a set time, so the guide hides "Schedule recording".
-@Composable
-actual fun rememberScheduleRecording(): ((solapuri.streams.core.model.Channel, solapuri.streams.core.model.Programme) -> Unit)? = null

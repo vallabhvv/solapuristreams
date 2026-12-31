@@ -65,16 +65,18 @@ internal class StreamsExtractorsFactory(private val scan: StreamScan) : Extracto
 
     private fun withOurTs(extractors: Array<Extractor>): Array<Extractor> = Array(extractors.size) { i ->
         if (extractors[i] is TsExtractor) {
+            val marks = BreakMarks(scan)
             MendingExtractor(
                 TsExtractor(
                     TsExtractor.MODE_SINGLE_PMT,
                     if (textTrackTranscoding) 0 else TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
                     subtitleParserFactory,
                     TimestampAdjuster(0),
-                    StreamsTsPayloadReaderFactory(scan),
+                    StreamsTsPayloadReaderFactory(scan, marks = marks),
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
                 ),
                 scan,
+                marks,
             )
         } else {
             extractors[i]
@@ -86,7 +88,10 @@ internal class StreamsExtractorsFactory(private val scan: StreamScan) : Extracto
  * What the stream readers learned about the stream playing in one player (shown in Stream options; the automatic
  * deinterlacing follows [interlaced]). Written on the loading thread, read on the main thread.
  */
-class StreamScan {
+class StreamScan(joinFields: () -> Boolean = { true }) {
+    /** Whether this device's decoder wants both fields of an interlaced frame in one sample ([FieldJoining]). */
+    internal val joinFields: Boolean by lazy(joinFields)
+
     /** "Progressive", "Interlaced (fields)", "Interlaced (MBAFF)" or "Interlaced (MPEG-2)"; null until known. */
     @Volatile
     var scan: String? = null
@@ -103,6 +108,13 @@ class StreamScan {
     @Volatile
     var parameterChanges: Int = 0
 
+    /** Times the picture was held over lost stream data (see [DamageHidingVideoRenderer]). */
+    @Volatile
+    var heldPictures: Int = 0
+
+    /** Times of the first video sample after each break in the data ([BreakMarks]), for the video renderer. */
+    internal val breaks = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+
     val interlaced: Boolean get() = scan?.startsWith("Interlaced") == true
 
     /** A new stream starts. */
@@ -111,14 +123,76 @@ class StreamScan {
         mergedFields = 0
         timeJumps = 0
         parameterChanges = 0
+        heldPictures = 0
+        breaks.clear()
     }
 }
 
 /**
+ * Where the video data broke. When the TS reader finds lost packets (continuity error, very common on restreamed
+ * channels) it drops the broken frame and simply goes on with the next one, but the frames after it still refer to
+ * the lost picture: hardware decoders draw them as green / grey blocks until the next keyframe. This notes the time
+ * of the first video sample after each break, so [DamageHidingVideoRenderer] can hold the last good picture instead.
+ * It sits under [TimelineMender], so the times are the ones the renderer sees.
+ */
+@OptIn(UnstableApi::class)
+internal class BreakMarks(private val scan: StreamScan) {
+    @Volatile
+    private var pending = false
+
+    /** A video reader lost data (or the stream was repositioned). */
+    fun breakFound() {
+        pending = true
+    }
+
+    fun wrap(output: ExtractorOutput): ExtractorOutput = object : ExtractorOutput {
+        override fun track(id: Int, type: Int): TrackOutput {
+            val real = output.track(id, type)
+            if (type != C.TRACK_TYPE_VIDEO) return real
+            return object : TrackOutput by real {
+                override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+                    if (pending) {
+                        pending = false
+                        scan.breaks.add(timeUs)
+                        while (scan.breaks.size > 64) scan.breaks.poll()
+                        ScanLog.i("data break before t=${timeUs / 1000}ms key=${flags and C.BUFFER_FLAG_KEY_FRAME != 0}")
+                    }
+                    real.sampleMetadata(timeUs, flags, size, offset, cryptoData)
+                }
+            }
+        }
+
+        override fun endTracks() = output.endTracks()
+        override fun seekMap(seekMap: SeekMap) = output.seekMap(seekMap)
+    }
+}
+
+/** A video reader that reports every reset (TsExtractor resets a reader when its packets have a continuity gap). */
+@OptIn(UnstableApi::class)
+private class BreakWatchingReader(private val reader: TsPayloadReader, private val marks: BreakMarks) : TsPayloadReader by reader {
+    override fun seek() {
+        marks.breakFound()
+        reader.seek()
+    }
+}
+
+/**
+ * How a decoder wants the two field pictures of an interlaced H.264 frame. Android's own TS player sends each field as
+ * its own sample, so that is what decoders are made for. Qualcomm's (seen on a vivo I2126) mis-decode that and need
+ * both fields in one sample; MediaTek's (Fire TV) play joined samples well. Samsung's Exynos decodes only the first
+ * field of a joined sample: every second line stays empty, shown as green lines over the whole picture (measured on a
+ * Galaxy A30: rows of the second field all 0 when joined, identical to the software decoder when separate).
+ */
+internal object FieldJoining {
+    private val JOINED = listOf("qcom", "qti", "mtk", "mediatek")
+
+    fun wantedBy(decoderName: String): Boolean = JOINED.any { it in decoderName.lowercase() }
+}
+
+/**
  * Interlaced broadcast H.264 is often field-coded (PAFF): each frame is sent as two separate field pictures. The TS
- * reader outputs every field as its own sample, and hardware decoders such as Qualcomm's then mis-decode
- * (green/magenta blocks, halves of different pictures). This output joins the two fields of a frame into one sample
- * — how interlaced H.264 is stored in files and what decoders expect — and passes everything else through.
+ * reader outputs every field as its own sample. For decoders that need it ([FieldJoining]) this output joins the two
+ * fields of a frame into one sample, and passes everything else through.
  *
  * Fields are paired the way the H.264 standard (and FFmpeg) does: the second field of a frame has the opposite
  * parity, the same frame_num and the same reference status as the first, and is never an IDR picture. Pairing by
@@ -305,7 +379,7 @@ internal class FieldMergingTrackOutput(private val real: TrackOutput, private va
             if (samples % 500 == 0L) ScanLog.i("stats samples=$samples fieldSamples=$fieldSamples merged=${scan.mergedFields} idrFields=$idrFields scan=${scan.scan}")
         }
         when {
-            field == null -> {
+            field == null || !scan.joinFields -> {
                 flushHeld()
                 emit(sample, timeUs, flags)
             }
@@ -551,13 +625,13 @@ private class TimelineMender(private val scan: StreamScan) {
     }
 }
 
-/** The TS extractor with [TimelineMender] between it and the player (reset on every seek). */
+/** The TS extractor with [TimelineMender] (reset on every seek) and [BreakMarks] between it and the player. */
 @OptIn(UnstableApi::class)
-private class MendingExtractor(private val ts: TsExtractor, scan: StreamScan) : Extractor {
+private class MendingExtractor(private val ts: TsExtractor, scan: StreamScan, private val marks: BreakMarks) : Extractor {
     private val mender = TimelineMender(scan)
 
     override fun sniff(input: ExtractorInput): Boolean = ts.sniff(input)
-    override fun init(output: ExtractorOutput) = ts.init(mender.wrap(output))
+    override fun init(output: ExtractorOutput) = ts.init(mender.wrap(marks.wrap(output)))
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = ts.read(input, seekPosition)
     override fun seek(position: Long, timeUs: Long) {
         mender.reset()
@@ -583,12 +657,14 @@ internal var FORCE_MODE = 0
 /**
  * ExoPlayer's default readers, except H.264, which gets [AdaptiveH264Reader], and MPEG-2 video, whose output is
  * watched for interlacing. [flags] and [closedCaptions] as for DefaultTsPayloadReaderFactory (HLS uses its own).
+ * [marks]: plain TS (not HLS, which has no continuity checks) notes where the video data broke.
  */
 @OptIn(UnstableApi::class)
 internal class StreamsTsPayloadReaderFactory(
     private val scan: StreamScan,
     private val flags: Int = 0,
     private val closedCaptions: List<Format> = emptyList(),
+    private val marks: BreakMarks? = null,
 ) : TsPayloadReader.Factory {
     private val default = DefaultTsPayloadReaderFactory(flags, closedCaptions)
 
@@ -597,11 +673,14 @@ internal class StreamsTsPayloadReaderFactory(
     override fun createPayloadReader(streamType: Int, esInfo: TsPayloadReader.EsInfo): TsPayloadReader? = when (streamType) {
         TsExtractor.TS_STREAM_TYPE_H264 ->
             if (flags and DefaultTsPayloadReaderFactory.FLAG_IGNORE_H264_STREAM != 0) null
-            else PesReader(AdaptiveH264Reader(scan, closedCaptions, allowNonIdrKeyframes = flags and DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES != 0))
+            else watched(PesReader(AdaptiveH264Reader(scan, closedCaptions, allowNonIdrKeyframes = flags and DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES != 0)))
         TsExtractor.TS_STREAM_TYPE_H262, TsExtractor.TS_STREAM_TYPE_DC2_H262 ->
-            default.createPayloadReader(streamType, esInfo)?.let { ScanWatchingReader(it, scan) }
+            default.createPayloadReader(streamType, esInfo)?.let { watched(ScanWatchingReader(it, scan)) }
+        TsExtractor.TS_STREAM_TYPE_H265 -> default.createPayloadReader(streamType, esInfo)?.let(::watched)
         else -> default.createPayloadReader(streamType, esInfo)
     }
+
+    private fun watched(reader: TsPayloadReader): TsPayloadReader = marks?.let { BreakWatchingReader(reader, it) } ?: reader
 }
 
 /** Gives an MPEG-2 video reader an output that detects interlacing ([Mpeg2ScanTrackOutput]). */

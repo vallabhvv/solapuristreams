@@ -2,12 +2,15 @@
 
 package solapuri.streams.core.data.media
 
-import kotlinx.cinterop.convert
+import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,9 +31,19 @@ import platform.Foundation.NSFileHandle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSHTTPURLResponse
+import platform.Foundation.NSHTTPCookie
+import platform.Foundation.NSHTTPCookieDomain
+import platform.Foundation.NSHTTPCookieName
+import platform.Foundation.NSHTTPCookiePath
+import platform.Foundation.NSHTTPCookieValue
 import platform.Foundation.NSLocale
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSNumber
+import platform.Foundation.NSString
+import platform.Foundation.NSURLErrorCannotFindHost
+import platform.Foundation.NSURLErrorNotConnectedToInternet
+import platform.Foundation.NSURLErrorTimedOut
+import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLResponse
@@ -44,6 +57,7 @@ import platform.Foundation.NSURLSessionResponseDisposition
 import platform.Foundation.NSURLSessionTask
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.closeFile
+import platform.Foundation.create
 import platform.Foundation.dataTaskWithRequest
 import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.Foundation.fileHandleForWritingAtPath
@@ -55,31 +69,56 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.darwin.NSObject
 import solapuri.streams.core.data.PlaybackRepository
+import solapuri.streams.core.data.AppOptions
+import solapuri.streams.core.data.Opt
+import solapuri.streams.core.data.OptionsRepository
+import solapuri.streams.core.data.cancelNotice
+import solapuri.streams.core.data.notifyAt
 import solapuri.streams.core.data.UserFacingException
 import solapuri.streams.core.data.nowMs
 import solapuri.streams.core.database.MediaJobEntity
+import solapuri.streams.core.database.ChannelEntity
 import solapuri.streams.core.database.StreamsDatabase
 import solapuri.streams.core.model.ContentKind
+import solapuri.streams.core.model.PlayableItem
+import solapuri.streams.core.model.StreamAddress
 import solapuri.streams.core.model.PlaybackRequest
 import kotlin.concurrent.Volatile
 
 /**
  * iOS downloads (movies, episodes, catch-up) and live recordings, saved in the app's Documents/Solapuri/ (visible in
  * the Files app), following Android's MediaJobs: jobs in the database, one download at a time, recordings at once,
- * an interrupted download continues where it stopped (HTTP Range).
- * shortcut: jobs run while the app is open plus the short time iOS allows after leaving it (background task); HLS
- * (.m3u8) streams cannot be saved here yet, and a recording always opens its own provider connection.
+ * an interrupted download continues by itself where it stopped (HTTP Range), HLS is saved piece by piece.
+ * shortcut: jobs run while the app is open plus the short time iOS allows after leaving it (background task), and a
+ * recording always opens its own provider connection (Android taps the player's stream).
  */
 class IosMediaDownloads(
     private val db: StreamsDatabase,
     private val playback: PlaybackRepository,
+    private val options: OptionsRepository,
     private val scope: CoroutineScope,
-    private val userAgent: () -> String,
+    private val userAgent: (String) -> String,
 ) : MediaDownloads {
     private val dao get() = db.mediaJobs()
     private val running = solapuri.streams.core.data.concurrentMapOf<Long, Job>()
     private val stopRequested = solapuri.streams.core.data.concurrentSetOf<Long>()
     private val downloadLock = Mutex()
+
+    /** Download speed of each running download, bytes per second (shown with its progress). */
+    private val speeds = solapuri.streams.core.data.concurrentMapOf<Long, Long>()
+
+    /** [bytes] arrived in [ms]: updates the job's speed, smoothed so the number does not jump around. */
+    private fun noteSpeed(id: Long, bytes: Long, ms: Long) {
+        if (ms <= 0 || bytes < 0) return
+        val now = bytes * 1000 / ms
+        speeds[id] = speeds[id]?.let { (it * 3 + now * 2) / 5 } ?: now
+    }
+
+    /** Cookies the providers set, for all requests of the downloads (the pieces of a stream need the playlist's). */
+    private val cookies = NSURLSessionConfiguration.ephemeralSessionConfiguration.HTTPCookieStorage
+
+    /** "host|name" -> the value the playlist gave last: only a new one replaces what the server has set since. */
+    private val givenCookies = solapuri.streams.core.data.concurrentMapOf<String, String>()
 
     override val jobs: StateFlow<List<MediaJob>> = dao.observeAll()
         .map { list -> list.map { it.toModel() } }
@@ -88,19 +127,53 @@ class IosMediaDownloads(
     override val recordingChannels: Flow<Set<String>> =
         jobs.map { list -> list.filter { it.kind == MediaKind.RECORDING && it.active }.map { it.itemId }.toSet() }
 
-    /** At start: jobs left running when the app was closed were interrupted. */
+    /**
+     * At start: jobs left running when the app was closed were interrupted. Downloads are paused (Resume continues where
+     * they stopped); recordings end. Then planned recordings are started when their time comes.
+     */
     fun onAppStart() {
         val processStart = nowMs()
         scope.launch {
             dao.active().filter { it.createdAt < processStart }.forEach { job ->
                 dao.update(
-                    job.copy(
-                        status = MediaStatus.FAILED.name,
-                        error = if (job.kind == MediaKind.RECORDING.name) "Stopped when the app was closed." else "Interrupted. Tap Retry to continue.",
-                        finishedAt = nowMs(),
-                    ),
+                    if (job.kind == MediaKind.RECORDING.name) {
+                        job.copy(status = MediaStatus.FAILED.name, error = "Stopped when the app was closed.", finishedAt = nowMs())
+                    } else {
+                        job.copy(status = MediaStatus.PAUSED.name, bytes = savedBytes(job), error = null)
+                    },
                 )
             }
+            while (true) {
+                runCatching { dao.scheduled().forEach { startIfDue(it) } }
+                delay(5_000)
+            }
+        }
+    }
+
+    private suspend fun startIfDue(job: MediaJobEntity) {
+        val now = nowMs()
+        if ((job.startMs ?: 0L) - options.options.value.int(Opt.RECORD_BEFORE) * 60_000L > now) return
+        cancelNotice(noticeId(job.id))
+        if ((job.stopAtMs ?: 0L) <= now) {
+            dao.update(job.copy(status = MediaStatus.FAILED.name, error = "Missed: the app was not open at that time.", finishedAt = now))
+            return
+        }
+        dao.update(job.copy(status = MediaStatus.QUEUED.name, startMs = now, createdAt = now))
+        start(job.id)
+    }
+
+    private fun noticeId(id: Long) = "recording-$id"
+
+    /** Bytes of a download already in its file (what Resume continues from). */
+    private fun savedBytes(job: MediaJobEntity): Long = job.fileUri?.let { sizeOf(pathOf(it)) } ?: job.bytes
+
+    override fun pause(id: Long) {
+        scope.launch {
+            val job = dao.get(id) ?: return@launch
+            if (job.kind == MediaKind.RECORDING.name || (job.status != MediaStatus.QUEUED.name && job.status != MediaStatus.RUNNING.name)) return@launch
+            running.remove(id)?.cancelAndJoin() // the file is complete up to here once the download has stopped
+            val latest = dao.get(id) ?: return@launch
+            dao.update(latest.copy(status = MediaStatus.PAUSED.name, bytes = savedBytes(latest), error = null))
         }
     }
 
@@ -142,17 +215,32 @@ class IosMediaDownloads(
 
     override suspend fun record(playlistId: Long, channelId: String, stopAtMs: Long, programme: String?): Long {
         val channel = db.channels().get(playlistId, channelId) ?: throw UserFacingException("Channel not found. Refresh the playlist.")
+        if (!playback.canSave(playlistId, channelId)) throw UserFacingException(PlaybackRepository.NOT_RECORDABLE)
         jobs.value.firstOrNull { it.kind == MediaKind.RECORDING && it.active && it.itemId == channelId }?.let { return it.id }
-        val id = dao.insert(
-            MediaJobEntity(
-                kind = MediaKind.RECORDING.name, status = MediaStatus.QUEUED.name, title = programme?.takeIf { it.isNotBlank() } ?: channel.name,
-                subtitle = channel.name, image = channel.logo, playlistId = playlistId, contentKind = ContentKind.LIVE.name, itemId = channel.id,
-                contextId = null, startMs = nowMs(), endMs = null, stopAtMs = stopAtMs, fileUri = null,
-                folder = RECORDINGS, fileName = null, createdAt = nowMs(),
-            ),
-        )
+        val id = dao.insert(recordingOf(channel, MediaStatus.QUEUED, programme, nowMs(), null, stopAtMs))
         start(id)
         return id
+    }
+
+    private fun recordingOf(channel: ChannelEntity, status: MediaStatus, programme: String?, startMs: Long, endMs: Long?, stopAtMs: Long) = MediaJobEntity(
+        kind = MediaKind.RECORDING.name, status = status.name, title = programme?.takeIf { it.isNotBlank() } ?: channel.name,
+        subtitle = channel.name, image = channel.logo, playlistId = channel.playlistId, contentKind = ContentKind.LIVE.name, itemId = channel.id,
+        contextId = null, startMs = startMs, endMs = endMs, stopAtMs = stopAtMs, fileUri = null,
+        folder = RECORDINGS, fileName = null, createdAt = nowMs(),
+    )
+
+    /** iOS records only while the app is open: a notification says so when the time comes and the app is not. */
+    override suspend fun schedule(playlistId: Long, channelId: String, title: String, startMs: Long, endMs: Long, options: AppOptions) {
+        val channel = db.channels().get(playlistId, channelId) ?: throw UserFacingException("Channel not found. Refresh the playlist.")
+        if (!playback.canSave(playlistId, channelId)) throw UserFacingException(PlaybackRepository.NOT_RECORDABLE)
+        if (jobs.value.any { it.isScheduledFor(playlistId, channelId, startMs) }) return
+        val id = dao.insert(recordingOf(channel, MediaStatus.SCHEDULED, title, startMs, endMs, endMs + options.int(Opt.RECORD_AFTER) * 60_000L))
+        notifyAt(noticeId(id), "Time to record: $title", "Open Solapuri Streams to record ${channel.name}.", startMs - options.int(Opt.RECORD_BEFORE) * 60_000L)
+    }
+
+    override suspend fun cancelScheduled(playlistId: Long) = dao.scheduled().filter { it.playlistId == playlistId }.forEach {
+        cancelNotice(noticeId(it.id))
+        dao.delete(it.id)
     }
 
     override fun stopRecording(id: Long) {
@@ -184,6 +272,7 @@ class IosMediaDownloads(
     override fun remove(id: Long, deleteFile: Boolean) {
         scope.launch {
             val job = dao.get(id) ?: return@launch
+            if (job.status == MediaStatus.SCHEDULED.name) cancelNotice(noticeId(id))
             running.remove(id)?.cancel()
             if (deleteFile || job.status != MediaStatus.DONE.name) job.fileUri?.let(::deleteFile)
             dao.delete(id)
@@ -193,6 +282,8 @@ class IosMediaDownloads(
     private suspend fun enqueue(entity: MediaJobEntity): Long {
         jobs.value.firstOrNull { it.kind.name == entity.kind && it.itemId == entity.itemId && it.active && entity.kind != MediaKind.CATCHUP.name }
             ?.let { return it.id }
+        jobs.value.firstOrNull { it.kind.name == entity.kind && it.itemId == entity.itemId && it.status == MediaStatus.PAUSED && it.startMs == entity.startMs }
+            ?.let { resume(it.id); return it.id } // paused: continue it
         val id = dao.insert(entity)
         start(id)
         return id
@@ -207,63 +298,140 @@ class IosMediaDownloads(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                dao.get(id)?.let { dao.update(it.copy(status = MediaStatus.FAILED.name, error = e.message ?: "Something went wrong.", finishedAt = nowMs())) }
+                dao.get(id)?.let { dao.update(it.copy(status = MediaStatus.FAILED.name, error = e.message ?: "Something went wrong", finishedAt = nowMs())) }
             } finally {
                 running.remove(id)
                 stopRequested.remove(id)
+                speeds.remove(id)
                 withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { endBackground(background) }
             }
         }
     }
 
+    /**
+     * One download, over a single connection to the provider. When the connection drops (no internet, the provider busy
+     * or briefly refusing), it waits and continues from where it stopped, until [GIVE_UP_MS] pass without any progress;
+     * then it is paused (Resume continues).
+     */
     private suspend fun download(start: MediaJobEntity) {
-        var job = start.copy(status = MediaStatus.RUNNING.name, error = null)
-        dao.update(job)
-        val url = playback.downloadUrl(job.toRequest())
-        if (isHls(url)) throw UserFacingException("This stream (HLS) cannot be saved on iPhone or iPad yet.")
-        val extension = if (job.kind == MediaKind.CATCHUP.name) "ts" else extensionOf(url) ?: "mp4"
-        val path = job.fileUri?.let(::pathOf) ?: run {
-            val created = createFile(job.folder, fileNameFor(job, extension))
-            job = job.copy(fileUri = uriOf(created), fileName = created.substringAfterLast('/'))
-            dao.update(job)
-            created
+        dao.update(start.copy(status = MediaStatus.RUNNING.name, error = null))
+        var stuckSince = 0L
+        var attempt = 0
+        while (true) {
+            val before = dao.get(start.id)?.let(::savedBytes) ?: 0L
+            try {
+                downloadOnce(dao.get(start.id) ?: return)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e !is Interrupted && (e !is HttpFailure || e.code in setOf(400, 404, 410))) throw e
+                val job = dao.get(start.id) ?: return
+                val now = nowMs()
+                if (savedBytes(job) > before) {
+                    stuckSince = 0L
+                    attempt = 0
+                }
+                if (stuckSince == 0L) stuckSince = now
+                if (now - stuckSince > GIVE_UP_MS) {
+                    dao.update(job.copy(status = MediaStatus.PAUSED.name, bytes = savedBytes(job), error = "Paused: ${e.message} Tap Resume to continue."))
+                    return
+                }
+                speeds.remove(start.id)
+                dao.update(job.copy(bytes = savedBytes(job), error = "${e.message} Continuing by itself…"))
+                attempt = (attempt + 1).coerceAtMost(5)
+                delay(minOf(2_000L shl (attempt - 1), 30_000L))
+            }
         }
+    }
+
+    private suspend fun downloadOnce(start: MediaJobEntity) {
+        val job = start.copy(status = MediaStatus.RUNNING.name)
+        val item = playback.saveItem(job.toRequest()) // a fresh link each time (portal links are used once)
+        try {
+            saveVideo(job, item)
+        } catch (e: Exception) {
+            // Catch-up: the provider may use the other address format; tried when the first one gave nothing at all.
+            val other = item.fallbackUrl
+            val latest = dao.get(job.id) ?: throw e
+            if (other == null || (e !is NothingSent && e !is HttpFailure) || savedBytes(latest) > 0) throw e
+            saveVideo(latest, item.copy(url = other, fallbackUrl = null))
+        }
+    }
+
+    /** Removes what was saved so far: the video starts again (or never came). */
+    private suspend fun dropFile(job: MediaJobEntity): MediaJobEntity {
+        job.fileUri?.let(::deleteFile)
+        return job.copy(fileUri = null, fileName = null, bytes = 0).also { dao.update(it) }
+    }
+
+    private suspend fun newFile(job: MediaJobEntity, extension: String): Pair<MediaJobEntity, String> {
+        val path = createFile(job.folder, fileNameFor(job, extension))
+        return job.copy(fileUri = uriOf(path), fileName = path.substringAfterLast('/')).also { dao.update(it) } to path
+    }
+
+    private suspend fun saveVideo(start: MediaJobEntity, item: PlayableItem) {
+        if (isHls(item)) {
+            // HLS is saved piece by piece into a new file: an interrupted one starts again.
+            val (job, path) = newFile(dropFile(start), "ts")
+            return saveHls(job, item, path, until = { false })
+        }
+        val extension = if (start.kind == MediaKind.CATCHUP.name) "ts" else extensionOf(item.url) ?: "mp4"
+        val (job, path) = start.fileUri?.let { start to pathOf(it) } ?: newFile(start, extension)
         val have = if (job.bytes > 0) sizeOf(path) else 0L
-        var total: Long? = null
-        val done = fetch(url, path, have, shouldStop = null) { bytes, length ->
-            total = length
+        val answer = fetch(job.id, item.url, item, path, have) { bytes, length ->
             dao.progress(job.id, bytes, length)
         }
-        if (total != null && done < total!!) throw UserFacingException("The download stopped early. Tap Retry to continue.")
-        finish(job.copy(bytes = done, totalBytes = total ?: done))
+        when {
+            // Asked to continue past the end: the file is already complete.
+            answer.status == 416 && have > 0 -> return finish(job.copy(bytes = have, totalBytes = have))
+            // Something else than the video while continuing one: what is saved stays, and it is tried again later.
+            answer.playlist && have > 0 || answer.page && have > 0 -> throw Interrupted("The provider did not send the video.")
+            // The address leads to an HLS playlist after all.
+            answer.playlist -> {
+                val (again, target) = newFile(dropFile(job), "ts")
+                return saveHls(again, item.copy(url = answer.address ?: item.url), target, until = { false })
+            }
+            answer.page || answer.bytes == 0L -> {
+                dropFile(job)
+                throw NothingSent()
+            }
+            answer.total != null && answer.bytes < answer.total!! -> throw Interrupted("The download stopped early.")
+        }
+        finish(job.copy(bytes = answer.bytes, totalBytes = answer.total ?: answer.bytes))
     }
 
     private suspend fun record(start: MediaJobEntity) {
-        var job = start.copy(status = MediaStatus.RUNNING.name)
-        dao.update(job)
-        val url = playback.downloadUrl(job.toRequest())
-        if (isHls(url)) throw UserFacingException("This channel (HLS) cannot be recorded on iPhone or iPad yet.")
-        val path = createFile(job.folder, fileNameFor(job, "ts"))
-        job = job.copy(fileUri = uriOf(path), fileName = path.substringAfterLast('/'))
-        dao.update(job)
+        dao.update(start.copy(status = MediaStatus.RUNNING.name))
+        val item = playback.saveItem(start.toRequest())
+        val (job, path) = newFile(start.copy(status = MediaStatus.RUNNING.name), "ts")
         val stopAt = job.stopAtMs ?: (nowMs() + 4 * 3_600_000L)
         val shouldStop = { nowMs() >= stopAt || job.id in stopRequested }
-        var written = 0L
+        var hls = isHls(item)
         var failures = 0
         while (!shouldStop()) {
-            val before = written
+            val before = sizeOf(path)
             try {
-                written = fetch(url, path, written, shouldStop, appendAlways = true) { bytes, _ -> dao.progress(job.id, bytes, null) }
+                if (hls) saveHls(job, item, path, until = shouldStop, live = true)
+                else fetch(job.id, item.url, item, path, before, live = true, shouldStop = shouldStop) { bytes, _ -> dao.progress(job.id, bytes, null) }.let { answer ->
+                    if (answer.playlist) hls = true
+                    if (answer.page) throw NothingSent()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (shouldStop()) break
-                if (written == before) failures++ else failures = 0
-                if (failures >= 8) throw UserFacingException("The channel stopped sending video (${e.message}).")
+                if (e is UserFacingException) throw e
+                if (sizeOf(path) == before) failures++ else failures = 0
+                if (failures >= 8) {
+                    if (before > 0) break // what was recorded is kept
+                    deleteFile(job.fileUri!!)
+                    throw UserFacingException("The channel stopped sending video. ${e.message}")
+                }
                 delay(1_500L * failures)
             }
-            written = sizeOf(path)
         }
+        val written = sizeOf(path)
         if (written == 0L) {
             deleteFile(job.fileUri!!)
             throw UserFacingException("Nothing was recorded: the channel sent no video.")
@@ -271,61 +439,149 @@ class IosMediaDownloads(
         finish(job.copy(bytes = written, totalBytes = written, stopAtMs = nowMs()))
     }
 
+    /** Saves an HLS stream's MPEG-TS pieces into [path]: a film to its end, a [live] channel until [until]. Encrypted streams are not saved. */
+    private suspend fun saveHls(job: MediaJobEntity, item: PlayableItem, path: String, until: () -> Boolean, live: Boolean = false) {
+        var (text, address) = playlistText(item.url, item)
+        hlsVariant(text)?.let { best ->
+            val (variant, at) = playlistText(resolveUrl(address, best), item)
+            text = variant
+            address = at
+        }
+        var last = -1L
+        var bytes = sizeOf(path)
+        while (!until()) {
+            currentCoroutineContext().ensureActive()
+            val list = HlsPieces.of(text)
+            for ((number, piece) in list.pieces) {
+                if (number <= last) continue
+                if (until()) break
+                val answer = fetch(job.id, resolveUrl(address, piece), item, path, bytes, live = true, shouldStop = if (live) until else null) { n, _ -> dao.progress(job.id, n, null) }
+                if (answer.status >= 400) throw HttpFailure(answer.status)
+                bytes = answer.bytes
+                last = number
+            }
+            if (list.ended) break
+            delay(list.targetSecs * 500)
+            text = playlistText(address, item).first
+        }
+        if (live) return
+        if (bytes == 0L) {
+            dropFile(dao.get(job.id) ?: job)
+            throw NothingSent()
+        }
+        finish(job.copy(bytes = bytes, totalBytes = bytes))
+    }
+
+    /** The text of an HLS playlist and the address it finally came from (its pieces count from there). */
+    private suspend fun playlistText(url: String, item: PlayableItem): Pair<String, String> {
+        val session = NSURLSession.sessionWithConfiguration(configuration())
+        try {
+            return suspendCancellableCoroutine { cont ->
+                val task = session.dataTaskWithRequest(request(url, item)) { data, response, error ->
+                    val status = (response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 200
+                    val result = when {
+                        error != null -> Result.failure(interrupted(error))
+                        status >= 400 -> Result.failure(HttpFailure(status))
+                        else -> Result.success((data?.let { NSString.create(it, NSUTF8StringEncoding)?.toString() }.orEmpty()) to (response?.URL?.absoluteString ?: url))
+                    }
+                    if (cont.isActive) cont.resumeWith(result)
+                }
+                cont.invokeOnCancellation { task.cancel() }
+                task.resume()
+            }
+        } finally {
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    private fun configuration() = NSURLSessionConfiguration.ephemeralSessionConfiguration.apply {
+        timeoutIntervalForRequest = 30.0 // a dead connection (internet gone) is noticed within half a minute
+        HTTPCookieStorage = cookies
+    }
+
+    /**
+     * A request as the player makes it: with the headers the playlist asks for, and no compression (a server that
+     * compresses holds a live stream back). Given cookies join the ones the server sets (a newer one of a name wins).
+     */
+    private fun request(url: String, item: PlayableItem): NSMutableURLRequest {
+        val address = NSURL.URLWithString(url) ?: throw UserFacingException("This address is not valid.")
+        val request = NSMutableURLRequest(uRL = address)
+        request.setValue(userAgent(url), forHTTPHeaderField = "User-Agent")
+        request.setValue("identity", forHTTPHeaderField = "Accept-Encoding")
+        item.headers.forEach { (name, value) -> if (!name.equals("Cookie", ignoreCase = true)) request.setValue(value, forHTTPHeaderField = name) }
+        val given = item.headers.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
+        if (given != null) {
+            given.split(';').map { it.trim() }.filter { '=' in it }.forEach { pair ->
+                val key = "${address.host}|${pair.substringBefore('=')}"
+                if (givenCookies[key] == pair) return@forEach
+                givenCookies[key] = pair
+                NSHTTPCookie.cookieWithProperties(
+                    mapOf<Any?, Any?>(NSHTTPCookieName to pair.substringBefore('='), NSHTTPCookieValue to pair.substringAfter('='), NSHTTPCookieDomain to address.host, NSHTTPCookiePath to "/"),
+                )?.let { cookies?.setCookie(it) }
+            }
+        }
+        return request
+    }
+
     /**
      * Streams [url] into [path] from byte [have] (Range when > 0) until it ends or [shouldStop]; [progress] about once a
-     * second. Returns the file's size. [appendAlways]: a live stream continues the file whatever the server answers.
+     * second. [live]: continues the file whatever the server answers. An answer that is no video is not written.
      */
     private suspend fun fetch(
+        id: Long,
         url: String,
+        item: PlayableItem,
         path: String,
         have: Long,
-        shouldStop: (() -> Boolean)?,
-        appendAlways: Boolean = false,
+        live: Boolean = false,
+        shouldStop: (() -> Boolean)? = null,
         progress: suspend (Long, Long?) -> Unit,
-    ): Long {
-        val sink = FileSink(path, have, appendAlways)
-        val request = NSMutableURLRequest(uRL = NSURL.URLWithString(url) ?: throw UserFacingException("This address is not valid."))
-        request.setValue(userAgent(), forHTTPHeaderField = "User-Agent")
-        if (have > 0 && !appendAlways) request.setValue("bytes=$have-", forHTTPHeaderField = "Range")
-        val session = NSURLSession.sessionWithConfiguration(
-            NSURLSessionConfiguration.ephemeralSessionConfiguration.apply { timeoutIntervalForRequest = 60.0 },
-            delegate = sink,
-            delegateQueue = null,
-        )
+    ): FileSink {
+        val sink = FileSink(path, have, live)
+        val request = request(url, item)
+        if (have > 0 && !live) request.setValue("bytes=$have-", forHTTPHeaderField = "Range")
+        val session = NSURLSession.sessionWithConfiguration(configuration(), delegate = sink, delegateQueue = null)
         val task = session.dataTaskWithRequest(request)
         val watcher = scope.launch {
-            var last = -1L
+            var last = have
+            var at = nowMs()
             while (isActive) {
                 delay(1_000)
                 if (shouldStop?.invoke() == true) task.cancel()
                 if (sink.bytes != last) {
+                    val now = nowMs()
+                    noteSpeed(id, sink.bytes - last, now - at)
+                    // Connected again: the "continuing by itself" note goes.
+                    if (last == have) dao.get(id)?.takeIf { it.error != null }?.let { dao.update(it.copy(error = null)) }
                     last = sink.bytes
+                    at = now
                     progress(sink.bytes, sink.total)
                 }
             }
         }
         try {
-            suspendCancellableCoroutine { cont ->
+            val error = suspendCancellableCoroutine { cont ->
                 sink.onDone = { error -> if (cont.isActive) cont.resumeWith(Result.success(error)) }
                 cont.invokeOnCancellation { task.cancel() }
                 task.resume()
-            }.let { error ->
-                sink.close()
-                if (sink.status >= 400) throw UserFacingException("The provider answered ${sink.status} for this download.")
-                if (error != null && shouldStop?.invoke() != true) throw UserFacingException(error)
             }
+            if (sink.pieces) throw UserFacingException(PlaybackRepository.NOT_RECORDABLE)
+            if (sink.full) throw UserFacingException("There is not enough free space on this device.")
+            if (sink.status == 416 || sink.playlist || sink.page) return sink
+            if (sink.status >= 400) throw HttpFailure(sink.status)
+            if (error != null && shouldStop?.invoke() != true) throw interrupted(error)
         } finally {
             watcher.cancel()
             sink.close()
             session.finishTasksAndInvalidate()
         }
         progress(sink.bytes, sink.total)
-        return sink.bytes
+        return sink
     }
 
     private suspend fun finish(job: MediaJobEntity) {
         val latest = dao.get(job.id) ?: job
-        dao.update(job.copy(status = MediaStatus.DONE.name, error = null, fileName = latest.fileName ?: job.fileName, finishedAt = nowMs()))
+        dao.update(job.copy(status = MediaStatus.DONE.name, error = null, fileUri = latest.fileUri ?: job.fileUri, fileName = latest.fileName ?: job.fileName, finishedAt = nowMs()))
     }
 
     private fun fileNameFor(job: MediaJobEntity, extension: String): String {
@@ -343,8 +599,9 @@ class IosMediaDownloads(
 
     private fun MediaJobEntity.toModel() = MediaJob(
         id = id, kind = MediaKind.valueOf(kind), status = MediaStatus.valueOf(status), title = title, subtitle = subtitle, image = image,
-        playlistId = playlistId, itemId = itemId, fileUri = fileUri, folder = folder, fileName = fileName, bytes = bytes,
-        totalBytes = totalBytes, error = error, createdAt = createdAt, finishedAt = finishedAt, stopAtMs = stopAtMs, startMs = startMs,
+        playlistId = playlistId, itemId = itemId, fileUri = fileUri?.let { uriOf(pathOf(it)) }, folder = folder, fileName = fileName, bytes = bytes,
+        totalBytes = totalBytes, error = error, createdAt = createdAt, finishedAt = finishedAt, stopAtMs = stopAtMs, startMs = startMs, endMs = endMs,
+        speedBytesPerSec = speeds[id]?.takeIf { status == MediaStatus.RUNNING.name && kind != MediaKind.RECORDING.name },
     )
 
     private companion object {
@@ -352,43 +609,89 @@ class IosMediaDownloads(
         const val SERIES = "Series"
         const val CATCH_UP = "Catch-Up"
         const val RECORDINGS = "Recordings"
+        /** A download that makes no progress for this long (no internet) is paused instead of trying on. */
+        const val GIVE_UP_MS = 30 * 60_000L
     }
 }
 
+actual val SAVED_FOLDER: String = "Files › Solapuri Streams › $MEDIA_ROOT"
+
+/** The provider answered with an error. */
+private class HttpFailure(val code: Int) : Exception("The provider answered $code.")
+
+/** The connection broke: worth trying again. */
+private class Interrupted(message: String) : Exception(message)
+
+/** The provider answered, but with nothing (or a page with a text) instead of a video. */
+private class NothingSent : Exception("The provider sent no video for this.")
+
+private fun interrupted(error: NSError) = Interrupted(
+    when (error.code) {
+        NSURLErrorNotConnectedToInternet, NSURLErrorCannotFindHost -> "No internet connection."
+        NSURLErrorTimedOut -> "The provider did not answer in time."
+        else -> "The connection was interrupted."
+    },
+)
+
 /** Receives a data task's bytes into a file (on the session's own queue). */
-private class FileSink(private val path: String, private val have: Long, private val appendAlways: Boolean) : NSObject(), NSURLSessionDataDelegateProtocol {
+private class FileSink(private val path: String, private val have: Long, private val live: Boolean) : NSObject(), NSURLSessionDataDelegateProtocol {
     @Volatile var bytes = have
     @Volatile var total: Long? = null
     @Volatile var status = 0
-    var onDone: (String?) -> Unit = {}
+    /** The answer is an HLS playlist / a web page, not a video (nothing is written then). */
+    @Volatile var playlist = false
+    @Volatile var page = false
+    /** A DASH or SmoothStreaming manifest: the video comes in separate pieces. */
+    @Volatile var pieces = false
+    private var looked = false
+    @Volatile var address: String? = null
+    @Volatile var full = false
+    var onDone: (NSError?) -> Unit = {}
     private var handle: NSFileHandle? = null
 
     override fun URLSession(session: NSURLSession, dataTask: NSURLSessionDataTask, didReceiveResponse: NSURLResponse, completionHandler: (NSURLSessionResponseDisposition) -> Unit) {
         status = (didReceiveResponse as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 200
-        if (status >= 400) {
+        address = didReceiveResponse.URL?.absoluteString
+        val type = didReceiveResponse.MIMEType.orEmpty().lowercase()
+        playlist = status < 400 && "mpegurl" in type
+        page = status < 400 && "text/html" in type
+        if (status >= 400 || playlist || page) {
             completionHandler(NSURLSessionResponseCancel)
             return
         }
         val file = NSFileHandle.fileHandleForWritingAtPath(path)
-        val append = appendAlways || (status == 206 && have > 0)
+        val append = live || (status == 206 && have > 0)
         if (append) file?.seekToEndOfFile() else {
             file?.truncateFileAtOffset(0u)
             bytes = 0
         }
         handle = file
-        val length = didReceiveResponse.expectedContentLength.takeIf { it > 0 }
-        total = length?.let { if (append && !appendAlways) have + it else if (appendAlways) null else it }
+        total = didReceiveResponse.expectedContentLength.takeIf { it > 0 && !live }?.let { if (append) have + it else it }
         completionHandler(NSURLSessionResponseAllow)
     }
 
     override fun URLSession(session: NSURLSession, dataTask: NSURLSessionDataTask, didReceiveData: NSData) {
-        handle?.writeData(didReceiveData)
+        // Servers do not always say what they send: the first bytes do.
+        if (!looked && !playlist) {
+            looked = true
+            val head = didReceiveData.bytes?.readBytes(minOf(didReceiveData.length.toLong(), 1_024L).toInt())?.decodeToString().orEmpty()
+            playlist = head.trimStart('\uFEFF', ' ', '\r', '\n').startsWith("#EXTM3U")
+            pieces = StreamAddress.manifestType(head).let { it == StreamAddress.DASH_MIME || it == StreamAddress.SMOOTH_MIME }
+        }
+        if (playlist || pieces) {
+            dataTask.cancel()
+            return
+        }
+        // writeData without "error" ends the app when the disk is full.
+        if (handle?.writeData(didReceiveData, error = null) != true) {
+            full = true
+            dataTask.cancel()
+            return
+        }
         bytes += didReceiveData.length.toLong()
     }
 
-    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
-        onDone(didCompleteWithError?.localizedDescription)
-    }
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) = onDone(didCompleteWithError)
 
     fun close() {
         handle?.closeFile()
@@ -406,7 +709,11 @@ private fun stamp(ms: Long): String = NSDateFormatter().apply {
     dateFormat = "yyyy-MM-dd HHmm"
 }.stringFromDate(NSDate.dateWithTimeIntervalSince1970(ms / 1000.0))
 
-private fun isHls(url: String) = url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+private fun isHls(item: PlayableItem) = item.mimeTypeHint == StreamAddress.HLS_MIME || item.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+
+/** [part] of an HLS playlist, as a full address. */
+private fun resolveUrl(playlist: String, part: String): String =
+    NSURL.URLWithString(part, relativeToURL = NSURL.URLWithString(playlist))?.absoluteString ?: throw UserFacingException("This stream's address is not valid.")
 
 private fun extensionOf(url: String): String? =
     url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
@@ -414,8 +721,7 @@ private fun extensionOf(url: String): String? =
 
 /** Documents/Solapuri/<folder>/<name>, with " (2)" etc. when the name is taken. */
 private fun createFile(folder: String, name: String): String {
-    val documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String
-    val dir = "$documents/$MEDIA_ROOT/$folder"
+    val dir = "${documents()}/$MEDIA_ROOT/$folder"
     val files = NSFileManager.defaultManager
     files.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
     val stem = name.substringBeforeLast('.')
@@ -429,7 +735,14 @@ private fun createFile(folder: String, name: String): String {
 
 private fun uriOf(path: String): String = NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
 
-private fun pathOf(uri: String): String = NSURL.URLWithString(uri)?.path ?: uri.removePrefix("file://")
+/** iOS moves the app's folders with every new version: a saved file is looked for in today's Documents folder. */
+private fun pathOf(uri: String): String {
+    val saved = NSURL.URLWithString(uri)?.path ?: uri.removePrefix("file://")
+    val inside = saved.substringAfter("/Documents/$MEDIA_ROOT/", "")
+    return if (inside.isEmpty()) saved else "${documents()}/$MEDIA_ROOT/$inside"
+}
+
+private fun documents() = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String
 
 private fun sizeOf(path: String): Long =
     (NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L

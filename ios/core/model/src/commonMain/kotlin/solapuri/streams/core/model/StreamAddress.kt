@@ -30,6 +30,7 @@ data class StreamDrm(
 object StreamAddress {
     const val DASH_MIME = "application/dash+xml"
     const val HLS_MIME = "application/x-mpegURL"
+    const val SMOOTH_MIME = "application/vnd.ms-sstr+xml"
 
     /** Header properties are stored as `header:<Name>`. */
     const val HEADER = "header:"
@@ -76,11 +77,13 @@ object StreamAddress {
         // Kodi style headers after "|" in the address itself.
         var url = lines.first().trim()
         val pipe = url.indexOf('|')
-        if (pipe > 0 && url.startsWith("http", ignoreCase = true)) {
+        if (pipe > 0 && "://" in url.substring(0, pipe)) {
             val tail = url.substring(pipe + 1)
             if (tail.isEmpty() || '=' in tail) {
                 url = url.substring(0, pipe)
-                parseHeaders(tail).forEach { (k, v) -> if (HEADER + k !in props) props[HEADER + k] = v }
+                val (drm, headers) = drmFromTail(tail)
+                drm.forEach { (k, v) -> if (k !in props) props[k] = v }
+                parseHeaders(headers).forEach { (k, v) -> if (HEADER + k !in props) props[HEADER + k] = v }
             }
         }
         val headers = LinkedHashMap<String, String>()
@@ -120,6 +123,7 @@ object StreamAddress {
                     "license_key" -> mapOf(LICENSE_KEY to value)
                     "manifest_type" -> mapOf(MANIFEST_TYPE to value)
                     "stream_headers", "manifest_headers", "common_headers" -> parseHeaders(value).mapKeys { HEADER + it.key }
+                    "drm" -> drmFromJson(value)
                     // Newer Kodi form: "key system|licence key" (headers may follow as a third part).
                     "drm_legacy" -> {
                         val parts = value.split('|')
@@ -137,6 +141,65 @@ object StreamAddress {
             else -> emptyMap()
         }
     }
+
+    /**
+     * Licence details some playlists write after the "|" with the headers:
+     * `drmScheme=clearkey&drmLicense=<kid>:<key>` (or `license_type` / `license_key`, or a licence server address,
+     * which may contain "&" itself). Returns them as stored properties, and the rest (the headers).
+     */
+    private fun drmFromTail(tail: String): Pair<Map<String, String>, String> {
+        if (!tail.contains("drm", ignoreCase = true) && !tail.contains("license", ignoreCase = true)) return emptyMap<String, String>() to tail
+        val drm = LinkedHashMap<String, String>()
+        val rest = ArrayList<String>()
+        var licence = false // the part before was a licence address: an unknown "x=y" still belongs to it
+        tail.split('&', '|').forEach { part ->
+            val name = part.substringBefore('=').trim().lowercase()
+            val value = part.substringAfter('=', "").trim()
+            when (name) {
+                "drmscheme", "license_type", "drm_scheme" -> { drm[LICENSE_TYPE] = value; licence = false }
+                "drmlicense", "license_key", "drm_license", "drm_license_uri" -> {
+                    drm[LICENSE_KEY] = runCatching { decodeUrlComponent(value.replace("+", "%2B")) }.getOrDefault(value)
+                    licence = value.startsWith("http", ignoreCase = true)
+                }
+                "manifest_type" -> { drm[MANIFEST_TYPE] = value; licence = false }
+                "user-agent", "useragent", "referer", "referrer", "origin", "cookie", "authorization" -> { rest += part; licence = false }
+                else -> if (licence) drm[LICENSE_KEY] = drm[LICENSE_KEY] + "&" + part else rest += part
+            }
+        }
+        return drm to rest.joinToString("&")
+    }
+
+    /** Newest Kodi form: `{"org.w3.clearkey":{"license":{"keyids":{"kid":"key"}}}}` or `{"<system>":{"license":{"server_url":"…"}}}`. */
+    private fun drmFromJson(json: String): Map<String, String> {
+        val type = Regex(""""((?:org|com)\.[a-z0-9.]+)"\s*:""", RegexOption.IGNORE_CASE).find(json)?.groupValues?.get(1) ?: return emptyMap()
+        val key = Regex(""""server_url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)?.replace("\\/", "/")
+            ?: Regex(""""keyids"\s*:\s*(\{[^}]*\})""").find(json)?.groupValues?.get(1)
+        return listOfNotNull(LICENSE_TYPE to type, key?.let { LICENSE_KEY to it }).toMap()
+    }
+
+    /**
+     * True for a link that is one stream, not a playlist file: a manifest or video file, or a streaming protocol.
+     * `.m3u8` can be either (looked at when it is opened).
+     */
+    fun isSingleStream(url: String): Boolean {
+        if (url.substringBefore("://", "").lowercase() in STREAM_SCHEMES) return true
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return path.substringAfterLast('/').substringAfterLast('.', "") in STREAM_FILES || ".ism/" in path || ".isml/" in path
+    }
+
+    /** Whether a stream can be saved as one file: DASH, SmoothStreaming and DRM streams come in separate (locked) pieces. */
+    fun saveable(drm: StreamDrm?, mimeType: String?): Boolean = drm == null && mimeType != DASH_MIME && mimeType != SMOOTH_MIME
+
+    /** What the first characters of an address's answer say it is: DASH, HLS, SmoothStreaming, or null. */
+    fun manifestType(head: String): String? = when {
+        "<MPD" in head -> DASH_MIME
+        "#EXT-X-" in head -> HLS_MIME
+        "<SmoothStreamingMedia" in head -> SMOOTH_MIME
+        else -> null
+    }
+
+    private val STREAM_SCHEMES = setOf("rtsp", "rtsps", "rtmp", "rtmps", "udp", "rtp")
+    private val STREAM_FILES = setOf("mpd", "ism", "isml", "ts", "mp4", "mkv", "m4v", "webm", "flv", "avi", "mov", "mp3", "aac")
 
     /** `A=1&B=2` (values may be URL-encoded) to a header map. */
     fun parseHeaders(text: String): Map<String, String> {

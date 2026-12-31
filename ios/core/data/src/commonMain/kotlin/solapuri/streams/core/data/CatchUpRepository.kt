@@ -44,6 +44,7 @@ class CatchUpRepository(
     private val epg: EpgRepository,
     private val xtream: XtreamClient,
     private val parental: ParentalRepository,
+    private val stalker: solapuri.streams.core.data.stalker.StalkerClient? = null,
 ) {
     suspend fun channels(playlistId: Long): List<Channel> =
         catalog.catchupChannels(playlistId, parental.includeLocked.first())
@@ -52,12 +53,27 @@ class CatchUpRepository(
      * Past programmes of [channel] that can be played, newest first, one per start time (servers that merge several
      * guides list some programmes twice). Sorting runs off the main thread: an archive can hold thousands of entries.
      */
-    suspend fun programmes(channel: Channel): List<Programme> {
+    suspend fun programmes(channel: Channel, recentFirst: (List<Programme>) -> Unit = {}): List<Programme> {
         val now = nowMs()
         val key = channel.epgChannelId ?: channel.id
-        val fromServer = (playlists.source(channel.playlistId) as? PlaylistSource.Xtream)?.let { source ->
-            runCatching { xtream.archiveEpg(source.credentials, channel.id) }.getOrNull()
+        val fromServer = when (val source = playlists.source(channel.playlistId)) {
+            is PlaylistSource.Xtream -> runCatching { xtream.archiveEpg(source.credentials, channel.id) }.getOrNull()
                 ?.let { withContext(Dispatchers.Default) { archiveProgrammes(it, key, now, channel.catchupDays) } }
+            // Stalker: the portal's own list of recorded programmes, day by day. Today is shown as soon as
+            // they arrive ([recentFirst]); the older days follow.
+            is PlaylistSource.Stalker -> stalker?.let { client ->
+                fun List<solapuri.streams.core.data.stalker.StalkerArchiveProgramme>.models() = map { Programme(key, it.startMs, it.stopMs, it.title, it.description, null) }
+                val recentDays = 1 // today first: one day answers in a second or two
+                val recent = runCatching { client.archive(source.account, channel.id, recentDays) }.getOrNull().orEmpty().models()
+                if (recent.isNotEmpty() && channel.catchupDays > recentDays) {
+                    recentFirst(withContext(Dispatchers.Default) { withArchiveSlots(recent, key, channel.name, now - recentDays * DAY, now).sortedByDescending { it.startMs } })
+                }
+                val older = if (channel.catchupDays > recentDays) {
+                    runCatching { client.archive(source.account, channel.id, channel.catchupDays, firstDay = recentDays) }.getOrNull().orEmpty().models()
+                } else emptyList()
+                (recent + older).distinctBy { it.startMs }.takeIf { it.isNotEmpty() }
+            }
+            else -> null
         }
         val known = if (!fromServer.isNullOrEmpty()) {
             fromServer

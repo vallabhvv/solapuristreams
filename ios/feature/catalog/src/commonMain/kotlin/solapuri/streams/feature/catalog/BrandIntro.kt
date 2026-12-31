@@ -51,7 +51,7 @@ import solapuri.streams.core.designsystem.StreamsThemeExtras
  */
 object BrandIntro {
     /** The whole animation, appearance to exit. */
-    const val DURATION_MS = 5_000
+    const val DURATION_MS = 3_000
 
     /** Set by the main activity when it is created for a new opening of the app. */
     @Volatile
@@ -61,11 +61,22 @@ object BrandIntro {
     val showing = MutableStateFlow(false)
 
     /** A key or tap asks to end the animation now. */
-    internal val skipRequests = MutableStateFlow(0)
+    val skipRequests = MutableStateFlow(0)
 
     fun skip() {
         skipRequests.value++
     }
+
+    /**
+     * TV: OK on the start animation opened the website. The last channel then does not start behind the browser; it
+     * starts when the user comes back to the app.
+     */
+    @Volatile
+    var leftForWebsite = false
+
+
+    /** The address as shown (without the scheme). */
+    fun shownAddress(url: String) = url.substringAfter("://").trimEnd('/')
 
     /** True once, for a new opening of the app. */
     fun takePending(): Boolean {
@@ -75,8 +86,9 @@ object BrandIntro {
     }
 }
 
-private const val EXIT_MS = 700
-private const val BACKDROP_OUT_MS = 380
+private const val EXIT_MS = 450
+private const val BACKDROP_OUT_MS = 300
+private const val HOLD_MS = BrandIntro.DURATION_MS - EXIT_MS - BACKDROP_OUT_MS
 
 /**
  * Full-screen start animation. [onContentGone] runs when the logo and texts have left (TV starts the channel
@@ -92,8 +104,11 @@ fun BrandIntro(
     onContentGone: () -> Long,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    website: String? = null,
+    websiteInvite: String = "",
 ) {
     val extras = StreamsThemeExtras.current
+    val openWebsite = rememberOpenWebsite()
     val logo = remember { Animatable(0f) }
     val title = remember { Animatable(0f) }
     val line = remember { Animatable(0f) }
@@ -111,13 +126,13 @@ fun BrandIntro(
         val skipAt = BrandIntro.skipRequests.value
         // Appearance: the logo grows in, then the name and the tagline rise into place.
         val enter = launch {
-            launch { logo.animateTo(1f, tween(800, easing = FastOutSlowInEasing)) }
-            launch { delay(350); title.animateTo(1f, tween(750, easing = FastOutSlowInEasing)) }
-            launch { delay(700); line.animateTo(1f, tween(750, easing = FastOutSlowInEasing)) }
-            launch { delay(900); fill.animateTo(1f, tween(BrandIntro.DURATION_MS - EXIT_MS - 900, easing = LinearEasing)) }
+            launch { logo.animateTo(1f, tween(600, easing = FastOutSlowInEasing)) }
+            launch { delay(200); title.animateTo(1f, tween(550, easing = FastOutSlowInEasing)) }
+            launch { delay(400); line.animateTo(1f, tween(550, easing = FastOutSlowInEasing)) }
+            launch { delay(500); fill.animateTo(1f, tween(HOLD_MS - 500, easing = LinearEasing)) }
         }
         // Holds until the exit is due, or a key / tap asks to finish sooner.
-        withTimeoutOrNull((BrandIntro.DURATION_MS - EXIT_MS).toLong()) { BrandIntro.skipRequests.first { it != skipAt } }
+        withTimeoutOrNull(HOLD_MS.toLong()) { BrandIntro.skipRequests.first { it != skipAt } }
         enter.cancel()
         // Exit: the content lifts, grows a little and fades.
         exit.animateTo(1f, tween(EXIT_MS, easing = FastOutSlowInEasing))
@@ -216,6 +231,48 @@ fun BrandIntro(
                         drawRect(bar, size = size.copy(width = size.width * fill.value))
                     },
             )
+            if (website != null) {
+                // The website: on TV it is shown highlighted, as OK opens it; on a phone a tap on it opens it.
+                Spacer(Modifier.height(if (tv) 40.dp else 32.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.graphicsLayer {
+                        val v = line.value
+                        alpha = v
+                        translationY = 8.dp.toPx() * (1f - v)
+                    },
+                ) {
+                    Text(
+                        websiteInvite,
+                        style = if (tv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                        color = extras.textSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        BrandIntro.shownAddress(website),
+                        style = if (tv) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (tv) extras.onPrimary else extras.accentText,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (tv) extras.primary else extras.selected)
+                            .then(
+                                if (tv) Modifier
+                                else Modifier.clickable {
+                                    openWebsite(website)
+                                    BrandIntro.skip()
+                                },
+                            )
+                            .padding(horizontal = if (tv) 22.dp else 18.dp, vertical = if (tv) 10.dp else 8.dp),
+                    )
+                    if (tv) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Press OK to visit", style = MaterialTheme.typography.bodySmall, color = extras.textMuted, textAlign = TextAlign.Center)
+                    }
+                }
+            }
         }
     }
 }

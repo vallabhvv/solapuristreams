@@ -223,14 +223,16 @@ class EpgRepository(
      * already has programmes for are left as they are. Other playlists: nothing to do.
      */
     fun requestArchive(playlistId: Long, channels: Collection<solapuri.streams.core.model.Channel>) {
-        if (xtream == null || channels.none { it.catchupDays > 0 }) return
+        if ((xtream == null && stalker == null) || channels.none { it.catchupDays > 0 }) return
         scope.launch(Dispatchers.IO) { runCatching { ensureArchive(playlistId, channels) } }
     }
 
     /** As [requestArchive], waiting until the programmes are stored; true when the guide got new programmes. */
     suspend fun ensureArchive(playlistId: Long, channels: Collection<solapuri.streams.core.model.Channel>): Boolean {
+        val source = playlists.source(playlistId)
+        if (source is PlaylistSource.Stalker) return ensureStalkerArchive(playlistId, source.account, channels)
         val client = xtream ?: return false
-        val credentials = (playlists.source(playlistId) as? PlaylistSource.Xtream)?.credentials ?: return false
+        val credentials = (source as? PlaylistSource.Xtream)?.credentials ?: return false
         val now = nowMs()
         val due = channels.filter { it.catchupDays > 0 && it.epgChannelId != null }.distinctBy { it.id }.filter { c ->
             val id = "$playlistId|${c.id}"
@@ -250,6 +252,40 @@ class EpgRepository(
                             return@withPermit 0
                         }
                         storeArchive(playlistId, key, archiveProgrammes(entries, key, now, c.catchupDays), now)
+                    }
+                }
+            }.sumOf { it.await() }
+        }
+        if (added > 0) version.update { it + 1 }
+        return added > 0
+    }
+
+    /** Stalker portals: the past days of the guide for channels with a TV archive, from the portal's archive list. */
+    private suspend fun ensureStalkerArchive(
+        playlistId: Long,
+        account: solapuri.streams.core.data.stalker.StalkerAccount,
+        channels: Collection<solapuri.streams.core.model.Channel>,
+    ): Boolean {
+        val client = stalker ?: return false
+        val now = nowMs()
+        val due = channels.filter { it.catchupDays > 0 }.distinctBy { it.id }.filter { c ->
+            val id = "$playlistId|${c.id}"
+            val last = archiveFetchedAt[id]
+            if (last != null && now - last < ARCHIVE_REFETCH_MS) return@filter false
+            archiveFetchedAt[id] = now
+            true
+        }.take(MAX_PER_REQUEST)
+        if (due.isEmpty()) return false
+        val added = kotlinx.coroutines.coroutineScope {
+            due.map { c ->
+                async {
+                    archiveLimit.withPermit {
+                        val key = c.epgChannelId ?: c.id
+                        val list = runCatching { client.archive(account, c.id, c.catchupDays) }.getOrElse {
+                            archiveFetchedAt.remove("$playlistId|${c.id}")
+                            return@withPermit 0
+                        }
+                        storeArchive(playlistId, key, list.map { Programme(key, it.startMs, it.stopMs, it.title, it.description, null) }, now)
                     }
                 }
             }.sumOf { it.await() }
@@ -289,12 +325,22 @@ class EpgRepository(
     private suspend fun applyGuideLogos(playlistId: Long, icons: Map<String, String>) {
         if (icons.isEmpty()) return
         val preferGuide = options?.options?.value?.bool(Opt.LOGOS_FROM_EPG) == true
-        db.channels().logoRows(playlistId).forEach { row ->
-            val key = row.epgChannelId ?: return@forEach
-            val icon = icons[GuideMatcher.normalizeId(key)] ?: return@forEach
+        forEachPage({ after -> db.channels().logoRows(playlistId, after, CHANNEL_PAGE) }, { it.id }) { row ->
+            val key = row.epgChannelId ?: return@forEachPage
+            val icon = icons[GuideMatcher.normalizeId(key)] ?: return@forEachPage
             if (preferGuide || row.logo.isNullOrBlank()) {
                 if (row.logo != icon) db.channels().setLogo(playlistId, row.id, icon)
             }
+        }
+    }
+
+    /** Goes through every channel without holding them all: [read] gets the last id seen and gives the next page. */
+    private suspend inline fun <T> forEachPage(read: (String) -> List<T>, id: (T) -> String, action: (T) -> Unit) {
+        var after = ""
+        while (true) {
+            val page = read(after)
+            page.forEach { action(it) }
+            after = id(page.lastOrNull() ?: return)
         }
     }
 
@@ -336,10 +382,10 @@ class EpgRepository(
         if (sources.isEmpty() && source is PlaylistSource.Xtream) {
             sources += OpenSource(null, "Provider guide (xmltv.php)") { get(XtreamUrls.xmltv(source.credentials).toString()) }
         }
-        if (sources.isEmpty()) throw UserFacingException("No guide source. Add a guide (XMLTV) link in Settings.")
+        if (sources.isEmpty()) return EpgState.NoSource
 
-        val rows = db.channels().epgRows(playlistId)
-        val matcher = GuideMatcher(rows.map { GuideMatcher.Row(it.id, it.name, it.epgChannelId) })
+        val matcher = GuideMatcher()
+        forEachPage({ after -> db.channels().epgRows(playlistId, after, CHANNEL_PAGE) }, { it.id }) { matcher.add(GuideMatcher.Row(it.id, it.name, it.epgChannelId)) }
         if (!matcher.hasAnyKeys) throw UserFacingException("No channels to match with the guide. Update the playlist first.")
 
         val now = nowMs()
@@ -362,6 +408,9 @@ class EpgRepository(
 
         for (s in sources) {
             var count = 0
+            var linked = false
+            val reached = HashSet<String>()
+            matcher.startGuide()
             try {
                 set(playlistId, EpgState.Running(total, s.label))
                 s.open().use { response ->
@@ -375,8 +424,14 @@ class EpgRepository(
                             is XmltvItem.Programme -> {
                                 val p = item.programme
                                 if (p.stopMs <= from || p.startMs >= to) continue
+                                if (!linked) {
+                                    // The guide's channels come before its programmes: now the channels it knows by name only.
+                                    linked = true
+                                    forEachPage({ after -> db.channels().epgRows(playlistId, after, CHANNEL_PAGE) }, { it.id }) { matcher.linkByName(GuideMatcher.Row(it.id, it.name, it.epgChannelId)) }
+                                }
                                 val keys = matcher.keysFor(p.channelId)
                                 if (keys.isEmpty()) continue
+                                reached += keys
                                 keys.forEach { key ->
                                     buffer += ProgrammeEntity(playlistId, key, p.startMs, p.stopMs, p.title, p.description, p.category, generation)
                                     count++
@@ -402,6 +457,7 @@ class EpgRepository(
                 warnings += "${s.label}: $message"
                 s.entity?.let { db.epgSources().update(it.copy(lastError = message)) }
             }
+            matcher.served += reached
         }
 
         matcher.assignedByName.forEach { (channelId, xmltvId) -> db.channels().setEpgChannelId(playlistId, channelId, xmltvId) }
@@ -411,7 +467,7 @@ class EpgRepository(
         // Archive listings added before this import were replaced: asked again when the past is browsed.
         archiveFetchedAt.keys.removeAll { it.startsWith("$playlistId|") }
         version.update { it + 1 }
-        return EpgState.Done(total, matcher.matchedKeyCount, nowMs(), warnings)
+        return EpgState.Done(total, matcher.served.size, nowMs(), warnings)
     }
 
     private fun get(url: String): SourceResponse {
@@ -435,6 +491,7 @@ class EpgRepository(
         private const val PAST_DAYS = 2L
         private const val FUTURE_DAYS = 4L
         private const val BATCH = 1_000
+        private const val CHANNEL_PAGE = 5_000
 
         /** Stalker per-channel guide: asked again after this long (a portal sends about the next ten hours). */
         private const val REFETCH_MS = 45 * 60_000L

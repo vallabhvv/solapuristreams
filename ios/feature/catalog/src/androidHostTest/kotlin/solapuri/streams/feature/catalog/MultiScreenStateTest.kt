@@ -2,32 +2,35 @@ package solapuri.streams.feature.catalog
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import solapuri.streams.core.model.Channel
 
 class MultiScreenStateTest {
-    private fun channel(id: String) = Channel(
-        playlistId = 1, id = id, name = "C$id", logo = null, categoryId = null, number = null,
-        epgChannelId = null, catchupDays = 0,
-    )
+    private fun slots(vararg playlists: Long) = playlists.mapIndexed { i, p ->
+        MultiSlot(i, Channel(playlistId = p, id = "$i", name = "C$i", logo = null, categoryId = null, number = null, epgChannelId = null, catchupDays = 0))
+    }
 
     @Test
-    fun onlyVisibleWindowsCountTowardsTheConnectionLimit() {
-        val slots = listOf(MultiSlot(channel("1")), MultiSlot(channel("2")), MultiSlot(), MultiSlot(channel("4")))
-        val two = MultiScreenState(slotCount = 2, slots = slots, maxConnections = 2)
-        assertEquals(2, two.activeStreams)
-        assertFalse(two.overConnectionLimit)
-
-        val four = two.copy(slotCount = 4)
-        assertEquals(3, four.activeStreams)
-        assertTrue(four.overConnectionLimit)
+    fun theConnectionLimitIsCountedPerPlaylist() {
+        val limits = mapOf(1L to 2, 2L to 1)
+        assertNull(MultiScreenState(slots(1, 1, 2), limits = limits).exceededLimit)
+        assertEquals(2, MultiScreenState(slots(1, 1, 1), limits = limits).exceededLimit)
+        assertEquals(1, MultiScreenState(slots(2, 2), limits = limits).exceededLimit)
     }
 
     @Test
     fun unknownOrZeroLimitNeverWarns() {
-        val slots = List(4) { MultiSlot(channel("$it")) }
-        assertFalse(MultiScreenState(slotCount = 4, slots = slots, maxConnections = null).overConnectionLimit)
-        assertFalse(MultiScreenState(slotCount = 4, slots = slots, maxConnections = 0).overConnectionLimit)
+        assertNull(MultiScreenState(slots(1, 1, 1, 1)).exceededLimit)
+        assertNull(MultiScreenState(slots(1, 1, 1, 1), limits = mapOf(1L to 0)).exceededLimit)
+    }
+
+    @Test
+    fun nineWindowsFitTheScreen() {
+        assertFalse(MultiScreenState(slots(1, 1, 1, 1, 1, 1, 1, 1)).full)
+        assertTrue(MultiScreenState(slots(1, 1, 1, 1, 1, 1, 1, 1, 1)).full)
+        assertEquals(listOf(1, 2, 2, 2, 3, 3, 3, 3, 3), (1..9).map { MultiScreenState.columns(it, wide = true) })
+        assertEquals(listOf(1, 1, 1, 2, 2, 2, 2, 2, 2), (1..9).map { MultiScreenState.columns(it, wide = false) })
     }
 }

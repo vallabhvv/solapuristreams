@@ -10,6 +10,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,8 +68,8 @@ data class PhoneMenuItem(val label: String, val icon: ImageVector? = null, val k
 @Composable
 fun PhoneOptionsSheet(title: String, subtitle: String?, items: List<PhoneMenuItem>, onDismiss: () -> Unit) {
     val extras = StreamsThemeExtras.current
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = extras.surfaces.containerMid) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = extras.surfaces.containerMid) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp))
             subtitle?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = extras.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp)) }
             HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = Color.White.copy(alpha = 0.08f))
@@ -113,6 +115,8 @@ fun VodOptionsSheet(
     val save = rememberSavePermissions()
     val favourites by remember(playlistId, kind) { graph.catalog.favoriteIds(playlistId, kind) }.collectAsStateWithLifecycle(emptySet())
     val list by remember(playlistId, kind) { graph.catalog.listIds(playlistId, kind) }.collectAsStateWithLifecycle(emptySet())
+    // A reminder for this title is kept under its kind and id (see below), with the time it is for.
+    val reminder = remember(playlistId) { graph.reminders.keys(playlistId) }.collectAsStateWithLifecycle(emptySet()).value.firstOrNull { it.startsWith("${kind.name}:$id@") }
     var remind by remember { mutableStateOf(false) }
     val toast = rememberToast()
     val timeFormat = rememberTimeFormat()
@@ -129,16 +133,21 @@ fun VodOptionsSheet(
                     scope.launch { graph.catalog.toggleList(playlistId, kind, id) }
                     toast(if (id in list) "Removed from My list" else "Added to My list")
                 },
-                PhoneMenuItem("Set reminder", Icons.Filled.Notifications, keepOpen = true) { remind = true },
+                if (reminder != null) {
+                    PhoneMenuItem("Remove reminder", Icons.Filled.Notifications) {
+                        graph.appScope.launch { graph.reminders.remove(playlistId, "${kind.name}:$id", reminder.substringAfterLast('@').toLong()) }
+                        toast("Reminder removed")
+                    }
+                } else {
+                    PhoneMenuItem("Set reminder", Icons.Filled.Notifications, keepOpen = true) { remind = true }
+                },
                 if (episodeId != null) {
                     PhoneMenuItem("Download episode", StreamsIcons.Download) {
                         save { media.downloadEpisode(playlistId, episodeId) }
-                        toast("Downloading to Download/Solapuri/Series")
                     }
                 } else {
                     PhoneMenuItem(if (movie) "Download" else "Download all episodes", StreamsIcons.Download) {
                         save { if (movie) media.downloadMovie(playlistId, id) else media.downloadSeries(playlistId, id) }
-                        toast(if (movie) "Downloading to Download/Solapuri/Movie" else "Downloading the episodes to Download/Solapuri/Series")
                     }
                 },
                 if (continueWatching) {
@@ -180,7 +189,10 @@ fun ChannelOptionsSheet(channel: Channel, onWatch: () -> Unit, onDismiss: () -> 
     val favourites by remember(channel.playlistId) { graph.catalog.favoriteIds(channel.playlistId, ContentKind.LIVE) }.collectAsStateWithLifecycle(emptySet())
     var programmes by remember { mutableStateOf<List<Programme>>(emptyList()) }
     var remindFor by remember { mutableStateOf<Programme?>(null) }
+    val reminders by remember(channel.playlistId) { graph.reminders.keys(channel.playlistId) }.collectAsStateWithLifecycle(emptySet())
+    var canRecord by remember { mutableStateOf(false) }
     LaunchedEffect(channel.id) {
+        canRecord = graph.playback.canSave(channel.playlistId, channel.id)
         val key = channel.epgChannelId ?: return@LaunchedEffect
         val now = nowMs()
         programmes = runCatching { graph.epg.schedule(channel.playlistId, key, now - 60_000L, now + 12 * 3_600_000L) }.getOrDefault(emptyList())
@@ -208,11 +220,20 @@ fun ChannelOptionsSheet(channel: Channel, onWatch: () -> Unit, onDismiss: () -> 
         current?.let { "${it.title} · ${timeFormat.format(it.startMs)}–${timeFormat.format(it.stopMs)}" },
         buildList {
             add(PhoneMenuItem("Watch", Icons.Filled.PlayArrow, onClick = onWatch))
-            add(PhoneMenuItem("Record until ${timeFormat.format(stopAt)}", StreamsIcons.Download) {
+            if (canRecord) add(PhoneMenuItem("Record until ${timeFormat.format(stopAt)}", StreamsIcons.Download) {
                 save { media.recordLive(channel.playlistId, channel.id, stopAt, current?.title) }
-                toast("Recording to Download/Solapuri/Recordings")
             })
-            if (next != null) add(PhoneMenuItem("Set reminder · ${timeFormat.format(next.startMs)} ${next.title}", Icons.Filled.Notifications, keepOpen = true) { remindFor = next })
+            if (next != null) {
+                val what = "${timeFormat.format(next.startMs)} ${next.title}"
+                if ("${channel.id}@${next.startMs}" in reminders) {
+                    add(PhoneMenuItem("Remove reminder · $what", Icons.Filled.Notifications) {
+                        graph.appScope.launch { graph.reminders.remove(channel.playlistId, channel.id, next.startMs) }
+                        toast("Reminder removed")
+                    })
+                } else {
+                    add(PhoneMenuItem("Set reminder · $what", Icons.Filled.Notifications, keepOpen = true) { remindFor = next })
+                }
+            }
             add(PhoneMenuItem(if (channel.id in favourites) "Remove from My list" else "Add to My list", if (channel.id in favourites) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
                 scope.launch { graph.catalog.toggleFavorite(channel.playlistId, ContentKind.LIVE, channel.id) }
             })
@@ -246,6 +267,12 @@ fun PlaylistCategoryColumn(
             add(Triple("p${g.playlist.id}", g.playlist.id, g to open))
             if (open) g.groups.forEach { c -> add(Triple("g${g.playlist.id}/${c.id}", g.playlist.id, c)) }
         }
+    }
+    // With many playlists the groups of the one in use would be off screen: the list starts there, with the row before
+    // it in view. Not when the list was moved (it comes back where it was) or a playlist was opened by hand.
+    val inUse = rows.indexOfFirst { it.first == "p$activePlaylistId" }
+    androidx.compose.runtime.LaunchedEffect(inUse) {
+        if (expanded.isEmpty() && inUse > 2 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.scrollToItem(inUse - 1)
     }
     LazyColumn(modifier.background(extras.surfaces.background), state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
         items(rows, key = { it.first }) { (key, pid, value) ->

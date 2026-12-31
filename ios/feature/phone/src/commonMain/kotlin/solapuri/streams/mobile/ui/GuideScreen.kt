@@ -48,6 +48,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -55,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
@@ -88,6 +91,7 @@ import solapuri.streams.core.model.Channel
 import solapuri.streams.core.model.ContentKind
 import solapuri.streams.core.model.EpgState
 import solapuri.streams.core.model.Programme
+import solapuri.streams.core.player.PlayerHooks
 import solapuri.streams.feature.catalog.GuideAction
 import solapuri.streams.feature.catalog.GuideCell
 import solapuri.streams.feature.catalog.GuideGrid
@@ -98,6 +102,7 @@ import solapuri.streams.feature.catalog.PinDialog
 import solapuri.streams.feature.catalog.PlaylistGroupsViewModel
 import solapuri.streams.feature.catalog.Texts
 import solapuri.streams.feature.catalog.sharedViewModel
+import kotlinx.coroutines.flow.first
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +122,6 @@ fun GuideScreen(onBack: () -> Unit, onOpen: (HomeDestination) -> Unit = {}) {
     var askPin by remember { mutableStateOf(false) }
     val timeFormat = rememberTimeFormat()
     val toast = rememberToast()
-    val scheduleRecording = rememberScheduleRecording()
 
     // Landscape phones work like the TV guide: menu icons, a live preview with the programme's details on top and
     // the guide below; the groups slide in over the guide.
@@ -128,7 +132,10 @@ fun GuideScreen(onBack: () -> Unit, onOpen: (HomeDestination) -> Unit = {}) {
     val activeId by vm.activePlaylistId.collectAsStateWithLifecycle()
 
     if (previewVm != null) {
-        LandscapeGuide(vm, previewVm, timeFormat, onOpen, onProgramme = { c, p -> details = c to p }, onUnlock = { askPin = true })
+        // No Scaffold or Surface here, so icons would default to black.
+        CompositionLocalProvider(LocalContentColor provides extras.text) {
+            LandscapeGuide(vm, previewVm, timeFormat, onOpen, onProgramme = { c, p -> details = c to p }, onUnlock = { askPin = true })
+        }
     } else Scaffold(
         containerColor = extras.surfaces.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -171,7 +178,7 @@ fun GuideScreen(onBack: () -> Unit, onOpen: (HomeDestination) -> Unit = {}) {
                     scrollToNowKey = nowKey,
                     onVisibleRows = vm::showRows,
                     channelCell = { channel ->
-                        val open = { (vm.actionFor(channel, null) as? GuideAction.Play)?.let { startPlayback(it.request) } }
+                        val open = { (vm.actionFor(channel, null) as? GuideAction.Play)?.let { startPlayback(it.request, PlayerHooks.Caller.GUIDE) } }
                         Column(
                             Modifier
                                 .fillMaxSize()
@@ -211,18 +218,25 @@ fun GuideScreen(onBack: () -> Unit, onOpen: (HomeDestination) -> Unit = {}) {
                     val favourites by remember(channel.playlistId) { graph.catalog.favoriteIds(channel.playlistId, ContentKind.LIVE) }.collectAsStateWithLifecycle(emptySet())
                     val nowMs = solapuri.streams.core.data.nowMs()
                     if (programme.startMs > nowMs) {
-                        // Not started yet: a reminder, or record it when it starts.
+                        // Not started yet: a reminder, or record it when it starts (each can be taken back here).
+                        val reminders by remember(channel.playlistId) { graph.reminders.keys(channel.playlistId) }.collectAsStateWithLifecycle(emptySet())
+                        val reminded = "${channel.id}@${programme.startMs}" in reminders
                         TextButton(onClick = {
                             val before = graph.options.options.value.int(solapuri.streams.core.data.Opt.REMIND_BEFORE)
-                            scope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, programme.title, programme.startMs, before) }
-                            toast("Reminder set")
+                            scope.launch {
+                                if (reminded) graph.reminders.remove(channel.playlistId, channel.id, programme.startMs)
+                                else graph.reminders.set(channel.playlistId, channel.id, channel.name, programme.title, programme.startMs, before)
+                            }
+                            toast(if (reminded) "Reminder removed" else "Reminder set")
                             details = null
-                        }) { Text("Set reminder") }
-                        if (scheduleRecording != null) TextButton(onClick = {
-                            save { scheduleRecording(channel, programme) }
-                            toast("Recording scheduled")
+                        }) { Text(if (reminded) "Remove reminder" else "Set reminder") }
+                        val media = mediaViewModel()
+                        val jobs by media.jobs.collectAsStateWithLifecycle()
+                        val canRecord by androidx.compose.runtime.produceState(false, channel.playlistId, channel.id) { value = graph.playback.canSave(channel.playlistId, channel.id) }
+                        if (canRecord) TextButton(onClick = {
+                            save { media.toggleSchedule(channel, programme) }
                             details = null
-                        }) { Text("Schedule recording") }
+                        }) { Text(if (media.scheduled(jobs, channel, programme) != null) "Cancel scheduled recording" else "Schedule recording") }
                     }
                     TextButton(onClick = { scope.launch { graph.catalog.toggleFavorite(channel.playlistId, ContentKind.LIVE, channel.id) } }) {
                         Text(if (channel.id in favourites) "Remove channel from My list" else "Add channel to My list")
@@ -237,9 +251,9 @@ fun GuideScreen(onBack: () -> Unit, onOpen: (HomeDestination) -> Unit = {}) {
                             val live = action.request.kind == ContentKind.LIVE && pv.preview.value.channel?.id == channel.id
                             if (!live || !pv.handOffPreview()) pv.suspendPreview()
                         }
-                        startPlayback(action.request)
+                        startPlayback(action.request, if (previewVm == null) PlayerHooks.Caller.GUIDE else null)
                         details = null
-                    }) { Text(if (action.request.kind == ContentKind.CATCHUP) "▶  Watch from start" else "▶  Watch live") }
+                    }) { Text(if (action.request.kind == ContentKind.CATCHUP) "▶︎  Watch from start" else "▶︎  Watch live") }
                 }
             },
             dismissButton = { TextButton(onClick = { details = null }) { Text("Close") } },
@@ -254,7 +268,17 @@ private fun GuideTimeActions(vm: GuideViewModel, epg: EpgState, size: androidx.c
     IconButton(onClick = { vm.shiftWindow(-6) }, modifier = Modifier.size(size)) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Earlier") }
     TextButton(onClick = vm::resetWindow) { Text("Now") }
     IconButton(onClick = { vm.shiftWindow(6) }, modifier = Modifier.size(size)) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Later") }
-    IconButton(onClick = vm::refreshGuide, enabled = epg !is EpgState.Running, modifier = Modifier.size(size)) {
+    // A playlist without a guide says so only when an update is asked for.
+    val toast = rememberToast(long = true)
+    var asked by remember { mutableStateOf(false) }
+    val state by androidx.compose.runtime.rememberUpdatedState(epg)
+    androidx.compose.runtime.LaunchedEffect(asked) {
+        if (!asked) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(3_000) { androidx.compose.runtime.snapshotFlow { state }.first { it is EpgState.NoSource } }
+            ?.let { toast(Texts.guide(it)) }
+        asked = false
+    }
+    IconButton(onClick = { vm.refreshGuide(); asked = true }, enabled = epg !is EpgState.Running, modifier = Modifier.size(size)) {
         Icon(Icons.Filled.Refresh, contentDescription = "Update guide")
     }
 }
@@ -262,12 +286,18 @@ private fun GuideTimeActions(vm: GuideViewModel, epg: EpgState, size: androidx.c
 @Composable
 private fun GuideUpdateStatus(epg: EpgState) {
     val extras = StreamsThemeExtras.current
+    // An error is said once, not for as long as the guide is open.
+    var recent by remember(epg) { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(epg) {
+        kotlinx.coroutines.delay(8_000)
+        recent = false
+    }
     when (epg) {
         is EpgState.Running -> {
             Text("Updating guide… ${Texts.count(epg.programmes)} programmes", style = MaterialTheme.typography.bodySmall, color = extras.textSecondary, modifier = Modifier.padding(horizontal = 16.dp))
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = extras.focusRing)
         }
-        is EpgState.Failed -> Text("Guide update failed: ${epg.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+        is EpgState.Failed -> if (recent) Text("Guide update failed: ${epg.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
         else -> Unit
     }
 }
@@ -303,12 +333,15 @@ private fun LandscapeGuide(
     var channelMenu by remember { mutableStateOf<Channel?>(null) }
     var previewBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
+    val rotating = rememberRotating()
     // The preview holds a provider connection only while this screen is visible.
     DisposableEffect(Unit) {
         liveVm.resumePreview()
-        onDispose { liveVm.suspendPreview() }
+        // iOS has no ON_STOP when the phone turns: the other screen takes the running stream here.
+        onDispose { if (!rotating() || !liveVm.handOffPreview()) liveVm.suspendPreview() }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { liveVm.suspendPreview() }
+    // Turning the phone hands the running stream to Live TV instead of opening it again.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!rotating() || !liveVm.handOffPreview()) liveVm.suspendPreview() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { liveVm.resumePreview() }
     // Back opens the groups first (like on TV); Back again, with the groups open, leaves the guide.
     PlatformBackHandler(enabled = !groupsOpen) { groupsOpen = true }
@@ -328,16 +361,17 @@ private fun LandscapeGuide(
     }
     androidx.compose.runtime.LaunchedEffect(scrollTo, selected, state.rows) {
         val (group, channelId) = scrollTo ?: return@LaunchedEffect
-        if (selected != group) return@LaunchedEffect
-        val index = state.rows.indexOfFirst { it.channel.id == channelId }
+        // The rows of the group itself (the one before may have the channel too).
+        if (selected != group || state.category != group) return@LaunchedEffect
+        val index = state.rows.indexOfKey(activeId?.let { state.rows.keyOf(it, channelId) })
         if (index >= 0) {
+            vm.readAround(state.rows, index)
             guideList.scrollToItem((index - 1).coerceAtLeast(0))
             scrollTo = null
         }
     }
     // Turning the phone: the guide opens in the group and on the channel portrait Live TV showed, and turning back
     // gives them to Live TV (see LiveSpot).
-    val rotating = rememberRotating()
     val spotNow by androidx.compose.runtime.rememberUpdatedState(
         activeId?.let { pid -> solapuri.streams.feature.catalog.LiveSpot.Spot(pid, selected, preview.channel?.id, playing = preview.channel != null) },
     )
@@ -375,13 +409,15 @@ private fun LandscapeGuide(
         Box(Modifier.weight(1f).fillMaxHeight()) {
             // Groups open: the guide moves right (drawn shifted, not re-laid out) and dims, so the preview stays in view.
             val shift by animateDpAsState(if (groupsOpen) GROUPS_PANEL_WIDTH else 0.dp, tween(StreamsMotion.MEDIUM, easing = StreamsMotion.Standard), label = "guideShift")
-            val dim by animateFloatAsState(if (groupsOpen) 0.5f else 1f, tween(StreamsMotion.MEDIUM), label = "guideDim")
-            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationX = shift.toPx(); alpha = dim }) {
+            val veil by animateFloatAsState(if (groupsOpen) 0.5f else 0f, tween(StreamsMotion.MEDIUM), label = "guideDim")
+            val veilColor = extras.surfaces.background
+            // A veil on top, not a see-through layer: the video would be missing in one.
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationX = shift.toPx() }.drawWithContent { drawContent(); if (veil > 0f) drawRect(veilColor, alpha = veil) }) {
                 val topHeight = (maxHeight * 0.4f).coerceIn(112.dp, 180.dp)
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().height(topHeight).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
                         GuidePreviewBox(
-                            liveVm, preview,
+                            activeId, liveVm, preview,
                             onRetry = { preview.channel?.let(liveVm::preview) },
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -524,7 +560,9 @@ private fun CompactChannelCell(channel: Channel, playing: Boolean, onLongClick: 
             style = MaterialTheme.typography.labelSmall,
             color = if (playing) extras.accentText else extras.textMuted,
             maxLines = 1,
-            modifier = Modifier.width(26.dp),
+            // 5 digits and more get extra room: cut off, they would be another channel's number.
+            softWrap = false,
+            modifier = Modifier.width((26 + 9 * ((channel.number?.toString()?.length ?: 0) - 4).coerceAtLeast(0)).dp),
         )
         LogoBadge(channel.logo, channel.name, 20.dp)
         Spacer(Modifier.width(6.dp))
@@ -613,11 +651,12 @@ private fun GuideInfo(
 
 /** Video window of the landscape guide: the previewed channel, or the idle, loading, error and "in the player" states. */
 @Composable
-private fun GuidePreviewBox(liveVm: LiveViewModel, state: LivePreviewState, onRetry: () -> Unit, modifier: Modifier) {
+private fun GuidePreviewBox(playlistId: Long?, liveVm: LiveViewModel, state: LivePreviewState, onRetry: () -> Unit, modifier: Modifier) {
     val extras = StreamsThemeExtras.current
     val shape = RoundedCornerShape(StreamsDimens.RadiusCard)
-    Box(modifier.videoClip(shape).background(Color.Black).border(1.dp, extras.divider, shape)) {
+    Box(modifier.then(if (state.channel == null) Modifier.clip(shape) else Modifier.videoClip(shape)).background(Color.Black).border(1.dp, extras.divider, shape)) {
         if (state.channel != null && !state.elsewhere) LivePreviewVideo(liveVm, Modifier.fillMaxSize())
+        if (state.channel != null && state.error == null) KeepScreenOn()
         AnimatedContent(
             targetState = when {
                 state.channel == null -> "idle"
@@ -632,11 +671,7 @@ private fun GuidePreviewBox(liveVm: LiveViewModel, state: LivePreviewState, onRe
         ) { mode ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when (mode) {
-                    "idle" -> Box(Modifier.fillMaxSize().background(extras.surfaces.container), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(extras.primary), contentAlignment = Alignment.Center) {
-                            Icon(StreamsLineIcons.Play, contentDescription = null, tint = extras.onPrimary, modifier = Modifier.size(20.dp))
-                        }
-                    }
+                    "idle" -> PlaylistInfoCard(playlistId, compact = true)
                     "elsewhere" -> Box(Modifier.fillMaxSize().background(extras.surfaces.container).padding(8.dp), contentAlignment = Alignment.Center) {
                         Text("Playing in the player", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f), maxLines = 2, textAlign = TextAlign.Center)
                     }

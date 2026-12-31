@@ -15,6 +15,11 @@ kotlin {
             implementation(project(":core:data"))
             implementation(project(":core:designsystem"))
             implementation(libs.coil.compose)
+            implementation(libs.kotlinx.serialization.json)
+        }
+        iosMain.dependencies {
+            implementation(libs.coil.core)
+            implementation(libs.coil.network.core)
         }
         androidMain.dependencies {
             implementation(project.dependencies.platform(libs.androidx.compose.bom))
@@ -26,6 +31,10 @@ kotlin {
             implementation(libs.media3.exoplayer.hls)
             // DASH (.mpd) streams, also with DRM licences from the playlist.
             implementation(libs.media3.exoplayer.dash)
+            // SmoothStreaming (.ism), rtsp:// and rtmp:// streams.
+            implementation(libs.media3.exoplayer.smoothstreaming)
+            implementation(libs.media3.exoplayer.rtsp)
+            implementation(libs.media3.datasource.rtmp)
             // Video effects pipeline: the deinterlacing shader (Settings › Playback › Deinterlace).
             implementation(libs.media3.effect)
             implementation(libs.media3.datasource.okhttp)

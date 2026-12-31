@@ -4,6 +4,7 @@ import kotlin.concurrent.Volatile
 import solapuri.streams.core.data.nowMs
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,13 +16,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import solapuri.streams.core.data.StreamsGraph
+import solapuri.streams.core.data.AppOptions
 import solapuri.streams.core.data.ChannelSort
+import solapuri.streams.core.data.GuideOrder
 import solapuri.streams.core.data.Opt
 import solapuri.streams.core.model.CategoryIds
 import solapuri.streams.core.model.Channel
@@ -31,16 +34,16 @@ import solapuri.streams.core.model.PlaybackRequest
 import solapuri.streams.core.model.Programme
 import solapuri.streams.core.model.canCatchUp
 
-data class GuideRow(val channel: Channel, val programmes: List<Programme>)
-
 data class GuideState(
     val loading: Boolean = true,
-    val rows: List<GuideRow> = emptyList(),
+    val rows: GuideRows = GuideRows.Empty,
     val windowStart: Long = 0,
     val windowEnd: Long = 0,
-    val hasGuideData: Boolean = false,
     /** The selected category is parental-locked and the session is not unlocked. */
     val locked: Boolean = false,
+    /** The group these rows belong to. */
+    val playlistId: Long? = null,
+    val category: String? = null,
 )
 
 /** What tapping a programme does. */
@@ -54,7 +57,9 @@ sealed interface GuideAction {
 @OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
 class GuideViewModel(private val graph: StreamsGraph) : ViewModel() {
 
-    private val playlistId = graph.playlists.activePlaylist.map { it?.id }.distinctUntilChanged()
+    /** The playlist in use, and when it was last updated (its channels are then read again). */
+    private val playlist = graph.playlists.activePlaylist.map { it?.id to it?.lastSyncedAt }.distinctUntilChanged()
+    private val playlistId = playlist.map { it.first }.distinctUntilChanged()
     private val category = MutableStateFlow(CategoryIds.ALL)
     val selectedCategory: StateFlow<String> = category.asStateFlow()
     private val windowStart = MutableStateFlow(defaultWindowStart())
@@ -89,38 +94,76 @@ class GuideViewModel(private val graph: StreamsGraph) : ViewModel() {
     /** Bumped after a manual channel order is saved, so the guide reloads in that order. */
     private val reload = MutableStateFlow(0)
 
-    val state: StateFlow<GuideState> = combine(
-        combine(playlistId, category, windowStart, reload, favouriteChanges) { pid, cat, start, _, favs ->
+    /** The playlist whose last group has been looked up: its channels are read once, for that group. */
+    private val opened = MutableStateFlow<Long?>(null)
+    private val openPlaylist = combine(playlist, opened) { p, open -> p.takeIf { it.first == null || it.first == open } }.filterNotNull()
+
+    /** The group on screen with its channels in order (null while it is locked). */
+    private class Group(val playlistId: Long?, val category: String, val order: GuideOrder?)
+
+    private val group = combine(
+        combine(openPlaylist, category, reload, favouriteChanges) { (pid, synced), cat, again, favs ->
             // Favourites shows changes at once (adding or removing a channel anywhere).
-            Pair(Triple(pid, cat, start), if (cat == CategoryIds.FAVORITES || cat == CategoryIds.ALL_FAVORITES) favs else null)
-        }.distinctUntilChanged().map { it.first },
+            GroupKey(pid, cat, synced, again, if (cat == CategoryIds.FAVORITES || cat == CategoryIds.ALL_FAVORITES) favs else null)
+        }.distinctUntilChanged(),
         graph.parental.includeLocked,
         lockedLive,
+        graph.options.options.map { o -> o.guideSort to if (o.guideSort == ChannelSort.NAME) o.ownNames() else null }.distinctUntilChanged(),
+    ) { key, include, locked, _ -> Triple(key, include, key.category in locked && !include) }
+        .distinctUntilChanged()
+        .mapLatest { (key, include, blocked) ->
+            Group(key.playlistId, key.category, if (key.playlistId == null || blocked) null else graph.catalog.guideOrder(key.playlistId, key.category, include))
+        }
+
+    /** The rows on screen (reported by the grid). */
+    private class Shown(val rows: GuideRows, val first: Int, val last: Int)
+    private val shown = MutableStateFlow<Shown?>(null)
+    private var readGroup: Pair<Long?, String>? = null
+
+    val state: StateFlow<GuideState> = combine(
+        group,
+        windowStart,
         graph.epg.updates,
-        graph.options.options.map { o -> o.guideSort.name + o.raw.filterKeys { it.startsWith(Opt.P_CATCHUP_DAYS) || it.startsWith(Opt.P_CHANNEL_NAME) } }.distinctUntilChanged(),
-    ) { (pid, cat, start), include, locked, _, _ -> Params(pid, cat, start, include, cat in locked && !include) }
-        .mapLatest { p ->
-            if (p.pid == null) return@mapLatest GuideState(loading = false)
-            if (p.blocked) return@mapLatest GuideState(loading = false, windowStart = p.start, windowEnd = p.start + WINDOW_MS, locked = true)
-            val end = p.start + WINDOW_MS
-            val o = graph.options.options.value
-            // Sorted by the repository (Settings › Appearance › TV guide › Channels sorting, manual order).
-            val channels = graph.catalog.guideChannels(p.pid, p.category, p.include)
-                .map { c -> o.catchupDays(c.playlistId).let { override -> if (override > 0 && c.catchupDays > 0) c.copy(catchupDays = override) else c } }
-            // All favourites mixes playlists: each playlist's guide is read for its own channels.
-            val programmes = HashMap<String, List<Programme>>()
-            channels.groupBy { it.playlistId }.forEach { (pid, list) ->
-                programmes.putAll(graph.epg.window(pid, list.mapNotNull { it.epgChannelId }, p.start, end))
-            }
-            GuideState(
-                loading = false,
-                rows = channels.map { c -> GuideRow(c, c.epgChannelId?.let { programmes[it] }.orEmpty()) },
-                windowStart = p.start,
-                windowEnd = end,
-                hasGuideData = programmes.isNotEmpty(),
-            )
+        graph.options.options.map { o -> o.ownNames() to o.raw.filterKeys { it.startsWith(Opt.P_CATCHUP_DAYS) } }.distinctUntilChanged(),
+    ) { g, start, _, _ -> g to start }
+        .mapLatest { (g, start) ->
+            val end = start + WINDOW_MS
+            if (g.playlistId == null) return@mapLatest GuideState(loading = false)
+            if (g.order == null) return@mapLatest GuideState(false, windowStart = start, windowEnd = end, locked = true, playlistId = g.playlistId, category = g.category)
+            val rows = GuideRows(g.order, mixed = g.category == CategoryIds.ALL_FAVORITES, start, end)
+            // The rows on screen come with the list, so nothing blinks when the guide is read again.
+            val on = shown.value?.takeIf { readGroup == g.playlistId to g.category }
+            val first = (on?.first ?: 0).coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+            readRows(rows, first, first + FIRST_ROWS, ahead = 0)
+            readGroup = g.playlistId to g.category
+            GuideState(false, rows, start, end, playlistId = g.playlistId, category = g.category)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GuideState())
+
+    /** Names and programmes of the rows [first]..[last] of [rows] that are not there yet, and up to [ahead] around them. */
+    private suspend fun readRows(rows: GuideRows, first: Int, last: Int, ahead: Int) {
+        val missing = rows.missing(first, last, ahead)
+        if (missing.isEmpty()) return
+        val read = withContext(Dispatchers.Default) {
+            val o = graph.options.options.value
+            val byKey = if (missing.all { it.channel.name.isNotEmpty() }) missing.associate { it.key to it.channel }
+            else graph.catalog.channelsById(rows.playlistId, missing.map { it.key }).associateBy { it.id }
+            val channels = missing.map { row ->
+                val c = byKey[row.key] ?: row.channel
+                val days = o.catchupDays(c.playlistId)
+                row.key to if (days > 0 && c.catchupDays > 0) c.copy(catchupDays = days) else c
+            }
+            // All favourites mixes playlists: each playlist's guide is read for its own channels.
+            val programmes = channels.groupBy({ it.second.playlistId }, { it.second.epgChannelId }).mapValues { (pid, keys) ->
+                graph.epg.window(pid, keys.filterNotNull(), rows.windowStart, rows.windowEnd)
+            }
+            channels.map { (key, c) -> GuideRow(c, c.epgChannelId?.let { programmes[c.playlistId]?.get(it) }.orEmpty(), key) }
+        }
+        rows.put(read, first, last)
+    }
+
+    /** Before the guide jumps to [index]: its row and those around it, so the list never shows empty rows there. */
+    suspend fun readAround(rows: GuideRows, index: Int) = readRows(rows, index - FIRST_ROWS, index + FIRST_ROWS, ahead = 0)
 
     /**
      * Reorder channels: saves [channelIds] as the order of the group on screen and switches channel sorting to
@@ -178,6 +221,7 @@ class GuideViewModel(private val graph: StreamsGraph) : ViewModel() {
                 if (!keepCommon) {
                     category.value = chosen ?: (graph.options.load().raw[Opt.P_GUIDE_GROUP + pid] as? String) ?: CategoryIds.ALL
                 }
+                opened.value = pid
             }
         }
     }
@@ -201,26 +245,26 @@ class GuideViewModel(private val graph: StreamsGraph) : ViewModel() {
     /** The playlist in use (its groups are expanded in the groups list). */
     val activePlaylistId: StateFlow<Long?> get() = activeId
 
-    /** The rows on screen: portals that send the guide per channel are asked for these channels. */
-    fun showRows(rows: List<GuideRow>) {
-        rows.groupBy { it.channel.playlistId }.forEach { (pid, list) ->
-            graph.epg.requestChannels(pid, list.mapNotNull { it.channel.epgChannelId })
-        }
-        visibleChannels.value = rows.map { it.channel }
+    /** The grid shows [first]..[last] of [rows]: the ones around them are read ahead. */
+    fun showRows(rows: GuideRows, first: Int, last: Int) {
+        shown.value = Shown(rows, first, last)
     }
 
-    private val visibleChannels = MutableStateFlow<List<Channel>>(emptyList())
-
     init {
-        // Earlier hours on screen: the channels' own archive listings fill the past days the guide has no
-        // programmes for (Xtream; the XMLTV guide usually starts today).
+        viewModelScope.launch { shown.filterNotNull().collect { readRows(it.rows, it.first, it.last, READ_AHEAD) } }
+        // Once the list stops: portals that send the guide per channel are asked for these channels. Earlier hours on
+        // screen: the channels' own archive listings fill the past days the guide has no programmes for (Xtream; the
+        // XMLTV guide usually starts today).
         viewModelScope.launch {
-            combine(visibleChannels, windowStart) { channels, start -> channels to start }
-                .debounce(300)
-                .collect { (channels, start) ->
-                    if (start >= nowMs() - 65 * 60_000L) return@collect
-                    channels.filter { it.catchupDays > 0 }.groupBy { it.playlistId }.forEach { (pid, list) -> graph.epg.requestArchive(pid, list) }
+            shown.filterNotNull().debounce(300).collect { s ->
+                readRows(s.rows, s.first, s.last, READ_AHEAD)
+                val channels = (s.first.coerceAtLeast(0)..(s.last + 8).coerceAtMost(s.rows.size - 1)).map { s.rows[it] }.filter { it.loaded }.map { it.channel }
+                val past = s.rows.windowStart < nowMs() - 65 * 60_000L
+                channels.groupBy { it.playlistId }.forEach { (pid, list) ->
+                    graph.epg.requestChannels(pid, list.mapNotNull { it.epgChannelId })
+                    if (past) graph.epg.requestArchive(pid, list.filter { it.catchupDays > 0 })
                 }
+            }
         }
     }
 
@@ -248,10 +292,17 @@ class GuideViewModel(private val graph: StreamsGraph) : ViewModel() {
         }
     }
 
-    private data class Params(val pid: Long?, val category: String, val start: Long, val include: Boolean, val blocked: Boolean)
+    private data class GroupKey(val playlistId: Long?, val category: String, val synced: Long?, val reload: Int, val favourites: Int?)
+
+    private fun AppOptions.ownNames() = raw.filterKeys { it.startsWith(Opt.P_CHANNEL_NAME) }
 
     companion object {
         const val WINDOW_MS = 12 * 3_600_000L
+
+        /** About a screenful of rows. */
+        private const val FIRST_ROWS = 20
+        /** Rows read above and below the screen. */
+        private const val READ_AHEAD = 80
 
         /** Half an hour before now, rounded down to the half hour. */
         fun defaultWindowStart(now: Long = nowMs()): Long {

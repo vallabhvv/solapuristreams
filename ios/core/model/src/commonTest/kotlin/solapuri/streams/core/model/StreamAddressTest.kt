@@ -11,6 +11,15 @@ class StreamAddressTest {
         lines.fold(LinkedHashMap()) { acc, (kind, text) -> acc.apply { putAll(StreamAddress.propsFromLine(kind, text)) } }
 
     @Test
+    fun onlyStreamsInOnePieceCanBeSaved() {
+        fun saveable(url: String) = StreamAddress.decode(url).let { StreamAddress.saveable(it.drm, it.mimeType) }
+        assertEquals(
+            listOf(true, true, false, false),
+            listOf("https://a.example/x/index.m3u8", "https://a.example/timeshift/1.ts", "https://a.example/x/index.mpd?t=1", "https://a.example/x.m3u8|drmScheme=widevine&drmLicense=https://lic.example/wv").map(::saveable),
+        )
+    }
+
+    @Test
     fun plainAddressIsUnchanged() {
         val url = "http://tv.example:8080/live/u/p/101.ts"
         assertEquals(url, StreamAddress.encode(url, emptyMap()))
@@ -81,6 +90,40 @@ class StreamAddressTest {
         assertTrue(json?.clearKeyResponse!!.contains("\"kid\":\"ABEiM0RVZneImaq7zN3u_w\""))
         assertNull(StreamAddress.drmOf("com.example.unknown", "x"))
         assertNull(StreamAddress.drmOf(null, null))
+    }
+
+    @Test
+    fun keysWrittenAfterThePipeAreALicenceNotHeaders() {
+        val parsed = StreamAddress.decode("https://cdn.example/a/index.mpd?|drmScheme=clearkey&drmLicense=00112233445566778899aabbccddeeff:ffeeddccbbaa99887766554433221100&User-Agent=Box/1")
+        assertEquals("https://cdn.example/a/index.mpd?", parsed.url)
+        assertEquals(StreamAddress.DASH_MIME, parsed.mimeType)
+        assertEquals(mapOf("User-Agent" to "Box/1"), parsed.headers)
+        assertEquals(StreamDrm.CLEARKEY, parsed.drm?.scheme)
+        assertTrue(parsed.drm?.clearKeyResponse!!.contains("ABEiM0RVZneImaq7zN3u_w"))
+    }
+
+    @Test
+    fun licenceServerAfterThePipeKeepsItsOwnParameters() {
+        val parsed = StreamAddress.decode("https://cdn.example/a.mpd|drmScheme=widevine&drmLicense=https://lic.example/wv?id=7&provider=x&Referer=https://site.example/")
+        assertEquals("https://lic.example/wv?id=7&provider=x", parsed.drm?.licenseUrl)
+        assertEquals(mapOf("Referer" to "https://site.example/"), parsed.headers)
+    }
+
+    @Test
+    fun newestKodiDrmProperty() {
+        val keys = props("kodi" to """inputstream.adaptive.drm={"org.w3.clearkey":{"license":{"keyids":{"00112233445566778899aabbccddeeff":"ffeeddccbbaa99887766554433221100"}}}}""")
+        assertEquals(StreamDrm.CLEARKEY, StreamAddress.decode(StreamAddress.encode("https://a.example/x.mpd", keys)).drm?.scheme)
+        val server = props("kodi" to """inputstream.adaptive.drm={"com.widevine.alpha":{"license":{"server_url":"https:\/\/lic.example\/wv"}}}""")
+        assertEquals("https://lic.example/wv", StreamAddress.decode(StreamAddress.encode("https://a.example/x.mpd", server)).drm?.licenseUrl)
+    }
+
+    @Test
+    fun singleStreamLinksAndManifestDetection() {
+        listOf("https://a.example/x/index.mpd?t=1", "rtsp://cam.example/1", "rtmp://a.example/live/1", "http://a.example/f/Manifest.ism/manifest", "http://a.example/m.ts").forEach { assertTrue(StreamAddress.isSingleStream(it), it) }
+        listOf("http://a.example/list.m3u", "http://a.example/list.m3u8", "http://a.example/get.php?type=m3u_plus&output=ts").forEach { assertEquals(false, StreamAddress.isSingleStream(it), it) }
+        assertEquals(StreamAddress.DASH_MIME, StreamAddress.manifestType("<?xml version=\"1.0\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\">"))
+        assertEquals(StreamAddress.HLS_MIME, StreamAddress.manifestType("#EXTM3U\n#EXT-X-VERSION:3\n"))
+        assertNull(StreamAddress.manifestType("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",A channel\nhttp://a.example/1\n"))
     }
 
     @Test

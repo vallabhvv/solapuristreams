@@ -1,5 +1,7 @@
 package solapuri.streams.mobile.ui
 
+import solapuri.streams.core.designsystem.StreamsLineIcons
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -70,7 +72,7 @@ import solapuri.streams.feature.catalog.Texts
 
 /** Asks before cancelling a download ([cancel]) and how to delete a finished one ([delete]: keep in gallery or not). */
 @Composable
-fun DownloadDialogs(vm: solapuri.streams.feature.catalog.MediaViewModel, cancel: androidx.compose.runtime.MutableState<MediaJob?>, delete: androidx.compose.runtime.MutableState<MediaJob?>) {
+internal fun DownloadDialogs(vm: solapuri.streams.feature.catalog.MediaViewModel, cancel: androidx.compose.runtime.MutableState<MediaJob?>, delete: androidx.compose.runtime.MutableState<MediaJob?>) {
     cancel.value?.let { job ->
         AlertDialog(
             onDismissRequest = { cancel.value = null },
@@ -82,10 +84,17 @@ fun DownloadDialogs(vm: solapuri.streams.feature.catalog.MediaViewModel, cancel:
     }
     delete.value?.let { job ->
         val done = job.status == MediaStatus.DONE
+        if (job.status == MediaStatus.SCHEDULED) return@let AlertDialog(
+            onDismissRequest = { delete.value = null },
+            title = { Text("Cancel this recording?") },
+            text = { Text("\"${job.title}\" will not be recorded.") },
+            confirmButton = { TextButton(onClick = { vm.remove(job.id, deleteFile = true); delete.value = null }) { Text("Cancel recording") } },
+            dismissButton = { TextButton(onClick = { delete.value = null }) { Text("Keep") } },
+        )
         AlertDialog(
             onDismissRequest = { delete.value = null },
             title = { Text("Delete \"${job.title}\"?") },
-            text = { Text(if (done) "Keep the video in the gallery (Download/Solapuri) and only remove it from the app, or delete the video from the device too?" else "The entry is removed.") },
+            text = { Text(if (done) "Keep the video in the gallery (${solapuri.streams.core.data.media.SAVED_FOLDER}) and only remove it from the app, or delete the video from the device too?" else "The entry is removed.") },
             confirmButton = {
                 TextButton(onClick = { vm.remove(job.id, deleteFile = true); delete.value = null }) { Text(if (done) "Delete from gallery too" else "Delete") }
             },
@@ -101,8 +110,9 @@ fun DownloadDialogs(vm: solapuri.streams.feature.catalog.MediaViewModel, cancel:
 
 /** Download button for a movie: Download, progress while saving (with Cancel), or Downloaded (with Delete). */
 @Composable
-fun DownloadButton(job: MediaJob?, onDownload: () -> Unit, modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null, onDelete: (() -> Unit)? = null) {
+internal fun DownloadButton(job: MediaJob?, onDownload: () -> Unit, modifier: Modifier = Modifier, onCancel: (() -> Unit)? = null, onDelete: (() -> Unit)? = null) {
     val extras = StreamsThemeExtras.current
+    val vm = mediaViewModel()
     when {
         job == null || job.status == MediaStatus.FAILED || job.status == MediaStatus.CANCELLED ->
             OutlinedButton(onClick = onDownload, modifier = modifier) {
@@ -110,14 +120,25 @@ fun DownloadButton(job: MediaJob?, onDownload: () -> Unit, modifier: Modifier = 
                 Spacer(Modifier.width(8.dp))
                 Text(if (job?.status == MediaStatus.FAILED) "Download again" else "Download")
             }
+        job.status == MediaStatus.PAUSED -> Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(statusText(job), style = MaterialTheme.typography.bodySmall, color = extras.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.resume(job.id) }) { Text("Resume") }
+                if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancel") }
+            }
+            job.progress?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = extras.textMuted) }
+        }
         job.active -> Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (job.status == MediaStatus.QUEUED) "Waiting to download…" else "Downloading… ${job.progress?.let { "${(it * 100).toInt()}%" } ?: Texts.bytes(job.bytes)}",
+                    job.error ?: if (job.status == MediaStatus.QUEUED) "Waiting to download…" else "Downloading · ${Texts.downloadProgress(job.bytes, job.totalBytes, job.speedBytesPerSec)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = extras.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = { vm.pause(job.id) }) { Text("Pause") }
                 if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancel") }
             }
             val p = job.progress
@@ -135,20 +156,33 @@ fun DownloadButton(job: MediaJob?, onDownload: () -> Unit, modifier: Modifier = 
 
 /** Small round download control for list rows (episodes, catch-up programmes). */
 @Composable
-fun DownloadIcon(job: MediaJob?, onCancel: (() -> Unit)? = null, onDelete: (() -> Unit)? = null, onDownload: () -> Unit) {
+internal fun DownloadIcon(job: MediaJob?, onCancel: (() -> Unit)? = null, onDelete: (() -> Unit)? = null, onDownload: () -> Unit) {
     val extras = StreamsThemeExtras.current
-    // Tapping the progress asks to cancel; tapping the tick asks to delete.
-    val tap = when {
-        job != null && job.active -> onCancel
+    val vm = mediaViewModel()
+    // Tapping the progress pauses (a long press cancels); a paused download continues on a tap; the tick asks to delete.
+    val tap: (() -> Unit)? = when {
+        job != null && job.active -> { { vm.pause(job.id) } }
+        job != null && job.status == MediaStatus.PAUSED -> { { vm.resume(job.id) } }
         job != null && job.status == MediaStatus.DONE -> onDelete
         else -> null
     }
-    Box(Modifier.size(40.dp).then(if (tap != null) Modifier.clip(CircleShape).clickable(onClick = tap) else Modifier), contentAlignment = Alignment.Center) {
+    val hold = if (job != null && (job.active || job.status == MediaStatus.PAUSED)) onCancel else null
+    Box(
+        Modifier.size(40.dp).then(
+            if (tap != null) Modifier.clip(CircleShape).combinedClickable(onLongClick = hold, onClick = tap) else Modifier,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
         when {
+            job != null && job.status == MediaStatus.PAUSED -> {
+                job.progress?.let { p -> CircularProgressIndicator(progress = { p }, modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp, color = extras.textMuted) }
+                Icon(StreamsLineIcons.Play, contentDescription = "Resume download", tint = extras.focusRing, modifier = Modifier.size(14.dp))
+            }
             job != null && job.active -> {
                 val p = job.progress
                 if (p != null) CircularProgressIndicator(progress = { p }, modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp, color = extras.focusRing)
                 else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp, color = extras.focusRing)
+                Icon(StreamsLineIcons.Pause, contentDescription = "Pause download", tint = extras.focusRing, modifier = Modifier.size(12.dp))
             }
             job != null && job.status == MediaStatus.DONE -> Icon(Icons.Filled.Check, contentDescription = "Downloaded", tint = extras.focusRing, modifier = Modifier.size(20.dp))
             else -> IconButton(onClick = onDownload) {
@@ -157,4 +191,3 @@ fun DownloadIcon(job: MediaJob?, onCancel: (() -> Unit)? = null, onDelete: (() -
         }
     }
 }
-

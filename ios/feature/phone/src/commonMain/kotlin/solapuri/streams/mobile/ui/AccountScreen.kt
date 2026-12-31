@@ -130,12 +130,12 @@ private fun AccountRows(info: AccountInfo) {
     }
 }
 
-private fun daysLeft(expiresAtMs: Long): String {
+internal fun daysLeft(expiresAtMs: Long): String {
     val days = ((expiresAtMs - nowMs()) / 86_400_000L)
     return when {
         days < 0 -> " · expired"
         days == 0L -> " · ends today"
-        else -> " · $days days left"
+        else -> " · $days ${if (days == 1L) "day" else "days"} left"
     }
 }
 
