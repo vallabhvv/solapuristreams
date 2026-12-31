@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseM3U } from '../m3u-parser';
 import { buildM3uCatchupUrl } from '../m3u-catchup';
-import { isSaveable, isSingleStream, needsMpv, parseStreamAddress, streamProblem } from '../stream-address';
+import { isSaveable, isSingleStream, needsMpv, parseStreamAddress, streamProblem, withStreamProps } from '../stream-address';
 
 const KEY = '00112233445566778899aabbccddeeff:ffeeddccbbaa99887766554433221100';
 const list = (...lines: string[]) => parseM3U(['#EXTM3U', ...lines].join('\n'), 's').channels;
@@ -35,6 +35,12 @@ describe('stream address', () => {
     );
     expect(streamProblem(clear.direct_url)).toBeNull();
     expect(streamProblem(locked.direct_url)).toBe('drm');
+    const kind = (type: string, key: string) => streamProblem(withStreamProps('https://h/a.mpd', { license_type: type, license_key: key }));
+    expect(kind('clearkey', 'https://k/key.php?id=7&token=x')).toBeNull();
+    expect(kind('org.w3.clearkey', '{"keys":[{"kid":"a","k":"b"}]}')).toBeNull();
+    expect(kind('clearkey', 'nonsense')).toBe('drm');
+    expect(kind('', 'https://lic/any')).toBe('drm');
+    expect(kind('com.widevine.alpha', 'https://lic/wv')).toBe('drm');
     expect(streamProblem('http://h/a.ism/Manifest')).toBe('smooth');
     expect(parseStreamAddress(locked.direct_url).props).toMatchObject({ license_key: 'https://lic/wv?id=7&provider=x', Referer: 'http://r/' });
   });

@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Brak autoryzacji",
     "sessionExpiredAdvice": "Twoja sesja mogła wygasnąć lub Twoje dane logowania są nieprawidłowe.",
     "accessForbidden": "Dostęp zabroniony",
-    "accessForbiddenAdvice": "Nie masz uprawnień do oglądania tej treści. Twój dostawca może blokować ten strumień lub Twój adres IP.",
+    "accessForbiddenAdvice": "Serwer odrzucił ten strumień. Kanał może być zablokowany albo playlista nieaktualna.",
     "streamNotFound": "Nie znaleziono strumienia",
     "streamNotFoundAdvice": "Żądany kanał lub wideo nie jest już dostępne.",
     "connectionError": "Błąd połączenia",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 w poziomie, 2 w pionie",
     "layout3x3": "9 okien",
     "layout3x3Desc": "3 w poziomie, 3 w pionie",
-    "connectionLimit": "Dozwolone połączenia tej playlisty: {{count}}. Kolejne okna mogą się nie otworzyć."
+    "connectionLimit": "Dozwolone połączenia tej playlisty: {{count}}. Kolejne okna mogą się nie otworzyć.",
+    "noKey": "Serwer kluczy nie podał klucza do tego strumienia. Może pomóc aktualizacja playlisty.",
+    "lockedWidevine": "Ten kanał jest zablokowany przez Widevine i nie można go odtworzyć w systemie Windows."
   },
   "cast": {
     "disabledTitle": "Google Cast (wyłączone)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Adres strumienia",
     "hint": "Odtwarza linki HLS, DASH, TS, MP4, RTMP i RTSP. Strumień nie jest zapisywany jako playlista.",
-    "keys": "Klucze ClearKey (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Własny User-Agent",
     "history": "Historia",
     "saveHistory": "Zapisuj historię",

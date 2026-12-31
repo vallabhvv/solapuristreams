@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Unauthorized Access",
     "sessionExpiredAdvice": "Your session may have expired or your credentials are invalid.",
     "accessForbidden": "Access Forbidden",
-    "accessForbiddenAdvice": "You do not have permission to view this content. Your provider may be blocking this stream or your IP.",
+    "accessForbiddenAdvice": "The server refused this stream. The channel may be locked, or the playlist may be out of date.",
     "streamNotFound": "Stream Not Found",
     "streamNotFoundAdvice": "The requested channel or video is no longer available.",
     "connectionError": "Connection Error",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 across, 2 down",
     "layout3x3": "9 windows",
     "layout3x3Desc": "3 across, 3 down",
-    "connectionLimit": "Connections allowed by this playlist: {{count}}. More windows may not open."
+    "connectionLimit": "Connections allowed by this playlist: {{count}}. More windows may not open.",
+    "noKey": "The key server gave no key for this stream. Updating the playlist may help.",
+    "lockedWidevine": "This channel is locked with Widevine and cannot be played on Windows."
   },
   "cast": {
     "disabledTitle": "Google Cast (disabled)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Stream address",
     "hint": "Plays HLS, DASH, TS, MP4, RTMP and RTSP links. The stream is not saved as a playlist.",
-    "keys": "ClearKey keys (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Own User-Agent",
     "history": "History",
     "saveHistory": "Save history",

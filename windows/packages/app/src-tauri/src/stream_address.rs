@@ -17,6 +17,8 @@ pub struct StreamAddress {
     /// Published ClearKey keys, `(key id, key)` in hex.
     pub keys: Vec<(String, String)>,
     pub is_hls: bool,
+    /// Where the ClearKey keys are asked for, when the playlist gives a server instead of the keys.
+    pub key_server: Option<String>,
 }
 
 /// The one spelling of a name, and whether it is an HTTP header.
@@ -176,9 +178,27 @@ pub fn props_from_line(line: &str) -> Vec<(String, String)> {
     }
 }
 
-/// "kid:key" pairs in hex, or `{"kid":"key"}`; keys of another form are left out.
+/// A key or key id as 32 hex digits, from hex (with or without dashes) or base64.
+fn hex_key(text: &str) -> Option<String> {
+    use base64::Engine;
+    let text = text.trim();
+    let hex = text.replace('-', "").to_ascii_lowercase();
+    if hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(hex);
+    }
+    let text = text.trim_end_matches('=').replace('+', "-").replace('/', "_");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text).ok()?;
+    (bytes.len() == 16).then(|| bytes.iter().map(|b| format!("{:02x}", b)).collect())
+}
+
+/// "kid:key" pairs, `{"kid":"key"}`, or a key server's answer `{"keys":[{"kid":…,"k":…}]}`; other forms are left out.
 fn clear_keys(text: &str) -> Vec<(String, String)> {
-    let pairs = if text.trim_start().starts_with('{') {
+    let answer: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let pairs = if let Some(keys) = answer["keys"].as_array() {
+        keys.iter()
+            .filter_map(|k| Some((k["kid"].as_str()?.to_string(), k["k"].as_str()?.to_string())))
+            .collect()
+    } else if answer.is_object() {
         json_pairs(text)
     } else {
         text.split([',', ';', ' '])
@@ -186,11 +206,7 @@ fn clear_keys(text: &str) -> Vec<(String, String)> {
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect()
     };
-    let hex = |s: String| {
-        let s = s.trim().replace('-', "").to_ascii_lowercase();
-        (s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
-    };
-    pairs.into_iter().filter_map(|(id, key)| Some((hex(id)?, hex(key)?))).collect()
+    pairs.into_iter().filter_map(|(id, key)| Some((hex_key(&id)?, hex_key(&key)?))).collect()
 }
 
 pub fn parse(address: &str) -> StreamAddress {
@@ -200,6 +216,10 @@ pub fn parse(address: &str) -> StreamAddress {
         .find(|(n, _)| n == LICENSE_KEY)
         .map(|(_, v)| clear_keys(v))
         .unwrap_or_default();
+    let prop = |name: &str| props.iter().find(|(n, _)| n == name).map(|(_, v)| v.trim());
+    let key_server = prop(LICENSE_KEY)
+        .filter(|key| key.starts_with("http") && prop(LICENSE_TYPE).is_some_and(|t| t.to_ascii_lowercase().contains("clearkey")))
+        .map(str::to_string);
     let is_hls = props.iter().any(|(n, v)| n == DETECTED_TYPE && v == "hls");
     let headers = props
         .into_iter()
@@ -208,7 +228,7 @@ pub fn parse(address: &str) -> StreamAddress {
             ![LICENSE_TYPE, LICENSE_KEY, MANIFEST_TYPE, CATCHUP_CORRECTION, DETECTED_TYPE].contains(&n.as_str()) && !v.contains(['\r', '\n'])
         })
         .collect();
-    StreamAddress { url: url.to_string(), headers, keys, is_hls }
+    StreamAddress { url: url.to_string(), headers, keys, is_hls, key_server }
 }
 
 impl StreamAddress {
@@ -264,6 +284,77 @@ impl StreamAddress {
             })
             .collect()
     }
+}
+
+/// The ids of the keys a DASH list names (`cenc:default_KID="…"`), in hex.
+fn key_ids(manifest: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for part in manifest.split("default_KID=").skip(1) {
+        let id = part.get(1..).and_then(|p| p.split(['"', '\'']).next()).and_then(hex_key);
+        ids.extend(id.filter(|id| !ids.contains(id)));
+    }
+    ids
+}
+
+/// Why there is no key, for the viewer. The long number is Widevine's name in every DASH list.
+fn no_key(manifest: &str) -> &'static str {
+    if manifest.to_ascii_lowercase().contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") {
+        "Locked with Widevine"
+    } else {
+        "The key server gave no key"
+    }
+}
+
+/// The address with its ClearKey keys in place of the key server that gives them. The standard request (W3C EME, as in
+/// the Android app): the ids of the keys the stream needs. Addresses without a key server stay as they are.
+/// shortcut: a stream that changes its keys while it runs has to be opened again, ask again when that turns up.
+pub async fn with_keys(url: String, user_agent: Option<&str>) -> Result<String, String> {
+    use base64::Engine;
+    use reqwest::cookie::CookieStore;
+    let address = parse(&url);
+    let Some(server) = address.key_server.clone() else {
+        return Ok(url);
+    };
+    let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+    let client = reqwest::Client::builder()
+        .user_agent(user_agent.unwrap_or(crate::DEFAULT_USER_AGENT))
+        .default_headers(address.header_map())
+        .cookie_provider(jar.clone())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let (manifest, url) = match client.get(&address.url).send().await {
+        Ok(answer) => {
+            let cookies = jar.cookies(answer.url());
+            let manifest = answer.text().await.unwrap_or_default();
+            // The cookie it set is needed for all that follows (see `inspect_stream`).
+            let found = with_findings(&url, &manifest, cookies.as_ref().and_then(|c| c.to_str().ok()));
+            (manifest, found)
+        }
+        Err(_) => (String::new(), url),
+    };
+    let kids: Vec<String> = key_ids(&manifest)
+        .iter()
+        .map(|id| {
+            let bytes: Vec<u8> = (0..32).step_by(2).filter_map(|i| u8::from_str_radix(&id[i..i + 2], 16).ok()).collect();
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+        })
+        .collect();
+    // Playlists also name a key server for streams that are not locked. A list that cannot be read: the player says why.
+    if kids.is_empty() {
+        return Ok(url);
+    }
+    let ask = client.post(&server).json(&serde_json::json!({ "kids": kids, "type": "temporary" }));
+    // Some servers only answer a plain request.
+    for request in [ask, client.get(&server)] {
+        let Ok(answer) = request.send().await else { continue };
+        let keys = clear_keys(&answer.text().await.unwrap_or_default());
+        if !keys.is_empty() {
+            let keys: Vec<String> = keys.iter().map(|(id, key)| format!("{}:{}", id, key)).collect();
+            return Ok(with_props(&url, vec![(LICENSE_KEY.to_string(), keys.join(","))]));
+        }
+    }
+    Err(no_key(&manifest).to_string())
 }
 
 /// `address` with what its server says about it: `text` is the beginning of its answer, `cookies` what it set.
@@ -368,6 +459,59 @@ mod tests {
         assert_eq!(locked.headers, vec![("Referer".to_string(), "http://r/".to_string())]);
         let json = props_from_line(r#"#KODIPROP:inputstream.adaptive.drm={"org.w3.clearkey":{"license":{"keyids":{"00112233445566778899aabbccddeeff":"ffeeddccbbaa99887766554433221100"}}}}"#);
         assert_eq!(parse(&with_props("https://h/a.mpd", json)).keys.len(), 1);
+    }
+
+    #[test]
+    fn a_key_server_is_asked_only_for_clearkey() {
+        let server = "https://k/key.php?id=7&token=x";
+        let of = |kind: &str| parse(&with_props("https://h/a.mpd", vec![("license_type".into(), kind.into()), ("license_key".into(), server.into())])).key_server;
+        assert_eq!(of("clearkey").as_deref(), Some(server));
+        assert_eq!(of("org.w3.clearkey").as_deref(), Some(server));
+        assert_eq!(of("com.widevine.alpha"), None);
+        assert_eq!(parse(&format!("https://h/a.mpd|license_type=clearkey&license_key={}", KEY)).key_server, None);
+    }
+
+    #[test]
+    fn says_when_it_is_widevine() {
+        assert_eq!(no_key(r#"<ContentProtection schemeIdUri="urn:uuid:EDEF8BA9-79D6-4ACE-A3C8-27DCD51D21ED">"#), "Locked with Widevine");
+        assert_eq!(no_key("<MPD>"), "The key server gave no key");
+    }
+
+    #[test]
+    fn a_stream_without_a_lock_needs_no_key() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", server.local_addr().unwrap());
+        // One request only: a second one, for the key, would find nobody.
+        let asked = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut buffer = [0u8; 2048];
+            let n = stream.read(&mut buffer).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nSet-Cookie: pass=abc; Path=/\r\nConnection: close\r\n\r\n#EXTM3U\n").unwrap();
+            String::from_utf8_lossy(&buffer[..n]).lines().next().unwrap_or_default().to_string()
+        });
+        let url = format!("{host}/a.m3u8|license_type=clearkey&license_key={}", percent_encode(&format!("{host}/key")));
+        let opened = parse(&tauri::async_runtime::block_on(with_keys(url, None)).unwrap());
+        assert_eq!((opened.url, opened.headers.first().map(|(_, v)| v.as_str())), (format!("{host}/a.m3u8"), Some("pass=abc")));
+        assert_eq!(asked.join().unwrap(), "GET /a.m3u8 HTTP/1.1");
+    }
+
+    #[test]
+    fn key_ids_and_every_form_of_an_answer() {
+        let mpd = r#"<A cenc:default_KID="00112233-4455-6677-8899-AABBCCDDEEFF"/><B cenc:default_KID='00112233-4455-6677-8899-aabbccddeeff'/><C default_KID="x"/>"#;
+        assert_eq!(key_ids(mpd), ["00112233445566778899aabbccddeeff"]);
+        let pair = ("00112233445566778899aabbccddeeff".to_string(), "ffeeddccbbaa99887766554433221100".to_string());
+        for answer in [
+            r#"{"keys":[{"kty":"oct","kid":"ABEiM0RVZneImaq7zN3u_w","k":"_-7dzLuqmYh3ZlVEMyIRAA"}],"type":"temporary"}"#,
+            r#"{"keys":[{"kid":"ABEiM0RVZneImaq7zN3u/w==","k":"/+7dzLuqmYh3ZlVEMyIRAA=="}]}"#,
+            r#"{"00112233445566778899aabbccddeeff":"ffeeddccbbaa99887766554433221100"}"#,
+            KEY,
+        ] {
+            assert_eq!(clear_keys(answer), [pair.clone()], "{answer}");
+        }
+        for nothing in ["", "<html>no</html>", r#"{"keys":[]}"#, r#"{"error":"token"}"#] {
+            assert!(clear_keys(nothing).is_empty());
+        }
     }
 
     #[test]

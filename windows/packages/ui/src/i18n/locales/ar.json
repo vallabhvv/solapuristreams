@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "وصول غير مصرح به",
     "sessionExpiredAdvice": "ربما انتهت صلاحية جلستك أو أن بيانات اعتمادك غير صالحة.",
     "accessForbidden": "الوصول مرفوض",
-    "accessForbiddenAdvice": "ليس لديك إذن لعرض هذا المحتوى. ربما يحجب مزودك هذا البث أو عنوان IP الخاص بك.",
+    "accessForbiddenAdvice": "رفض الخادم هذا البث. ربما تكون القناة مقفلة أو قائمة التشغيل قديمة.",
     "streamNotFound": "البث غير موجود",
     "streamNotFoundAdvice": "لم تعد القناة أو الفيديو المطلوب متاحين.",
     "connectionError": "خطأ في الاتصال",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 عرضًا و2 طولًا",
     "layout3x3": "9 نوافذ",
     "layout3x3Desc": "3 عرضًا و3 طولًا",
-    "connectionLimit": "عدد الاتصالات المسموح بها لهذه القائمة: {{count}}. قد لا تُفتح نوافذ أخرى."
+    "connectionLimit": "عدد الاتصالات المسموح بها لهذه القائمة: {{count}}. قد لا تُفتح نوافذ أخرى.",
+    "noKey": "لم يُعطِ خادم المفاتيح مفتاحًا لهذا البث. قد يساعد تحديث قائمة التشغيل.",
+    "lockedWidevine": "هذه القناة مقفلة بنظام Widevine ولا يمكن تشغيلها على Windows."
   },
   "cast": {
     "disabledTitle": "Google Cast (معطل)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "عنوان البث",
     "hint": "يشغّل روابط HLS وDASH وTS وMP4 وRTMP وRTSP. لا يُحفظ البث كقائمة تشغيل.",
-    "keys": "مفاتيح ClearKey (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "User-Agent خاص بك",
     "history": "السجل",
     "saveHistory": "حفظ السجل",

@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "अनधिकृत पहुँच",
     "sessionExpiredAdvice": "आपका सत्र समाप्त हो गया होगा या आपके क्रेडेंशियल अमान्य हैं।",
     "accessForbidden": "पहुँच निषिद्ध",
-    "accessForbiddenAdvice": "आपको यह सामग्री देखने की अनुमति नहीं है। आपका प्रदाता इस स्ट्रीम या आपके IP को ब्लॉक कर रहा हो सकता है।",
+    "accessForbiddenAdvice": "सर्वर ने इस स्ट्रीम को अस्वीकार किया। चैनल लॉक हो सकता है या प्लेलिस्ट पुरानी हो सकती है।",
     "streamNotFound": "स्ट्रीम नहीं मिली",
     "streamNotFoundAdvice": "अनुरोधित चैनल या वीडियो अब उपलब्ध नहीं है।",
     "connectionError": "कनेक्शन त्रुटि",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "चौड़ाई में 3, ऊँचाई में 2",
     "layout3x3": "9 विंडो",
     "layout3x3Desc": "चौड़ाई में 3, ऊँचाई में 3",
-    "connectionLimit": "इस प्लेलिस्ट के अनुमत कनेक्शन: {{count}}। और विंडो शायद न खुलें।"
+    "connectionLimit": "इस प्लेलिस्ट के अनुमत कनेक्शन: {{count}}। और विंडो शायद न खुलें।",
+    "noKey": "कुंजी सर्वर ने इस स्ट्रीम के लिए कुंजी नहीं दी। प्लेलिस्ट अपडेट करने से मदद मिल सकती है।",
+    "lockedWidevine": "यह चैनल Widevine से लॉक है और Windows पर नहीं चल सकता।"
   },
   "cast": {
     "disabledTitle": "Google Cast (अक्षम)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "स्ट्रीम का पता",
     "hint": "HLS, DASH, TS, MP4, RTMP और RTSP लिंक चलाता है। स्ट्रीम प्लेलिस्ट के रूप में सहेजी नहीं जाती।",
-    "keys": "ClearKey कुंजियाँ (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "अपना User-Agent",
     "history": "इतिहास",
     "saveHistory": "इतिहास सहेजें",

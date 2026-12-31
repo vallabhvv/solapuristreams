@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Nicht autorisierter Zugriff",
     "sessionExpiredAdvice": "Ihre Sitzung ist möglicherweise abgelaufen oder Ihre Anmeldedaten sind ungültig.",
     "accessForbidden": "Zugriff verweigert",
-    "accessForbiddenAdvice": "Sie haben keine Berechtigung, diesen Inhalt anzusehen. Ihr Anbieter blockiert möglicherweise diesen Stream oder Ihre IP.",
+    "accessForbiddenAdvice": "Der Server hat diesen Stream abgelehnt. Der Sender ist vielleicht gesperrt oder die Playlist veraltet.",
     "streamNotFound": "Stream nicht gefunden",
     "streamNotFoundAdvice": "Der angeforderte Sender oder das Video ist nicht mehr verfügbar.",
     "connectionError": "Verbindungsfehler",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 nebeneinander, 2 untereinander",
     "layout3x3": "9 Fenster",
     "layout3x3Desc": "3 nebeneinander, 3 untereinander",
-    "connectionLimit": "Erlaubte Verbindungen dieser Playlist: {{count}}. Weitere Fenster öffnen sich vielleicht nicht."
+    "connectionLimit": "Erlaubte Verbindungen dieser Playlist: {{count}}. Weitere Fenster öffnen sich vielleicht nicht.",
+    "noKey": "Der Schlüssel-Server hat keinen Schlüssel für diesen Stream gegeben. Aktualisieren der Playlist kann helfen.",
+    "lockedWidevine": "Dieser Sender ist mit Widevine gesperrt und kann unter Windows nicht abgespielt werden."
   },
   "cast": {
     "disabledTitle": "Google Cast (deaktiviert)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Stream-Adresse",
     "hint": "Spielt Links mit HLS, DASH, TS, MP4, RTMP und RTSP ab. Der Stream wird nicht als Playlist gespeichert.",
-    "keys": "ClearKey-Schlüssel (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Eigener User-Agent",
     "history": "Verlauf",
     "saveHistory": "Verlauf speichern",

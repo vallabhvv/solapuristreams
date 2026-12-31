@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "غیر مجاز رسائی",
     "sessionExpiredAdvice": "آپ کا سیشن ختم ہو گیا ہوگا یا آپ کے کریڈینشل غلط ہیں۔",
     "accessForbidden": "رسائی ممنوع",
-    "accessForbiddenAdvice": "آپ کے پاس اس مواد کو دیکھنے کی اجازت نہیں ہے۔ آپ کا فراہم کنندہ اس اسٹریم یا آپ کا آئی پی بلاک کر رہا ہوگا۔",
+    "accessForbiddenAdvice": "سرور نے یہ اسٹریم مسترد کر دی۔ شاید چینل مقفل ہے یا پلے لسٹ پرانی ہے۔",
     "streamNotFound": "اسٹریم نہیں ملی",
     "streamNotFoundAdvice": "درخواست کردہ چینل یا ویڈیو اب دستیاب نہیں ہے۔",
     "connectionError": "کنکشن خرابی",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "چوڑائی میں 3، اونچائی میں 2",
     "layout3x3": "9 ونڈوز",
     "layout3x3Desc": "چوڑائی میں 3، اونچائی میں 3",
-    "connectionLimit": "اس پلے لسٹ کے اجازت یافتہ کنکشن: {{count}}۔ مزید ونڈوز شاید نہ کھلیں۔"
+    "connectionLimit": "اس پلے لسٹ کے اجازت یافتہ کنکشن: {{count}}۔ مزید ونڈوز شاید نہ کھلیں۔",
+    "noKey": "کلید سرور نے اس اسٹریم کے لیے کلید نہیں دی۔ پلے لسٹ اپ ڈیٹ کرنے سے مدد مل سکتی ہے۔",
+    "lockedWidevine": "یہ چینل Widevine سے مقفل ہے اور ونڈوز پر نہیں چل سکتا۔"
   },
   "cast": {
     "disabledTitle": "گوگل کاسٹ (غیر فعال)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "اسٹریم کا پتا",
     "hint": "HLS، DASH، TS، MP4، RTMP اور RTSP لنک چلاتا ہے۔ اسٹریم پلے لسٹ کے طور پر محفوظ نہیں ہوتی۔",
-    "keys": "ClearKey کلیدیں (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "اپنا User-Agent",
     "history": "تاریخ",
     "saveHistory": "تاریخ محفوظ کریں",

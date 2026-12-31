@@ -137,6 +137,10 @@ export function translateNativeError(msg: string | null | undefined): string {
       return i18n.t('settings:proxy.notEnabled');
     case 'Download not found or already finished':
       return i18n.t('common:downloadNotFoundOrFinished');
+    case 'Locked with Widevine':
+      return i18n.t('player:lockedWidevine');
+    case 'The key server gave no key':
+      return i18n.t('player:noKey');
     case 'The server sent nothing to save':
       return i18n.t('common:downloadEmpty');
     case 'The server sent a web page instead of the video':

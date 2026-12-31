@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Ongeautoriseerde toegang",
     "sessionExpiredAdvice": "Je sessie is mogelijk verlopen of je inloggegevens zijn ongeldig.",
     "accessForbidden": "Toegang geweigerd",
-    "accessForbiddenAdvice": "Je hebt geen toestemming om deze inhoud te bekijken. Je provider blokkeert mogelijk deze stream of je IP.",
+    "accessForbiddenAdvice": "De server weigerde deze stream. Misschien is de zender vergrendeld of de afspeellijst verouderd.",
     "streamNotFound": "Stream niet gevonden",
     "streamNotFoundAdvice": "Het gevraagde kanaal of de video is niet meer beschikbaar.",
     "connectionError": "Verbindingsfout",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 naast elkaar, 2 onder elkaar",
     "layout3x3": "9 vensters",
     "layout3x3Desc": "3 naast elkaar, 3 onder elkaar",
-    "connectionLimit": "Toegestane verbindingen van deze afspeellijst: {{count}}. Meer vensters gaan misschien niet open."
+    "connectionLimit": "Toegestane verbindingen van deze afspeellijst: {{count}}. Meer vensters gaan misschien niet open.",
+    "noKey": "De sleutelserver gaf geen sleutel voor deze stream. De afspeellijst bijwerken kan helpen.",
+    "lockedWidevine": "Deze zender is vergrendeld met Widevine en kan niet op Windows worden afgespeeld."
   },
   "cast": {
     "disabledTitle": "Google Cast (uitgeschakeld)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Adres van de stream",
     "hint": "Speelt links met HLS, DASH, TS, MP4, RTMP en RTSP af. De stream wordt niet als afspeellijst bewaard.",
-    "keys": "ClearKey-sleutels (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Eigen User-Agent",
     "history": "Geschiedenis",
     "saveHistory": "Geschiedenis bewaren",

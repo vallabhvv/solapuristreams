@@ -117,6 +117,7 @@ pub async fn multiview_canvas_start(
     state: State<'_, CanvasMultiviewState>,
 ) -> Result<(), String> {
     log::info!("[CanvasMultiview] Starting slot {} with resolution {}x{}", slot_id, width, height);
+    let url = crate::stream_address::with_keys(url, None).await?;
 
     // Stop and clean up any existing slot under lock
     {

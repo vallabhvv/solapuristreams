@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Yetkisiz Erişim",
     "sessionExpiredAdvice": "Oturumunuzun süresi dolmuş veya kimlik bilgileriniz geçersiz olabilir.",
     "accessForbidden": "Erişim Yasak",
-    "accessForbiddenAdvice": "Bu içeriği görüntüleme izniniz yok. Sağlayıcınız bu yayını veya IP adresinizi engelliyor olabilir.",
+    "accessForbiddenAdvice": "Sunucu bu yayını reddetti. Kanal kilitli veya oynatma listesi eski olabilir.",
     "streamNotFound": "Yayın Bulunamadı",
     "streamNotFoundAdvice": "İstenen kanal veya video artık kullanılamıyor.",
     "connectionError": "Bağlantı Hatası",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "Yan yana 3, alt alta 2",
     "layout3x3": "9 pencere",
     "layout3x3Desc": "Yan yana 3, alt alta 3",
-    "connectionLimit": "Bu listenin izin verdiği bağlantı: {{count}}. Daha fazla pencere açılmayabilir."
+    "connectionLimit": "Bu listenin izin verdiği bağlantı: {{count}}. Daha fazla pencere açılmayabilir.",
+    "noKey": "Anahtar sunucusu bu yayın için anahtar vermedi. Oynatma listesini güncellemek işe yarayabilir.",
+    "lockedWidevine": "Bu kanal Widevine ile kilitli ve Windows'ta oynatılamaz."
   },
   "cast": {
     "disabledTitle": "Google Cast (devre dışı)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Yayın adresi",
     "hint": "HLS, DASH, TS, MP4, RTMP ve RTSP bağlantılarını oynatır. Yayın oynatma listesi olarak kaydedilmez.",
-    "keys": "ClearKey anahtarları (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Kendi User-Agent'ınız",
     "history": "Geçmiş",
     "saveHistory": "Geçmişi kaydet",

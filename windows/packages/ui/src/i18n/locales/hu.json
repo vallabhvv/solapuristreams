@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Jogosulatlan hozzáférés",
     "sessionExpiredAdvice": "A munkamenet lejárhatott, vagy a hitelesítő adatai érvénytelenek.",
     "accessForbidden": "A hozzáférés megtagadva",
-    "accessForbiddenAdvice": "Nincs engedélye ennek a tartalomnak a megtekintésére. A szolgáltató blokkolhatja ezt az adásfolyamot vagy az Ön IP-címét.",
+    "accessForbiddenAdvice": "A szerver elutasította ezt az adást. A csatorna zárolt lehet, vagy a lejátszási lista elavult.",
     "streamNotFound": "Az adásfolyam nem található",
     "streamNotFoundAdvice": "A kért csatorna vagy videó már nem érhető el.",
     "connectionError": "Kapcsolódási hiba",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 egymás mellett, 2 egymás alatt",
     "layout3x3": "9 ablak",
     "layout3x3Desc": "3 egymás mellett, 3 egymás alatt",
-    "connectionLimit": "A lista engedélyezett kapcsolatai: {{count}}. További ablakok talán nem nyílnak meg."
+    "connectionLimit": "A lista engedélyezett kapcsolatai: {{count}}. További ablakok talán nem nyílnak meg.",
+    "noKey": "A kulcsszerver nem adott kulcsot ehhez az adáshoz. A lejátszási lista frissítése segíthet.",
+    "lockedWidevine": "Ez a csatorna Widevine-nal zárolt, Windows rendszeren nem játszható le."
   },
   "cast": {
     "disabledTitle": "Google Cast (letiltva)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Az adás címe",
     "hint": "HLS-, DASH-, TS-, MP4-, RTMP- és RTSP-linkeket játszik le. Az adás nem lesz lejátszási listaként mentve.",
-    "keys": "ClearKey-kulcsok (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Saját User-Agent",
     "history": "Előzmények",
     "saveHistory": "Előzmények mentése",

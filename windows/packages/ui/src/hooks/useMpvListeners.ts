@@ -330,7 +330,7 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
                 }
                 // Already playing: the error is noise from a client that got past
                 // whatever the panel objected to, so keep it out of the UI.
-                if (ignoreHttpErrorsRef.current && progressRef.current) {
+                if (progressRef.current) {
                     logWarn(`[Playback] HTTP error ignored (stream is already playing): ${message}`);
                     return;
                 }

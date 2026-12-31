@@ -134,15 +134,19 @@ export function streamPropsFromLine(line: string): StreamProps | null {
 
 const HEX_KEY = /[0-9a-f]{32}/i;
 
-/** Why this program cannot play the address, or null: protected by a licence server, or SmoothStreaming. */
+/** Text that can be ClearKey: "kid:key", JSON, or the address of a key server. */
+export const isClearKey = (key: string) => /^(https?:|\{)/i.test(key.trim()) || HEX_KEY.test(key.replace(/-/g, ''));
+
+/** Why this program cannot play the address, or null: locked with something else than ClearKey, or SmoothStreaming. */
 export function streamProblem(address: string): 'drm' | 'smooth' | null {
   const { url, props } = parseStreamAddress(address);
   if (/\.isml?(\/|$)/i.test(url.split(/[?#]/)[0]) || props[MANIFEST_TYPE]?.toLowerCase() === 'ism') return 'smooth';
   const type = props[LICENSE_TYPE]?.toLowerCase() ?? '';
   const key = props[LICENSE_KEY] ?? '';
   if (!type && !key) return null;
-  const published = !/^https?:/i.test(key) && HEX_KEY.test(key.replace(/-/g, ''));
-  return published && (!type || type.includes('clearkey')) ? null : 'drm';
+  if (type.includes('clearkey')) return isClearKey(key) ? null : 'drm';
+  // No type: a web address could be any licence server.
+  return !type && isClearKey(key) && !/^https?:/i.test(key) ? null : 'drm';
 }
 
 const isDash = ({ url, props }: StreamAddress) =>

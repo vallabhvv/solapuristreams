@@ -1322,8 +1322,17 @@ async fn init_mpv<R: Runtime>(app: AppHandle<R>, args: Vec<String>) -> Result<()
     }
 }
 
+/// Counts what the main player was asked to do last (open or stop).
+static LOAD_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[tauri::command]
-async fn mpv_load<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+async fn mpv_load<R: Runtime>(app: AppHandle<R>, url: String, user_agent: Option<String>) -> Result<(), String> {
+    // Asking for the keys takes a moment: another channel, or Stop, may have come in between.
+    let turn = LOAD_TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let url = stream_address::with_keys(url, user_agent.as_deref()).await?;
+    if LOAD_TURN.load(std::sync::atomic::Ordering::SeqCst) != turn {
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     {
         apply_quality_profile_on_load(&app, PlayerEngine::LibMpv).await;
@@ -1414,6 +1423,7 @@ async fn mpv_resume<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 
 #[tauri::command]
 async fn mpv_stop<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    LOAD_TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     {
         mpv_core::stop(&app).await
@@ -2296,6 +2306,7 @@ async fn popout_open<R: Runtime>(
     always_on_top: bool,
     custom_params: String,
 ) -> Result<(), String> {
+    let url = stream_address::with_keys(url, None).await?;
     // Parse custom params string into lines
     let mut raw_params: Vec<String> = custom_params
         .lines()
@@ -2345,7 +2356,7 @@ async fn popout_load<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<(), String> {
-    mpv_popout::load_url(&app, url).await
+    mpv_popout::load_url(&app, stream_address::with_keys(url, None).await?).await
 }
 
 #[tauri::command]

@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "دسترسی غیرمجاز",
     "sessionExpiredAdvice": "جلسه شما ممکن است منقضی شده باشد یا اطلاعات ورود شما نامعتبر باشد.",
     "accessForbidden": "دسترسی ممنوع",
-    "accessForbiddenAdvice": "شما مجوز مشاهده این محتوا را ندارید. ارائه‌دهنده شما ممکن است این استریم یا IP شما را مسدود کرده باشد.",
+    "accessForbiddenAdvice": "سرور این پخش را رد کرد. شاید کانال قفل باشد یا فهرست پخش قدیمی باشد.",
     "streamNotFound": "استریم یافت نشد",
     "streamNotFoundAdvice": "کانال یا ویدیوی درخواستی دیگر در دسترس نیست.",
     "connectionError": "خطای اتصال",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "۳ در عرض، ۲ در ارتفاع",
     "layout3x3": "۹ پنجره",
     "layout3x3Desc": "۳ در عرض، ۳ در ارتفاع",
-    "connectionLimit": "اتصال‌های مجاز این فهرست: {{count}}. شاید پنجره‌های بیشتر باز نشوند."
+    "connectionLimit": "اتصال‌های مجاز این فهرست: {{count}}. شاید پنجره‌های بیشتر باز نشوند.",
+    "noKey": "سرور کلید برای این پخش کلیدی نداد. شاید به‌روزرسانی فهرست پخش کمک کند.",
+    "lockedWidevine": "این کانال با Widevine قفل شده است و در ویندوز پخش نمی‌شود."
   },
   "cast": {
     "disabledTitle": "Google Cast (غیرفعال)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "نشانی پخش",
     "hint": "پیوندهای HLS، DASH، TS، MP4، RTMP و RTSP را پخش می‌کند. پخش به‌عنوان فهرست ذخیره نمی‌شود.",
-    "keys": "کلیدهای ClearKey (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "User-Agent دلخواه",
     "history": "تاریخچه",
     "saveHistory": "ذخیرهٔ تاریخچه",

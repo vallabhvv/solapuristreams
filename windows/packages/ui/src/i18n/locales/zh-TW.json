@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "未授權訪問",
     "sessionExpiredAdvice": "您的會話可能已過期或您的憑據無效。",
     "accessForbidden": "訪問被拒絕",
-    "accessForbiddenAdvice": "您沒有權限查看此內容。您的提供商可能正在阻止此流或您的 IP。",
+    "accessForbiddenAdvice": "伺服器拒絕了此串流。頻道可能已鎖定，或播放清單已過期。",
     "streamNotFound": "未找到流",
     "streamNotFoundAdvice": "請求的頻道或影片不再可用。",
     "connectionError": "連接錯誤",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "橫向 3，縱向 2",
     "layout3x3": "9 個視窗",
     "layout3x3Desc": "橫向 3，縱向 3",
-    "connectionLimit": "此播放清單允許的連線數：{{count}}。更多視窗可能無法開啟。"
+    "connectionLimit": "此播放清單允許的連線數：{{count}}。更多視窗可能無法開啟。",
+    "noKey": "金鑰伺服器未提供此串流的金鑰。更新播放清單可能有幫助。",
+    "lockedWidevine": "此頻道已用 Widevine 鎖定，無法在 Windows 上播放。"
   },
   "cast": {
     "disabledTitle": "Google Cast（已停用）",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "串流位址",
     "hint": "可播放 HLS、DASH、TS、MP4、RTMP 和 RTSP 連結。串流不會儲存為播放清單。",
-    "keys": "ClearKey 金鑰 (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "自訂 User-Agent",
     "history": "歷史記錄",
     "saveHistory": "儲存歷史記錄",

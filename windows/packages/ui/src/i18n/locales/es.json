@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Acceso no autorizado",
     "sessionExpiredAdvice": "Es posible que tu sesión haya caducado o que tus credenciales no sean válidas.",
     "accessForbidden": "Acceso prohibido",
-    "accessForbiddenAdvice": "No tienes permiso para ver este contenido. Tu proveedor puede estar bloqueando este flujo o tu IP.",
+    "accessForbiddenAdvice": "El servidor rechazó esta emisión. Puede que el canal esté bloqueado o que la lista sea antigua.",
     "streamNotFound": "Flujo no encontrado",
     "streamNotFoundAdvice": "El canal o vídeo solicitado ya no está disponible.",
     "connectionError": "Error de conexión",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 a lo ancho, 2 a lo alto",
     "layout3x3": "9 ventanas",
     "layout3x3Desc": "3 a lo ancho, 3 a lo alto",
-    "connectionLimit": "Conexiones permitidas por esta lista: {{count}}. Es posible que no se abran más ventanas."
+    "connectionLimit": "Conexiones permitidas por esta lista: {{count}}. Es posible que no se abran más ventanas.",
+    "noKey": "El servidor de claves no dio ninguna clave para esta emisión. Actualizar la lista puede ayudar.",
+    "lockedWidevine": "Este canal está bloqueado con Widevine y no se puede reproducir en Windows."
   },
   "cast": {
     "disabledTitle": "Google Cast (desactivado)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Dirección de la emisión",
     "hint": "Reproduce enlaces HLS, DASH, TS, MP4, RTMP y RTSP. La emisión no se guarda como lista.",
-    "keys": "Claves ClearKey (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "User-Agent propio",
     "history": "Historial",
     "saveHistory": "Guardar historial",

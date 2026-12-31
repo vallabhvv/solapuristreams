@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "Neovlašćen pristup",
     "sessionExpiredAdvice": "Vaša sesija je možda istekla ili su vaše prijave neispravne.",
     "accessForbidden": "Pristup zabranjen",
-    "accessForbiddenAdvice": "Nemate dozvolu da gledate ovaj sadržaj. Vaš provajder možda blokira ovaj strim ili vašu IP adresu.",
+    "accessForbiddenAdvice": "Server je odbio ovaj prijenos. Kanal je možda zaključan ili je lista zastarjela.",
     "streamNotFound": "Strim nije pronađen",
     "streamNotFoundAdvice": "Traženi kanal ili video više nije dostupan.",
     "connectionError": "Greška pri povezivanju",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "3 u širinu, 2 u visinu",
     "layout3x3": "9 prozora",
     "layout3x3Desc": "3 u širinu, 3 u visinu",
-    "connectionLimit": "Dozvoljene veze ove liste: {{count}}. Dodatni prozori se možda neće otvoriti."
+    "connectionLimit": "Dozvoljene veze ove liste: {{count}}. Dodatni prozori se možda neće otvoriti.",
+    "noKey": "Server ključeva nije dao ključ za ovaj prijenos. Ažuriranje liste može pomoći.",
+    "lockedWidevine": "Ovaj kanal je zaključan Widevineom i ne može se reproducirati na Windowsu."
   },
   "cast": {
     "disabledTitle": "Google Cast (onemogućeno)",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "Adresa prijenosa",
     "hint": "Reproducira HLS, DASH, TS, MP4, RTMP i RTSP linkove. Prijenos se ne sprema kao lista.",
-    "keys": "ClearKey ključevi (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "Vlastiti User-Agent",
     "history": "Historija",
     "saveHistory": "Spremaj historiju",

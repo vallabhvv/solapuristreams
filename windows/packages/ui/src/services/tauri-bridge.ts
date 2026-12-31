@@ -4,7 +4,7 @@ import * as dialog from '@tauri-apps/plugin-dialog';
 import * as fs from '@tauri-apps/plugin-fs';
 import { Store } from '@tauri-apps/plugin-store';
 import { attachConsole } from '@tauri-apps/plugin-log';
-import { streamProblem } from '@solapuri/local-adapter';
+import { parseStreamAddress, streamProblem } from '@solapuri/local-adapter';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { appLogDir, join } from '@tauri-apps/api/path';
 import { debug as logDebug, info as logInfo, warn as logWarn, error as logError } from '@tauri-apps/plugin-log';
@@ -382,14 +382,15 @@ export const Bridge = {
             if (found === failed.asked || found === inspectedAddresses.get(failed.asked)) return false;
             inspectedAddresses.set(failed.asked, found);
             lastLoaded = { ...failed, inspected: Promise.resolve(false) };
-            await invoke('mpv_load', { url: found });
+            await invoke('mpv_load', { url: found, userAgent: failed.userAgent });
             return true;
         })().catch(() => false);
         return failed.inspected;
     },
 
     async loadVideo(url: string, userAgent?: string) {
-        const problem = streamProblem(url);
+        // A Chromecast cannot be given ClearKey keys.
+        const problem = streamProblem(url) ?? (isCasting && parseStreamAddress(url).props.license_key ? 'drm' : null);
         if (problem) {
             return { success: false, error: i18n.t(problem === 'drm' ? 'player:protectedStream' : 'player:smoothStream') };
         }
@@ -476,10 +477,10 @@ export const Bridge = {
         try {
             activeSubtitleTrackId = null;
             lastLoaded = { asked: url, userAgent };
-            await invoke('mpv_load', { url: inspectedAddresses.get(url) ?? url });
+            await invoke('mpv_load', { url: inspectedAddresses.get(url) ?? url, userAgent });
             return { success: true };
         } catch (e: any) {
-            return { success: false, error: typeof e === 'string' ? e : translateNativeError(e.message) || i18n.t('player:unknownError') };
+            return { success: false, error: typeof e === 'string' ? translateNativeError(e) : translateNativeError(e.message) || i18n.t('player:unknownError') };
         }
     },
 

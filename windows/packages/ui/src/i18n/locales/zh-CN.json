@@ -3106,7 +3106,7 @@
     "unauthorizedAccess": "未授权访问",
     "sessionExpiredAdvice": "您的会话可能已过期或您的凭据无效。",
     "accessForbidden": "访问被拒绝",
-    "accessForbiddenAdvice": "您没有权限查看此内容。您的提供商可能正在阻止此流或您的 IP。",
+    "accessForbiddenAdvice": "服务器拒绝了此流。频道可能已加锁，或播放列表已过期。",
     "streamNotFound": "未找到流",
     "streamNotFoundAdvice": "请求的频道或视频不再可用。",
     "connectionError": "连接错误",
@@ -3224,7 +3224,9 @@
     "layout3x2Desc": "横向 3，纵向 2",
     "layout3x3": "9 个窗口",
     "layout3x3Desc": "横向 3，纵向 3",
-    "connectionLimit": "此播放列表允许的连接数：{{count}}。更多窗口可能无法打开。"
+    "connectionLimit": "此播放列表允许的连接数：{{count}}。更多窗口可能无法打开。",
+    "noKey": "密钥服务器未提供此流的密钥。更新播放列表可能有帮助。",
+    "lockedWidevine": "此频道已用 Widevine 加锁，无法在 Windows 上播放。"
   },
   "cast": {
     "disabledTitle": "Google Cast（已禁用）",
@@ -3949,7 +3951,7 @@
   "singleStream": {
     "url": "流地址",
     "hint": "可播放 HLS、DASH、TS、MP4、RTMP 和 RTSP 链接。流不会保存为播放列表。",
-    "keys": "ClearKey 密钥 (kid:key)",
+    "keys": "ClearKey (kid:key, URL)",
     "ownAgent": "自定义 User-Agent",
     "history": "历史记录",
     "saveHistory": "保存历史记录",
