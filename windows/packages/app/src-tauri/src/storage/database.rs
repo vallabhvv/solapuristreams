@@ -265,14 +265,20 @@ impl AppDatabase {
     /// checkpoint instead of failing.
     pub fn checkpoint(&self) -> Result<()> {
         let conn = self.get_conn()?;
+        // This runs while the window closes: with the usual 30 s it hangs when another connection still reads (first run).
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(1));
 
-        match conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        let result = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
             Ok((
                 row.get::<_, i64>(0)?, // busy: connections blocking the checkpoint
                 row.get::<_, i64>(1)?, // log:  total WAL frames
                 row.get::<_, i64>(2)?, // checkpointed: frames written back
             ))
-        }) {
+        });
+        // The connection goes back to the pool, which does not reset this.
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(30));
+
+        match result {
             Ok((busy, log, checkpointed)) => {
                 if busy > 0 {
                     warn!(
