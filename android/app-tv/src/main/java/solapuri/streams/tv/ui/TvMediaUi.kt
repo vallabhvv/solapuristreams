@@ -67,8 +67,8 @@ fun TvDownloadButton(job: MediaJob?, onDownload: () -> Unit, modifier: Modifier 
             colors = tvButtonColors(),
             border = tvButtonBorder(androidx.compose.foundation.shape.CircleShape),
             scale = tvButtonScale(),
-            modifier = modifier.widthIn(min = 132.dp),
-        ) { Text(if (job?.status == MediaStatus.FAILED) "Download again" else "Download") }
+            modifier = modifier,
+        ) { Text(if (job?.status == MediaStatus.FAILED) "Download again" else "Download", textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(min = 92.dp)) }
 
         // Running: the button pauses; paused: it continues from where it stopped.
         job.active || job.status == MediaStatus.PAUSED -> {

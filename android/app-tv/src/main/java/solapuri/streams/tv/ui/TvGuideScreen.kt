@@ -837,7 +837,7 @@ fun TvGuideScreen(
             onRename = if (options.bool(solapuri.streams.core.data.Opt.CHANNEL_NAMES_EDITOR)) ({ renameFor = channel }) else null,
             onReminder = { p ->
                 if (reminded) {
-                    scope.launch { graph.reminders.remove(channel.playlistId, channel.id, p.startMs) }
+                    graph.appScope.launch { graph.reminders.remove(channel.playlistId, channel.id, p.startMs) }
                     android.widget.Toast.makeText(context, "Reminder removed", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
                     reminderFor = channel to p
@@ -848,7 +848,7 @@ fun TvGuideScreen(
     reminderFor?.let { (channel, p) ->
         ReminderDialog(p, timeFormat, defaultMinutes = options.int(solapuri.streams.core.data.Opt.REMIND_BEFORE), anchor = menuAnchor[0], onDismiss = { reminderFor = null }) { minutes ->
             reminderFor = null
-            scope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, p.title, p.startMs, minutes) }
+            graph.appScope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, p.title, p.startMs, minutes) }
             val at = timeFormat.format(Date(p.startMs - minutes * 60_000L))
             android.widget.Toast.makeText(context, "Reminder set for $at", android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -868,7 +868,7 @@ fun TvGuideScreen(
             confirmButton = {
                 TextButton(onClick = {
                     renameFor = null
-                    scope.launch { graph.catalog.renameChannel(channel.playlistId, channel.id, name) }
+                    graph.appScope.launch { graph.catalog.renameChannel(channel.playlistId, channel.id, name) }
                 }) { androidx.compose.material3.Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renameFor = null }) { androidx.compose.material3.Text("Cancel") } },

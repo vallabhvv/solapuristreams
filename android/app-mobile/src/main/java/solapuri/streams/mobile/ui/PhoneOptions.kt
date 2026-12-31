@@ -39,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,7 +114,6 @@ internal fun VodOptionsSheet(
 ) {
     val context = LocalContext.current
     val graph = LocalAppGraph.current
-    val scope = rememberCoroutineScope()
     val media = graphViewModel(key = "media") { MediaViewModel(it) }
     val save = rememberSavePermissions()
     val favourites by remember(playlistId, kind) { graph.catalog.favoriteIds(playlistId, kind) }.collectAsStateWithLifecycle(emptySet())
@@ -130,11 +128,11 @@ internal fun VodOptionsSheet(
             title, if (movie) "Movie" else "Show",
             leading + listOfNotNull(
                 PhoneMenuItem(if (id in favourites) "Remove from favourites" else "Add to favourites", if (id in favourites) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
-                    scope.launch { graph.catalog.toggleFavorite(playlistId, kind, id) }
+                    graph.appScope.launch { graph.catalog.toggleFavorite(playlistId, kind, id) }
                     toast(if (id in favourites) "Removed from favourites" else "Added to favourites")
                 },
                 PhoneMenuItem(if (id in list) "Remove from My list" else "Add to My list", Icons.AutoMirrored.Filled.List) {
-                    scope.launch { graph.catalog.toggleList(playlistId, kind, id) }
+                    graph.appScope.launch { graph.catalog.toggleList(playlistId, kind, id) }
                     toast(if (id in list) "Removed from My list" else "Added to My list")
                 },
                 if (reminder != null) {
@@ -172,7 +170,7 @@ internal fun VodOptionsSheet(
                 val label = if (minutes < 60) "In $minutes minutes" else "In ${minutes / 60} hour" + if (minutes >= 120) "s" else ""
                 PhoneMenuItem(label, Icons.Filled.Notifications) {
                     val at = System.currentTimeMillis() + minutes * 60_000L
-                    scope.launch { graph.reminders.set(playlistId, "${kind.name}:$id", if (movie) "Movies" else "Shows", title, at, 0) }
+                    graph.appScope.launch { graph.reminders.set(playlistId, "${kind.name}:$id", if (movie) "Movies" else "Shows", title, at, 0) }
                     toast("Reminder set for ${android.text.format.DateFormat.getTimeFormat(context).format(Date(at))}")
                 }
             },
@@ -186,7 +184,6 @@ internal fun VodOptionsSheet(
 internal fun ChannelOptionsSheet(channel: Channel, onWatch: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val graph = LocalAppGraph.current
-    val scope = rememberCoroutineScope()
     val media = graphViewModel(key = "media") { MediaViewModel(it) }
     val save = rememberSavePermissions()
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
@@ -210,7 +207,7 @@ internal fun ChannelOptionsSheet(channel: Channel, onWatch: () -> Unit, onDismis
             "Remind me", "${r.title} · ${timeFormat.format(Date(r.startMs))}",
             listOf(0, 1, 2, 5, 10, 15, 30, 60).filter { it == 0 || r.startMs - it * 60_000L > now }.map { m ->
                 PhoneMenuItem(if (m == 0) "When it starts" else "$m min before", Icons.Filled.Notifications) {
-                    scope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, r.title, r.startMs, m) }
+                    graph.appScope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, r.title, r.startMs, m) }
                     Toast.makeText(context, "Reminder set for ${timeFormat.format(Date(r.startMs - m * 60_000L))}", Toast.LENGTH_SHORT).show()
                 }
             },
@@ -239,7 +236,7 @@ internal fun ChannelOptionsSheet(channel: Channel, onWatch: () -> Unit, onDismis
                 }
             }
             add(PhoneMenuItem(if (channel.id in favourites) "Remove from My list" else "Add to My list", if (channel.id in favourites) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
-                scope.launch { graph.catalog.toggleFavorite(channel.playlistId, ContentKind.LIVE, channel.id) }
+                graph.appScope.launch { graph.catalog.toggleFavorite(channel.playlistId, ContentKind.LIVE, channel.id) }
             })
         },
         onDismiss,

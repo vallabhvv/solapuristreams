@@ -178,6 +178,8 @@ fun TvRoot() {
         }
     }
     if (intro) {
+        // Back ends the animation like any other key: it closed the app.
+        androidx.activity.compose.BackHandler { solapuri.streams.feature.catalog.BrandIntro.skip() }
         solapuri.streams.feature.catalog.BrandIntro(
             logoRes = solapuri.streams.brand.Brand.logoRes,
             name = solapuri.streams.brand.Brand.DISPLAY_NAME,

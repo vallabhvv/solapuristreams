@@ -166,13 +166,6 @@ export function TmdbTab({
               </a>.
             </p>
 
-            <p className="section-description" style={{ marginBottom: '16px' }}>
-              {i18n.t('settings:tmdb.guideLink')}{' '}
-              <a href="https://duckkota.gitlab.io/guides/tmdb/" target="_blank" rel="noopener noreferrer" className="tmdb-link">
-                https://duckkota.gitlab.io/guides/tmdb/
-              </a>
-            </p>
-
             <div className="tmdb-form">
               <div className="form-group inline">
                 <label>{i18n.t('settings:tmdb.accessTokenLabel')}</label>

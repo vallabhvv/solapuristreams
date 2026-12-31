@@ -39,7 +39,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import solapuri.streams.core.data.media.MediaKind
 import solapuri.streams.core.designsystem.PosterHandoff
@@ -58,12 +58,12 @@ import solapuri.streams.feature.catalog.graphViewModel
 
 /** Full-screen backdrop, darkened from the left (text side) and the bottom. */
 @Composable
-private fun TvDetailsBackdrop(image: String?, title: String) {
+private fun TvDetailsBackdrop(image: String?, title: String, /* A list stands on the right side: a bright picture hid its texts. */ behindList: Boolean = false) {
     val extras = StreamsThemeExtras.current
     val decodeSize = remember { androidx.compose.ui.unit.IntSize(640, 360) }
     Box(Modifier.fillMaxSize()) {
         TvArtwork(image, title, Modifier.fillMaxSize(), backdrop = true, decodeSize = decodeSize)
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to extras.surfaces.background, 0.45f to extras.surfaces.background.copy(alpha = 0.88f), 1f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to extras.surfaces.background, 0.45f to extras.surfaces.background.copy(alpha = 0.88f), 1f to if (behindList) extras.surfaces.background.copy(alpha = 0.78f) else Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to extras.surfaces.background)))
     }
 }
@@ -163,7 +163,7 @@ fun TvMovieDetailsScreen(playlistId: Long, movieId: String) {
                     border = tvFocusBorder(),
                     modifier = Modifier.focusRequester(playFocus),
                 ) { PlayLabel(if (resume != null) "Resume ${PlayerActivity.formatTime(resume.positionMs)}" else "Play") }
-                OutlinedButton(onClick = vm::toggleFavorite) { Text(if (favorite) "♥  Favourite" else "♡  Add to favourites") }
+                Button(onClick = vm::toggleFavorite, colors = tvButtonColors(), border = tvButtonBorder(androidx.compose.foundation.shape.CircleShape), scale = tvButtonScale()) { Text(if (favorite) "♥  Favourite" else "♡  Add to favourites") }
                 TvDownloadButton(download, onDownload = { saveWithPermission { media.downloadMovie(playlistId, movieId) } })
             }
             if (resume != null) {
@@ -197,7 +197,7 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
     val waiting = state.refreshing && state.episodesInSeason.isEmpty()
 
     Box(Modifier.fillMaxSize()) {
-        TvDetailsBackdrop(state.extras?.backdrop ?: series?.cover, series?.name ?: "")
+        TvDetailsBackdrop(state.extras?.backdrop ?: series?.cover, series?.name ?: "", behindList = true)
         Row(Modifier.fillMaxSize().padding(start = 58.dp, top = 44.dp, end = 40.dp)) {
             Column(Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 TvTitleBlock(
@@ -217,13 +217,13 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
                             modifier = Modifier.focusRequester(playFocus),
                         ) { PlayLabel("${if (state.progress.isEmpty()) "Play" else "Continue"} S${next.season} E${next.number}") }
                     }
-                    OutlinedButton(onClick = vm::toggleFavorite) { Text(if (favorite) "♥  Favourite" else "♡  Add to favourites") }
+                    Button(onClick = vm::toggleFavorite, colors = tvButtonColors(), border = tvButtonBorder(androidx.compose.foundation.shape.CircleShape), scale = tvButtonScale()) { Text(if (favorite) "♥  Favourite" else "♡  Add to favourites") }
                 }
                 (state.extras?.plot ?: series?.plot)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.staggeredEnter(2)) }
                 if (waiting && (state.extras?.plot ?: series?.plot) == null) SkeletonLines(3, Modifier.fillMaxWidth(0.9f))
                 state.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
-                    OutlinedButton(onClick = vm::reload) { Text("Retry") }
+                    Button(onClick = vm::reload, colors = tvButtonColors(), border = tvButtonBorder(androidx.compose.foundation.shape.CircleShape), scale = tvButtonScale()) { Text("Retry") }
                 }
             }
             Spacer(Modifier.width(32.dp))
@@ -266,14 +266,14 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
                                 selected = isNext,
                                 onClick = { Playback.start(context, vm.playRequest(episode)) },
                                 modifier = Modifier.weight(1f),
-                                overlineContent = { Text("EPISODE ${episode.number}" + if (isNext) "  ·  UP NEXT" else "", color = if (isNext) extras.focusRing else extras.textMuted) },
+                                overlineContent = { Text("EPISODE ${episode.number}" + if (isNext) "  ·  NEXT" else "", color = LocalContentColor.current.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 headlineContent = { Text(episode.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = {
                                     val parts = listOfNotNull(
                                         Texts.duration(episode.durationSecs),
                                         p?.takeIf { it.durationMs > 0 }?.let { if (it.isFinished) "Watched" else "${(it.fraction * 100).toInt()}% watched" },
                                     )
-                                    if (parts.isNotEmpty()) Text(parts.joinToString(" · "), color = extras.textSecondary)
+                                    if (parts.isNotEmpty()) Text(parts.joinToString(" · "), color = LocalContentColor.current.copy(alpha = 0.7f))
                                 },
                                 leadingContent = {
                                     Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {

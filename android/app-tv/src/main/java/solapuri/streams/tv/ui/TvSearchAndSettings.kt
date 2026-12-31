@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.size
@@ -91,10 +92,14 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
     var channelMenu by remember { mutableStateOf<Pair<solapuri.streams.core.model.Channel, androidx.compose.ui.geometry.Rect?>?>(null) }
     // Opening Search highlights the search box (not the buttons below it).
     val boxFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val openedFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(320)
-        runCatching { boxFocus.requestFocus() }
-    }    // After choosing a history word (or the keyboard's Search key) the highlight goes to the first result.
+        // Back from a movie or show: the result it was opened from.
+        if (opened == null || !runCatching { openedFocus.requestFocus() }.getOrDefault(false)) runCatching { boxFocus.requestFocus() }
+    }
+    // After choosing a history word (or the keyboard's Search key) the highlight goes to the first result.
     var focusFirst by remember { mutableStateOf(false) }
     val firstResult = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(focusFirst, state.results, state.query) {
@@ -140,7 +145,7 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
         val boxShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
         Row(verticalAlignment = Alignment.CenterVertically) {
         if (voiceAvailable) {
-            androidx.tv.material3.IconButton(onClick = { runCatching { voice.launch(voiceIntent) } }, modifier = Modifier.padding(end = 10.dp)) {
+            androidx.tv.material3.IconButton(onClick = { runCatching { voice.launch(voiceIntent) } }, colors = androidx.tv.material3.IconButtonDefaults.colors(focusedContainerColor = TvFocusFill, focusedContentColor = TvFocusText), modifier = Modifier.padding(end = 10.dp)) {
                 androidx.tv.material3.Icon(solapuri.streams.core.designsystem.StreamsLineIcons.Mic, contentDescription = "Voice search", modifier = Modifier.size(22.dp))
             }
         }
@@ -176,7 +181,14 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                 // Recent searches, like a set-top box: OK searches again.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Search history", style = MaterialTheme.typography.labelLarge, color = extras.textMuted, modifier = Modifier.weight(1f))
-                    androidx.tv.material3.Button(onClick = vm::clearHistory, colors = tvButtonColors(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("Clear") }
+                    // One wrong key must not wipe the history: the second press clears it.
+                    var sure by remember { mutableStateOf(false) }
+                    androidx.tv.material3.Button(
+                        onClick = { if (sure) vm.clearHistory() else sure = true },
+                        colors = tvButtonColors(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        modifier = Modifier.onFocusChanged { if (!it.isFocused) sure = false },
+                    ) { Text(if (sure) "Press again to clear" else "Clear") }
                 }
                 Spacer(Modifier.height(8.dp))
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), modifier = Modifier.fillMaxWidth(0.6f)) {
@@ -202,9 +214,9 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                 val moviePlaylists = all.filter { it.second.movies.isNotEmpty() }
                 val seriesPlaylists = all.filter { it.second.series.isNotEmpty() }
                 val channelPlaylists = all.filter { it.second.channels.isNotEmpty() }
-                var moviePick by remember(state.query) { mutableStateOf<Long?>(null) }
-                var seriesPick by remember(state.query) { mutableStateOf<Long?>(null) }
-                var channelPick by remember(state.query) { mutableStateOf<Long?>(null) }
+                var moviePick by rememberSaveable(state.query) { mutableStateOf<Long?>(null) }
+                var seriesPick by rememberSaveable(state.query) { mutableStateOf<Long?>(null) }
+                var channelPick by rememberSaveable(state.query) { mutableStateOf<Long?>(null) }
                 val movies = (moviePlaylists.firstOrNull { it.first.id == moviePick } ?: moviePlaylists.firstOrNull())?.second?.movies.orEmpty()
                 val series = (seriesPlaylists.firstOrNull { it.first.id == seriesPick } ?: seriesPlaylists.firstOrNull())?.second?.series.orEmpty()
                 val channels = (channelPlaylists.firstOrNull { it.first.id == channelPick } ?: channelPlaylists.firstOrNull())?.second?.channels.orEmpty()
@@ -219,9 +231,9 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                                     val first = m.id == movies.first().id
                                     TvPosterCard(
                                         m.name, m.poster, Texts.rating(m.rating), false,
-                                        onClick = { saveSearch(); onOpenMovie(m) },
+                                        onClick = { saveSearch(); opened = "m${m.playlistId}/${m.id}"; onOpenMovie(m) },
                                         onLongClick = { movieMenu = m to coords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
-                                        modifier = Modifier.width(96.dp).onGloballyPositioned { coords[0] = it }.then(if (first) Modifier.focusRequester(firstResult) else Modifier),
+                                        modifier = Modifier.width(96.dp).then(if (opened == "m${m.playlistId}/${m.id}") Modifier.focusRequester(openedFocus) else Modifier).onGloballyPositioned { coords[0] = it }.then(if (first) Modifier.focusRequester(firstResult) else Modifier),
                                     )
                                 }
                             }
@@ -236,9 +248,9 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                                     val first = movies.isEmpty() && s.id == series.first().id
                                     TvPosterCard(
                                         s.name, s.cover, s.genre, false,
-                                        onClick = { saveSearch(); onOpenSeries(s) },
+                                        onClick = { saveSearch(); opened = "s${s.playlistId}/${s.id}"; onOpenSeries(s) },
                                         onLongClick = { seriesMenu = s to coords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
-                                        modifier = Modifier.width(96.dp).onGloballyPositioned { coords[0] = it }.then(if (first) Modifier.focusRequester(firstResult) else Modifier),
+                                        modifier = Modifier.width(96.dp).then(if (opened == "s${s.playlistId}/${s.id}") Modifier.focusRequester(openedFocus) else Modifier).onGloballyPositioned { coords[0] = it }.then(if (first) Modifier.focusRequester(firstResult) else Modifier),
                                     )
                                 }
                             }
@@ -292,7 +304,6 @@ internal fun ChannelOptionsMenu(channel: solapuri.streams.core.model.Channel, an
     val graph = solapuri.streams.feature.catalog.LocalAppGraph.current
     val media = solapuri.streams.feature.catalog.graphViewModel(key = "media") { solapuri.streams.feature.catalog.MediaViewModel(it) }
     val saveWithPermission = rememberTvSavePermissions()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
     val favourites by remember(channel.playlistId) { graph.catalog.favoriteIds(channel.playlistId, solapuri.streams.core.model.ContentKind.LIVE) }.collectAsStateWithLifecycle(emptySet())
     var programmes by remember { mutableStateOf<List<solapuri.streams.core.model.Programme>>(emptyList()) }
@@ -314,7 +325,7 @@ internal fun ChannelOptionsMenu(channel: solapuri.streams.core.model.Channel, an
             subtitle = "${r.title} · ${timeFormat.format(java.util.Date(r.startMs))}",
             items = listOf(0, 1, 2, 5, 10, 15, 30, 60).filter { it == 0 || r.startMs - it * 60_000L > now }.map { m ->
                 TvMenuItem(if (m == 0) "When it starts" else "$m min before", androidx.compose.material.icons.Icons.Filled.Notifications) {
-                    scope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, r.title, r.startMs, m) }
+                    graph.appScope.launch { graph.reminders.set(channel.playlistId, channel.id, channel.name, r.title, r.startMs, m) }
                     Toast.makeText(context, "Reminder set for ${timeFormat.format(java.util.Date(r.startMs - m * 60_000L))}", Toast.LENGTH_SHORT).show()
                 }
             },
@@ -334,7 +345,7 @@ internal fun ChannelOptionsMenu(channel: solapuri.streams.core.model.Channel, an
             })
             if (next != null) add(TvMenuItem("Set reminder · ${timeFormat.format(java.util.Date(next.startMs))} ${next.title}", androidx.compose.material.icons.Icons.Filled.Notifications, keepOpen = true) { remindFor = next })
             add(TvMenuItem(if (channel.id in favourites) "Remove from My list" else "Add to My list", if (channel.id in favourites) androidx.compose.material.icons.Icons.Filled.Favorite else androidx.compose.material.icons.Icons.Filled.FavoriteBorder) {
-                scope.launch { graph.catalog.toggleFavorite(channel.playlistId, solapuri.streams.core.model.ContentKind.LIVE, channel.id) }
+                graph.appScope.launch { graph.catalog.toggleFavorite(channel.playlistId, solapuri.streams.core.model.ContentKind.LIVE, channel.id) }
             })
         },
         anchor = anchor,

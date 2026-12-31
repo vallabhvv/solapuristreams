@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -64,10 +65,14 @@ fun TvMyListScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
     var movieMenu by remember { mutableStateOf<Pair<Movie, Rect?>?>(null) }
     var seriesMenu by remember { mutableStateOf<Pair<Series, Rect?>?>(null) }
     val first = remember { FocusRequester() }
-    LaunchedEffect(state.loading, state.isEmpty) {
+    // Back from a movie or show: the poster it was opened from.
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val openedFocus = remember { FocusRequester() }
+    // Also after an item is taken off the list: the highlight stays on the page.
+    LaunchedEffect(state.loading, state.channels.size, state.movies.size, state.series.size) {
         if (!state.loading && !state.isEmpty) {
             delay(250)
-            runCatching { first.requestFocus() }
+            if (opened == null || !runCatching { openedFocus.requestFocus() }.getOrDefault(false)) runCatching { first.requestFocus() }
         }
     }
 
@@ -110,9 +115,10 @@ fun TvMyListScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                                 val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
                                 TvPosterCard(
                                     m.name, m.poster, Texts.rating(m.rating), false,
-                                    onClick = { onOpenMovie(m) },
+                                    onClick = { opened = "m" + m.id; onOpenMovie(m) },
                                     onLongClick = { movieMenu = m to coords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
                                     modifier = Modifier.width(96.dp).onGloballyPositioned { coords[0] = it }
+                                        .then(if (opened == "m" + m.id) Modifier.focusRequester(openedFocus) else Modifier)
                                         .then(if (state.channels.isEmpty() && m.id == state.movies.first().id) Modifier.focusRequester(first) else Modifier),
                                 )
                             }
@@ -127,9 +133,10 @@ fun TvMyListScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                                 val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
                                 TvPosterCard(
                                     s.name, s.cover, s.genre, false,
-                                    onClick = { onOpenSeries(s) },
+                                    onClick = { opened = "s" + s.id; onOpenSeries(s) },
                                     onLongClick = { seriesMenu = s to coords[0]?.takeIf { it.isAttached }?.boundsInWindow() },
                                     modifier = Modifier.width(96.dp).onGloballyPositioned { coords[0] = it }
+                                        .then(if (opened == "s" + s.id) Modifier.focusRequester(openedFocus) else Modifier)
                                         .then(if (state.channels.isEmpty() && state.movies.isEmpty() && s.id == state.series.first().id) Modifier.focusRequester(first) else Modifier),
                                 )
                             }

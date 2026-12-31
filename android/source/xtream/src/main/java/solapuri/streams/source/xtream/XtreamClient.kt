@@ -218,7 +218,7 @@ class XtreamClient(private val http: OkHttpClient) {
         val response = try {
             http.newCall(Request.Builder().url(url).get().build()).execute()
         } catch (e: IOException) {
-            throw XtreamException(XtreamException.Reason.NETWORK, "Cannot reach the server (${e.javaClass.simpleName}).", e)
+            throw XtreamException(XtreamException.Reason.NETWORK, "Cannot reach the server.", e)
         }
         if (!response.isSuccessful) {
             val code = response.code

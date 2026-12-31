@@ -310,6 +310,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                     noSignalJob?.cancel()
                     if (current?.isLive != true) {
                         player?.playWhenReady = false
+                        afterEnd()
                     }
                 }
                 else -> Unit
@@ -344,6 +345,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                     lifecycleScope.launch { runCatching { graph.playback.saveProgress(item, dur, dur) } }
                     p.playWhenReady = false
                     p.stop()
+                    afterEnd()
                     return
                 }
             }
@@ -506,7 +508,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             ui.durationMs = timeline
             ui.bufferedMs = (catchupOffsetMs + p.bufferedPosition.coerceAtLeast(0)).coerceAtMost(timeline)
         } else {
-            ui.positionMs = p.currentPosition.coerceAtLeast(0)
+            ui.positionMs = pendingSeekMs ?: p.currentPosition.coerceAtLeast(0)
             ui.durationMs = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
             ui.bufferedMs = p.bufferedPosition.coerceAtLeast(0)
         }
@@ -1005,9 +1007,10 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     override fun togglePlay() {
         val p = player ?: return
         if (p.isPlaying) p.pause() else {
-            if (p.playbackState == Player.STATE_ENDED) {
+            if (ui.ended && current?.isLive != true) {
                 ui.ended = false
                 p.seekTo(0)
+                if (p.playbackState == Player.STATE_IDLE) p.prepare() // it had stopped on a damaged end
             }
             p.play()
         }
@@ -1021,8 +1024,23 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             return
         }
         val duration = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        // Quick or held presses add up and seek once. Each step starts from the time on screen.
+        val target = ((pendingSeekMs ?: p.currentPosition) + deltaMs).coerceIn(0, duration)
+        pendingSeekMs = target
+        ui.positionMs = target
         ui.ended = false
-        p.seekTo((p.currentPosition + deltaMs).coerceIn(0, duration))
+        seekJob?.cancel()
+        seekJob = lifecycleScope.launch {
+            delay(SEEK_SETTLE_MS)
+            // The nearest keyframe can be on the wrong side of a small step (back went forward): only one close by counts.
+            seekWith(androidx.media3.exoplayer.SeekParameters(0, kotlin.math.abs(deltaMs) * 1_000 / 4), target)
+        }
+    }
+
+    private fun seekWith(how: androidx.media3.exoplayer.SeekParameters, positionMs: Long) {
+        pendingSeekMs = null
+        engine?.setSeekParameters(how)
+        player?.seekTo(positionMs)
         refreshProgress()
     }
 
@@ -1032,8 +1050,8 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
             return
         }
         ui.ended = false
-        player?.seekTo(positionMs.coerceAtLeast(0))
-        refreshProgress()
+        seekJob?.cancel()
+        seekWith(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC, positionMs.coerceAtLeast(0))
     }
 
     override fun playChannel(channel: Channel) {
@@ -1071,6 +1089,12 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         return volumeFraction
     }
 
+    /** A movie, episode or programme is over: the next episode (Settings › Other › Movies and shows), else the controls. */
+    private fun afterEnd() {
+        if (upNext.isNotEmpty() && graph.options.options.value.bool(Opt.AUTOPLAY_NEXT)) nextEpisode()
+        else if (!isInPictureInPictureMode && !ui.locked && !ui.settingsOpen) ui.show(Overlay.INFO)
+    }
+
     override fun nextEpisode() {
         upNext.removeFirstOrNull()?.let { play(it.request) }
     }
@@ -1078,8 +1102,9 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
     override fun toggleFavourite() {
         val request = current?.request ?: return
         lifecycleScope.launch {
+            val adding = !ui.favourite // asked before: the new state arrives a moment after the change
             graph.catalog.toggleFavorite(request.playlistId, request.kind.favouriteKind(), request.itemId)
-            ui.pill = if (ui.favourite) "Added to favourites" else "Removed from favourites"
+            ui.pill = if (adding) "Added to favourites" else "Removed from favourites"
         }
     }
 
@@ -1556,10 +1581,6 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
                 remoteSeekFeedback((if (delta > 0) "+" else "−") + "${kotlin.math.abs(delta) / 1000} s")
                 return true
             }
-            if (key == RemoteKey.OK && event.repeatCount == 0 && !overlayOpen) {
-                ui.show(Overlay.INFO)
-                return true
-            }
         }
         // Settings › Remote control › Player: each key's short and long press.
         val long = RemoteMap.player(o, key, true, isTv)
@@ -1569,7 +1590,9 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
         }
         val used = keyPress.handle(event, hasLong = long != PlayerKeyAction.NONE) { isLong ->
             if (isLong && key == RemoteKey.OK) okHeld = true
-            perform(if (isLong) long else RemoteMap.player(o, key, false, isTv), item)
+            // Movies: OK shows the controls, when it is let go (held, it opens the options without them).
+            val short = if (key == RemoteKey.OK && item?.isLive == false) PlayerKeyAction.INFO else RemoteMap.player(o, key, false, isTv)
+            perform(if (isLong) long else short, item)
         }
         return used || super.dispatchKeyEvent(event)
     }
@@ -1972,6 +1995,7 @@ class PlayerActivity : FragmentActivity(), PlayerActions {
 
         /** Catch-up: seek presses closer together than this add up into one seek. */
         private const val CATCHUP_SEEK_SETTLE_MS = 450L
+        private const val SEEK_SETTLE_MS = 250L
         private const val ZAP_SETTLE_MS = 250L
         private const val NO_SIGNAL_MS = 15_000L
         private const val NO_START_MS = 20_000L

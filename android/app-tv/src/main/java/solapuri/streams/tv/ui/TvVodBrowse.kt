@@ -206,7 +206,6 @@ internal fun VodOptionsMenu(
     val context = androidx.compose.ui.platform.LocalContext.current
     // The item's own playlist (search and All favourites show items of every playlist).
     val graph = LocalAppGraph.current
-    val scope = rememberCoroutineScope()
     val favourites by remember(playlistId, kind) { graph.catalog.favoriteIds(playlistId, kind) }.collectAsStateWithLifecycle(emptySet())
     val list by remember(playlistId, kind) { graph.catalog.listIds(playlistId, kind) }.collectAsStateWithLifecycle(emptySet())
     val media = solapuri.streams.feature.catalog.graphViewModel(key = "media") { solapuri.streams.feature.catalog.MediaViewModel(it) }
@@ -221,11 +220,11 @@ internal fun VodOptionsMenu(
             onDismiss = onDismiss,
             items = listOfNotNull(
                 TvMenuItem(if (id in favourites) "Remove from favourites" else "Add to favourites", if (id in favourites) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) {
-                    scope.launch { graph.catalog.toggleFavorite(playlistId, kind, id) }
+                    graph.appScope.launch { graph.catalog.toggleFavorite(playlistId, kind, id) }
                     toast(if (id in favourites) "Removed from favourites" else "Added to favourites")
                 },
                 TvMenuItem(if (id in list) "Remove from My list" else "Add to My list", Icons.AutoMirrored.Filled.List) {
-                    scope.launch { graph.catalog.toggleList(playlistId, kind, id) }
+                    graph.appScope.launch { graph.catalog.toggleList(playlistId, kind, id) }
                     toast(if (id in list) "Removed from My list" else "Added to My list")
                 },
                 TvMenuItem("Set reminder", Icons.Filled.Notifications, keepOpen = true) { remind = true },
@@ -252,7 +251,7 @@ internal fun VodOptionsMenu(
             items = listOf(15, 30, 60, 120, 180, 360).map { minutes ->
                 val label = if (minutes < 60) "In $minutes minutes" else "In ${minutes / 60} hour" + if (minutes >= 120) "s" else ""
                 TvMenuItem(label, Icons.Filled.Notifications) {
-                    scope.launch { graph.reminders.set(playlistId, "${kind.name}:$id", if (kind == solapuri.streams.core.model.ContentKind.MOVIE) "Movies" else "Shows", title, System.currentTimeMillis() + minutes * 60_000L, 0) }
+                    graph.appScope.launch { graph.reminders.set(playlistId, "${kind.name}:$id", if (kind == solapuri.streams.core.model.ContentKind.MOVIE) "Movies" else "Shows", title, System.currentTimeMillis() + minutes * 60_000L, 0) }
                     val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(System.currentTimeMillis() + minutes * 60_000L))
                     toast("Reminder set for $at")
                 }
@@ -286,12 +285,17 @@ private fun <T : Any> TvVodBrowse(
     val rowFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val groupJob = remember { arrayOfNulls<Job>(1) }
-    val position = remember { mutableIntStateOf(0) }
+    val position = rememberSaveable(selected, saver = androidx.compose.runtime.saveable.Saver({ it.intValue }, { mutableIntStateOf(it) })) { mutableIntStateOf(0) }
+    // The poster that takes the highlight when the posters are entered: the one it left.
+    var entry by remember(selected) { mutableIntStateOf(position.intValue) }
+    var total by remember(selected) { mutableIntStateOf(0) }
+    LaunchedEffect(selected, paged.itemCount) { total = vm.total() }
+    val toGroups = { entry = position.intValue; entered = false }
     val tileDecodeSize = posterDecodeSize()
     val extras = StreamsThemeExtras.current
 
     // One row above and below stays composed, so a row does not have to be built in the middle of the scroll to it.
-    val gridState = remember(selected) { LazyGridState(cacheWindow = LazyLayoutCacheWindow(ahead = 170.dp, behind = 170.dp)) }
+    val gridState = rememberSaveable(selected, saver = GridPlace) { posterGrid(0, 0) }
     // Laying out the plot and a new backdrop while the posters scroll made slow TV sticks stutter.
     val shown = remember { mutableStateOf(info.value) }
     LaunchedEffect(info, gridState) {
@@ -305,7 +309,7 @@ private fun <T : Any> TvVodBrowse(
     }
     val badges = rememberTextMeasurer(cacheSize = 64)
 
-    androidx.activity.compose.BackHandler(enabled = entered) { entered = false }
+    androidx.activity.compose.BackHandler(enabled = entered) { toGroups() }
     // The groups stay, and keep the focus, until the posters can take it: a group chosen a moment ago still shows the
     // ones of the group before, and the focus went with them (to the menu).
     var inPosters by remember { mutableStateOf(entered) }
@@ -325,6 +329,21 @@ private fun <T : Any> TvVodBrowse(
             ready = now
         }
         entered = false // nothing in this group: still in the list
+    }
+
+    // A title taken off the list (Continue watching, Favourites) had the highlight: the next one gets it, not the menu.
+    val inGrid = remember { booleanArrayOf(false) }
+    val counted = remember(selected) { intArrayOf(0) }
+    LaunchedEffect(selected, paged.itemCount) {
+        val fewer = paged.itemCount < counted[0]
+        counted[0] = paged.itemCount
+        if (!fewer || !entered || !inPosters) return@LaunchedEffect
+        delay(120)
+        if (inGrid[0]) return@LaunchedEffect
+        if (paged.itemCount == 0) { toGroups(); return@LaunchedEffect }
+        entry = position.intValue.coerceAtMost(paged.itemCount - 1)
+        delay(60)
+        runCatching { rowFocus.requestFocus() }
     }
 
     Row(Modifier.fillMaxSize()) {
@@ -352,10 +371,12 @@ private fun <T : Any> TvVodBrowse(
             // Details of the focused title on top; below it a grid of posters scrolling vertically.
             val detailsHeight = maxHeight * 0.36f
             Column(Modifier.fillMaxSize()) {
-                VodDetails(shown, Modifier.fillMaxWidth().height(detailsHeight).graphicsLayer())
+                // An empty group has no title to describe (the last one of the group before stayed).
+                val nothing = remember { mutableStateOf<VodInfo?>(null) }
+                VodDetails(if (paged.itemCount == 0 && paged.loadState.refresh is LoadState.NotLoading) nothing else shown, Modifier.fillMaxWidth().height(detailsHeight).graphicsLayer())
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 6.dp)) {
                     Text(if (selected == solapuri.streams.core.model.CategoryIds.ALL_FAVORITES) "All favourites" else categories.firstOrNull { it.id == selected }?.name ?: "", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
-                    if (paged.itemCount > 0) PositionBadge(position, paged.itemCount)
+                    if (paged.itemCount > 0) PositionBadge(position, maxOf(total, paged.itemCount))
                 }
                 when {
                     locked -> TvLocked(onUnlock = { askPin = true })
@@ -365,7 +386,17 @@ private fun <T : Any> TvVodBrowse(
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(96.dp),
                             state = gridState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize()
+                                // From a playlist's name Right gets here without opening a group.
+                                .onFocusChanged { inGrid[0] = it.hasFocus; if (it.hasFocus) entered = true }
+                                // Menu, groups, posters: Left on the first poster of a row goes one step back, to the groups.
+                                .onKeyEvent { e ->
+                                    val k = e.nativeKeyEvent
+                                    val first = k.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && k.action == KeyEvent.ACTION_DOWN &&
+                                        gridState.layoutInfo.visibleItemsInfo.any { it.index == position.intValue && it.column == 0 }
+                                    if (first && k.repeatCount == 0) toGroups()
+                                    first
+                                },
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(start = 16.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
@@ -376,7 +407,7 @@ private fun <T : Any> TvVodBrowse(
                                 contentType = { "poster" },
                             ) { index ->
                                 val focus = Modifier
-                                    .then(if (index == 0) Modifier.focusRequester(rowFocus) else Modifier)
+                                    .then(if (index == entry) Modifier.focusRequester(rowFocus) else Modifier)
                                     .onFocusChanged { if (it.isFocused) position.intValue = index }
                                 tile(index, focus, tileDecodeSize, badges)
                             }
@@ -388,6 +419,15 @@ private fun <T : Any> TvVodBrowse(
     }
     if (askPin) PinDialog(title = "Parental control", onDismiss = { askPin = false }, onSubmit = { vm.unlock(it) })
 }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun posterGrid(index: Int, offset: Int) = LazyGridState(LazyLayoutCacheWindow(ahead = 170.dp, behind = 170.dp), index, offset)
+
+/** Keeps the place in the posters while a movie or show is open. */
+private val GridPlace = androidx.compose.runtime.saveable.listSaver<LazyGridState, Int>(
+    save = { listOf(it.firstVisibleItemIndex, it.firstVisibleItemScrollOffset) },
+    restore = { posterGrid(it[0], it[1]) },
+)
 
 @Composable
 private fun PositionBadge(position: androidx.compose.runtime.State<Int>, total: Int) {

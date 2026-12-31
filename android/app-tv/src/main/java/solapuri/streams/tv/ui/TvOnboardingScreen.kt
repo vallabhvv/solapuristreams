@@ -56,7 +56,6 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import solapuri.streams.brand.Brand
 import solapuri.streams.core.designsystem.StreamsThemeExtras
@@ -200,7 +199,7 @@ fun TvOnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> U
                     Button(onClick = vm::submit, enabled = s.canSubmit, colors = tvButtonColors()) {
                         Text(if (s.busy) "Checking…" else "Add playlist")
                     }
-                    if (onCancel != null) OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                    if (onCancel != null) Button(onClick = onCancel, colors = tvButtonColors()) { Text("Cancel") }
                 }
             }
             if (Brand.WEBSITE.isNotEmpty()) {

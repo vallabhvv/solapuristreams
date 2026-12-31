@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.scrollBy
@@ -69,6 +70,7 @@ import solapuri.streams.feature.catalog.SetHeader
 import solapuri.streams.feature.catalog.SetInfo
 import solapuri.streams.feature.catalog.SetLink
 import solapuri.streams.feature.catalog.SetMove
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import solapuri.streams.feature.catalog.SetText
 import solapuri.streams.feature.catalog.SetToggle
@@ -171,7 +173,7 @@ fun TvSettingsPanel(onAddPlaylist: () -> Unit, onClose: () -> Unit) {
     // Settings locked by the parental PIN (Settings › Parental controls › Require PIN to open Settings).
     val locked = inputs.options.requirePinForSettings && inputs.pinSet && !inputs.unlocked
 
-    androidx.activity.compose.BackHandler {
+    val back: () -> Unit = {
         when {
             moving != null -> moving = null
             choice != null -> choice = null
@@ -179,13 +181,29 @@ fun TvSettingsPanel(onAddPlaylist: () -> Unit, onClose: () -> Unit) {
             else -> onClose()
         }
     }
+    androidx.activity.compose.BackHandler(onBack = back)
+    // The row each page was left from: going back highlights it again.
+    val leftAt = remember { HashMap<String, String>() }
+    // The row that takes the highlight: the choice in use, the row left from, or the first one that can (a page may start
+    // with a switch that is off limits, like "Enable playlist" for the playlist in use).
+    val startRow = choice?.let { c -> c.options.indexOfFirst { it.first == c.selected }.coerceAtLeast(0) }
+        ?: page.items.indexOfFirst { it.id == leftAt[page.id] && it.takesFocus }.takeIf { it >= 0 }
+        ?: page.items.indexOfFirst { it.takesFocus }.coerceAtLeast(0)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(stack.size, stack.last(), choice?.id, locked) {
-        // Every page opens at its top, so the row that takes the highlight is on screen (otherwise the highlight
-        // could fall through to the guide behind Settings).
-        listState.scrollToItem(0)
+        // The row that takes the highlight has to be on screen (otherwise the highlight could fall through to the guide
+        // behind Settings).
+        listState.scrollToItem(if (locked || startRow < 6) 0 else startRow - 3)
         delay(60)
         runCatching { firstFocus.requestFocus() }
+    }
+    // The page behind can take the highlight while it is being built (back from Add playlist): the panel takes it back.
+    val inPanel = remember { booleanArrayOf(false) }
+    LaunchedEffect(Unit) {
+        repeat(8) {
+            delay(150)
+            if (!inPanel[0]) runCatching { firstFocus.requestFocus() }
+        }
     }
     // Reorder groups: the list follows the group being moved, keeping two rows above and below it in view. One loop for the
     // whole move, closing part of the distance in every frame: a held key glides (an animation per step kept restarting).
@@ -230,6 +248,14 @@ fun TvSettingsPanel(onAddPlaylist: () -> Unit, onClose: () -> Unit) {
                 // The D-pad stays inside the panel (the guide behind it is not focusable while Settings is open).
                 .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
+                .onFocusChanged { inPanel[0] = it.hasFocus }
+                // Left goes one step back, like everywhere (a group being moved uses the key itself).
+                .onKeyEvent { e ->
+                    val k = e.nativeKeyEvent
+                    val left = k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT && k.action == android.view.KeyEvent.ACTION_DOWN
+                    if (left && k.repeatCount == 0) back()
+                    left
+                }
                 // Slides in from the right when Settings opens.
                 .enterAnimation(Unit, fromX = 80.dp, durationMs = 220),
         ) {
@@ -257,7 +283,7 @@ fun TvSettingsPanel(onAddPlaylist: () -> Unit, onClose: () -> Unit) {
                     }
                     c != null -> {
                         itemsIndexed(c.options, key = { _, o -> o.first }) { index, (value, label) ->
-                            SettingRow(label, null, if (index == 0) Modifier.focusRequester(firstFocus) else Modifier, trailing = { Radio(value == c.selected) }) {
+                            SettingRow(label, null, if (index == startRow) Modifier.focusRequester(firstFocus) else Modifier, trailing = { Radio(value == c.selected) }) {
                                 c.onPick(value)
                                 choice = null
                             }
@@ -265,15 +291,13 @@ fun TvSettingsPanel(onAddPlaylist: () -> Unit, onClose: () -> Unit) {
                         c.note?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = extras.textMuted, modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)) } }
                     }
                     else -> itemsIndexed(page.items, key = { _, it -> page.id + it.id }) { index, item ->
-                        // The first row that can take the highlight (a page may start with a switch that is off limits,
-                        // like "Enable playlist" for the playlist in use).
-                        val focus = if (index == page.items.indexOfFirst { it.takesFocus }) Modifier.focusRequester(firstFocus) else Modifier
+                        val focus = if (index == startRow) Modifier.focusRequester(firstFocus) else Modifier
                         // Reorder groups: the other rows slide aside as a group moves.
                         val slide = if (item is SetMove) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier
                         SettingItemRow(item, slide.then(focus).then(if (item.id == moving) Modifier.focusRequester(movingFocus) else Modifier), moving, onMoving = { moving = it }, onMoved = {
                             // The list would otherwise follow its first row, which may be the one that moved.
                             listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-                        }, rowCount = page.items.size, onOpen = { stack.add(it) }, onChoice = { choice = it }, onEdit = { editing = it }, onConfirm = { confirming = it })
+                        }, rowCount = page.items.size, onOpen = { leftAt[page.id] = item.id; leftAt.remove(it); stack.add(it) }, onChoice = { leftAt[page.id] = item.id; choice = it }, onEdit = { editing = it }, onConfirm = { confirming = it })
                     }
                 }
             }

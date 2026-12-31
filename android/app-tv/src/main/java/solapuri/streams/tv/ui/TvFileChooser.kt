@@ -147,7 +147,7 @@ fun TvFileChooser(onPicked: (Uri, String) -> Unit, onDismiss: () -> Unit) {
                                 }
                             },
                             headlineContent = { Text("System file picker") },
-                            supportingContent = { Text("Cloud drives and other apps, if the device has a picker", color = extras.textSecondary) },
+                            supportingContent = { Text("Cloud drives and other apps, if the device has a picker", color = androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.7f)) },
                             colors = tvListColors(),
                         )
                     }
@@ -175,7 +175,7 @@ fun TvFileChooser(onPicked: (Uri, String) -> Unit, onDismiss: () -> Unit) {
                                 selected = false,
                                 onClick = { if (f.isDirectory) open(f) else onPicked(Uri.fromFile(f), f.name) },
                                 headlineContent = { Text(if (f.isDirectory) "📁  ${f.name}" else f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = if (f.isDirectory) null else ({ Text(sizeText(f.length()), color = extras.textSecondary) }),
+                                supportingContent = if (f.isDirectory) null else ({ Text(sizeText(f.length()), color = androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.7f)) }),
                                 colors = tvListColors(),
                                 modifier = if (f == list.first()) Modifier.focusRequester(first) else Modifier,
                             )

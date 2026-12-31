@@ -355,8 +355,9 @@ private fun quietWhileCard(state: PlayerUiState): androidx.compose.runtime.State
 @Composable
 internal fun PlayerOverlay(state: PlayerUiState, actions: PlayerActions, castButton: View?) {
     // Auto-hide: the info overlay after 5 s, the options bar after 8 s without interaction (not while a sheet is open).
-    LaunchedEffect(state.overlay, state.touch, state.sheet) {
+    LaunchedEffect(state.overlay, state.touch, state.sheet, state.ended) {
         if (state.sheet != null || state.overlay == Overlay.NONE) return@LaunchedEffect
+        if (state.ended && !state.isLive) return@LaunchedEffect // a finished film is only a black picture
         delay(if (state.overlay == Overlay.OPTIONS) 8_000 else state.panelsTimeoutSec.coerceAtLeast(1) * 1_000L)
         if (state.sheet == null) state.overlay = Overlay.NONE
     }
@@ -1991,6 +1992,7 @@ private fun ListMenuPane(state: PlayerUiState, actions: PlayerActions, focus: Fo
         Triple(PlayerHooks.Destination.DOWNLOADS, "Recordings", solapuri.streams.core.designsystem.StreamsLineIcons.Download),
         Triple(PlayerHooks.Destination.MYLIST, "My list", solapuri.streams.core.designsystem.StreamsLineIcons.Heart),
         Triple(PlayerHooks.Destination.STREAM, "Single stream", solapuri.streams.core.designsystem.StreamsLineIcons.Link),
+        Triple(PlayerHooks.Destination.MULTIVIEW, "Multiview", solapuri.streams.core.designsystem.StreamsLineIcons.Grid),
         Triple(PlayerHooks.Destination.SETTINGS, "Settings", solapuri.streams.core.designsystem.StreamsLineIcons.Settings),
     )
     Column(Modifier.fillMaxHeight().width(MENU_PANE_WIDTH).padding(top = 28.dp)) {
@@ -1998,7 +2000,7 @@ private fun ListMenuPane(state: PlayerUiState, actions: PlayerActions, focus: Fo
         Spacer(Modifier.height(12.dp))
         items.forEachIndexed { index, (destination, label, icon) ->
             Focusable(
-                onClick = { state.touch++; actions.openSection(destination) },
+                onClick = { state.touch++; if (destination == PlayerHooks.Destination.MULTIVIEW) actions.openMultiview() else actions.openSection(destination) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 1.dp)
                     // The remote starts on TV guide (Search is above it, as in the main menu).
                     .then(if (destination == PlayerHooks.Destination.GUIDE) Modifier.focusRequester(focus) else Modifier)

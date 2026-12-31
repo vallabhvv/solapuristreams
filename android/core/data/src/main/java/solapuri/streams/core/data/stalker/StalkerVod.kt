@@ -179,6 +179,13 @@ class StalkerVod(
         }
     }
 
+    /** The size the portal gives a group that is not read to its end yet (a mixed group: its share of this kind), else 0. */
+    fun groupSize(playlistId: Long, kind: ContentKind, categoryId: String): Int {
+        val c = cursors["$playlistId/$kind/$categoryId"]?.takeIf { !it.done && it.total != Int.MAX_VALUE } ?: return 0
+        val mine = if (kind == ContentKind.MOVIE) c.movieIndex else c.showIndex
+        return (c.total.toLong() * mine / (c.movieIndex + c.showIndex).coerceAtLeast(1)).toInt()
+    }
+
     private suspend fun stored(playlistId: Long, kind: ContentKind, categoryId: String): Int = when {
         kind == ContentKind.MOVIE && categoryId == CategoryIds.ALL -> db.movies().count(playlistId)
         kind == ContentKind.MOVIE -> db.movies().countInCategory(playlistId, categoryId)

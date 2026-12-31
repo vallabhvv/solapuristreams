@@ -152,7 +152,10 @@ class CatalogRepository(
         // Stalker portals: the group loads from the portal as it is scrolled (nothing is cut).
         remoteMediator = stalkerVod?.mediator(playlistId, ContentKind.MOVIE, categoryId),
     ) {
-        val dao = db.movies()
+        movieRows(playlistId, categoryId, includeLocked)
+    }.flow.map { page -> page.map { it.toModel() } }
+
+    private fun movieRows(playlistId: Long, categoryId: String, includeLocked: Boolean) = db.movies().let { dao ->
         when (categoryId) {
             CategoryIds.ALL -> dao.pageAll(playlistId, includeLocked)
             CategoryIds.FAVORITES -> dao.pageFavorites(playlistId, includeLocked)
@@ -161,14 +164,17 @@ class CatalogRepository(
             CategoryIds.RECENT -> dao.pageRecent(playlistId, includeLocked)
             else -> dao.pageByCategory(playlistId, categoryId)
         }
-    }.flow.map { page -> page.map { it.toModel() } }
+    }
 
     @OptIn(androidx.paging.ExperimentalPagingApi::class)
     fun series(playlistId: Long, categoryId: String, includeLocked: Boolean): Flow<PagingData<Series>> = Pager(
         pagingConfig,
         remoteMediator = stalkerVod?.mediator(playlistId, ContentKind.SERIES, categoryId),
     ) {
-        val dao = db.series()
+        seriesRows(playlistId, categoryId, includeLocked)
+    }.flow.map { page -> page.map { it.toModel() } }
+
+    private fun seriesRows(playlistId: Long, categoryId: String, includeLocked: Boolean) = db.series().let { dao ->
         when (categoryId) {
             CategoryIds.ALL -> dao.pageAll(playlistId, includeLocked)
             CategoryIds.FAVORITES -> dao.pageFavorites(playlistId, includeLocked)
@@ -177,7 +183,16 @@ class CatalogRepository(
             CategoryIds.RECENT -> dao.pageRecent(playlistId, includeLocked)
             else -> dao.pageByCategory(playlistId, categoryId)
         }
-    }.flow.map { page -> page.map { it.toModel() } }
+    }
+
+    /** How many movies or shows a group has: the lists themselves are read in parts, so they only know the loaded ones. */
+    suspend fun titleCount(playlistId: Long, kind: ContentKind, categoryId: String, includeLocked: Boolean): Int {
+        val rows: androidx.paging.PagingSource<Int, *> =
+            if (kind == ContentKind.MOVIE) movieRows(playlistId, categoryId, includeLocked) else seriesRows(playlistId, categoryId, includeLocked)
+        val page = rows.load(androidx.paging.PagingSource.LoadParams.Refresh(null, 1, true)) as? androidx.paging.PagingSource.LoadResult.Page ?: return 0
+        val stored = page.data.size + page.itemsBefore.coerceAtLeast(0) + page.itemsAfter.coerceAtLeast(0)
+        return maxOf(stored, stalkerVod?.groupSize(playlistId, kind, categoryId) ?: 0)
+    }
 
     /** Channels whose provider keeps an archive (catch-up). */
     suspend fun catchupChannels(playlistId: Long, includeLocked: Boolean): List<Channel> =

@@ -165,8 +165,9 @@ class SettingsBuilder(
 ) {
     private val opts get() = graph.options
 
+    // The app's scope: what was chosen is still done when Settings closes right after it.
     private fun launch(block: suspend () -> Unit) {
-        scope.launch {
+        graph.appScope.launch(kotlinx.coroutines.Dispatchers.Main) {
             try {
                 block()
             } catch (e: Exception) {

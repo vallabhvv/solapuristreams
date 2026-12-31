@@ -137,6 +137,9 @@ abstract class BrowseViewModel<T : Any>(protected val graph: AppGraph, val kind:
         }
     }
 
+    /** Number of titles in the selected group, also those not loaded yet. */
+    suspend fun total(): Int = playlistId.value?.let { graph.catalog.titleCount(it, kind, _selected.value, includeLocked.value) } ?: 0
+
     fun toggleFavorite(itemId: String) {
         val pid = playlistId.value ?: return
         viewModelScope.launch { graph.catalog.toggleFavorite(pid, kind, itemId) }

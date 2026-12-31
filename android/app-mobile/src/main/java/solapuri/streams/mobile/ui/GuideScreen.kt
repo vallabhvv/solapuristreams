@@ -249,7 +249,7 @@ fun GuideScreen(onBack: () -> Unit, onOpen: (HomeDestination) -> Unit = {}) {
                             details = null
                         }) { Text(if (media.scheduled(jobs, channel, programme) != null) "Cancel scheduled recording" else "Schedule recording") }
                     }
-                    TextButton(onClick = { scope.launch { graph.catalog.toggleFavorite(channel.playlistId, ContentKind.LIVE, channel.id) } }) {
+                    TextButton(onClick = { graph.appScope.launch { graph.catalog.toggleFavorite(channel.playlistId, ContentKind.LIVE, channel.id) } }) {
                         Text(if (channel.id in favourites) "Remove channel from My list" else "Add channel to My list")
                     }
                 }
