@@ -1,4 +1,4 @@
-<p align="center"><img src="../get-ios.webp" width="264" alt="iPhone and iPad: coming soon"></p>
+<p align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-iOS.ipa"><img src="../get-ios.webp" width="264" alt="Download for iPhone and iPad"></a></p>
 
 # iPhone and iPad
 

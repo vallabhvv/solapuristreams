@@ -33,7 +33,7 @@ Click your device: the download starts and the install guide opens. You always g
 <p align="center">
   <b>Phone and tablet</b><br>
   <a href="https://vallabhvv.github.io/solapuristreams-launch/get/android/"><img src="docs/get-android.webp" width="264" alt="Download for Android phones and tablets"></a>
-  <a href="docs/install/ios.md"><img src="docs/get-ios.webp" width="264" alt="iPhone and iPad: coming soon"></a>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/ios/"><img src="docs/get-ios.webp" width="264" alt="Download for iPhone and iPad"></a>
 </p>
 
 <p align="center">
@@ -46,12 +46,9 @@ Click your device: the download starts and the install guide opens. You always g
 <p align="center">
   <b>Computer and browser</b><br>
   <a href="https://vallabhvv.github.io/solapuristreams-launch/get/windows/"><img src="docs/get-windows.webp" width="264" alt="Download for Windows"></a>
-  <a href="docs/install/macos.md"><img src="docs/get-mac.webp" width="264" alt="Mac: coming soon"></a>
+  <a href="https://vallabhvv.github.io/solapuristreams-launch/get/macos/"><img src="docs/get-mac.webp" width="264" alt="Download for Mac"></a>
   <a href="https://vallabhvv.github.io/solapuristreams-launch/get/web/"><img src="docs/get-web.webp" width="264" alt="Download the web player"></a>
 </p>
-
-> [!NOTE]
-> **Mac, iPhone and iPad:** these two downloads are added shortly after the launch. All other downloads work now.
 
 ### Install guides
 

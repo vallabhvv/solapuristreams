@@ -1,4 +1,4 @@
-<p align="center"><img src="../get-mac.webp" width="264" alt="Mac: coming soon"></p>
+<p align="center"><a href="https://github.com/vallabhvv/solapuristreams/releases/latest/download/SolapuriStreams-Mac.dmg"><img src="../get-mac.webp" width="264" alt="Download for Mac"></a></p>
 
 # Mac
 
