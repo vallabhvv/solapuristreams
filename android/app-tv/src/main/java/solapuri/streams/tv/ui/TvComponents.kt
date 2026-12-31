@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,6 +33,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -79,12 +82,16 @@ fun TvArtwork(
     val primaryUrl = url?.takeIf { it.isNotBlank() && !failedPrimary }
     val fallback = fallbackUrl?.takeIf { it.isNotBlank() && it != url && !failedFallback && (primaryUrl == null || !loadedPrimary) }
     val nothingLeft = primaryUrl == null && fallback == null
-    Box(if (backdrop) modifier else modifier.background(extras.surfaces.containerMid), contentAlignment = Alignment.Center) {
+    // The grey tile is not drawn behind a loaded picture (read while drawing: no recomposition when it loads).
+    Box(if (backdrop) modifier else modifier.drawBehind { if (!loadedPrimary) drawRect(extras.surfaces.containerMid) }, contentAlignment = Alignment.Center) {
         if (!backdrop && nothingLeft) {
             Text(
                 Texts.initials(title),
                 style = MaterialTheme.typography.titleMedium,
                 color = extras.textMuted,
+                maxLines = 1,
+                softWrap = false, // two wide letters in a small tile: the second one went to a line that is not seen
+                modifier = Modifier.wrapContentWidth(unbounded = true),
             )
         }
         if (fallback != null) {
@@ -138,9 +145,11 @@ fun TvPosterCard(
     val outline = with(density) { solapuri.streams.core.designsystem.StreamsDimens.TvFocusOutline.toPx() }
     val radius = with(density) { solapuri.streams.core.designsystem.StreamsDimens.RadiusPoster.toPx() }
     val scale = solapuri.streams.core.designsystem.StreamsDimens.TvFocusScale
+    val picture = androidx.compose.runtime.remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     Column(modifier) {
         Box(
             Modifier
+                .onPlaced { picture[0] = it }
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .graphicsLayer { val s = if (focused) scale else 1f; scaleX = s; scaleY = s }
@@ -153,7 +162,10 @@ fun TvPosterCard(
                         longFired[0] = true
                         onLongClick()
                     } else if (k.action == android.view.KeyEvent.ACTION_UP) {
-                        if (!longFired[0]) onClick()
+                        if (!longFired[0]) {
+                            solapuri.streams.core.designsystem.PosterHandoff.leave(picture[0]?.takeIf { it.isAttached }?.boundsInWindow())
+                            onClick()
+                        }
                         longFired[0] = false
                     }
                     true
@@ -268,6 +280,37 @@ fun tvRowColors(selected: Boolean = false, content: Color? = null): TvRowColors 
     TvRowColors(if (selected) x.selected else Color.Transparent, content ?: if (selected) x.accentText else x.text, x.textMuted)
 }
 
+/** What a row draws when it is highlighted: focus fill and text, 2 dp outline, rounded corners. */
+internal class TvRowLook(val fill: Color, val focusText: Color, val ring: Color, val outline: Float, val radius: androidx.compose.ui.geometry.CornerRadius)
+
+@Composable
+internal fun rememberTvRowLook(): TvRowLook {
+    val fill = TvFocusFill
+    val focusText = TvFocusText
+    val ring = StreamsThemeExtras.current.focusRing
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return androidx.compose.runtime.remember(fill, focusText, ring, density) {
+        with(density) {
+            TvRowLook(fill, focusText, ring, solapuri.streams.core.designsystem.StreamsDimens.TvFocusOutline.toPx(), androidx.compose.ui.geometry.CornerRadius(solapuri.streams.core.designsystem.StreamsDimens.RadiusControl.toPx()))
+        }
+    }
+}
+
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTvRow(look: TvRowLook, focused: Boolean, container: Color) {
+    val c = if (focused) look.fill else container
+    if (c.alpha > 0f) drawRoundRect(c, cornerRadius = look.radius)
+    if (focused) {
+        val half = look.outline / 2f
+        drawRoundRect(
+            look.ring,
+            topLeft = androidx.compose.ui.geometry.Offset(half, half),
+            size = androidx.compose.ui.geometry.Size(size.width - look.outline, size.height - look.outline),
+            cornerRadius = look.radius,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(look.outline),
+        )
+    }
+}
+
 /**
  * Clickable TV row (lists, menus, settings) with the same look as a tv-material Surface using [tvSurfaceColors],
  * [tvSurfaceBorder] and [tvSurfaceScale] (focus fill, 2 dp focus outline, slight scale), but light: focus changes
@@ -284,37 +327,19 @@ fun TvRowSurface(
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    val fill = TvFocusFill
-    val focusText = TvFocusText
-    val ring = StreamsThemeExtras.current.focusRing
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val outline = with(density) { solapuri.streams.core.designsystem.StreamsDimens.TvFocusOutline.toPx() }
-    val radius = androidx.compose.ui.geometry.CornerRadius(with(density) { solapuri.streams.core.designsystem.StreamsDimens.RadiusControl.toPx() })
+    val look = rememberTvRowLook()
     Box(
         modifier
             .graphicsLayer { val s = if (focused) focusedScale else 1f; scaleX = s; scaleY = s }
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, interactionSource = null, indication = null, onClick = onClick)
-            .drawBehind {
-                val c = if (focused) fill else colors.container
-                if (c.alpha > 0f) drawRoundRect(c, cornerRadius = radius)
-                if (focused) {
-                    val half = outline / 2f
-                    drawRoundRect(
-                        ring,
-                        topLeft = androidx.compose.ui.geometry.Offset(half, half),
-                        size = androidx.compose.ui.geometry.Size(size.width - outline, size.height - outline),
-                        cornerRadius = radius,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(outline),
-                    )
-                }
-            },
+            .drawBehind { drawTvRow(look, focused, colors.container) },
         propagateMinConstraints = true,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.tv.material3.LocalContentColor provides when {
                 !enabled -> colors.disabledContent
-                focused -> focusText
+                focused -> look.focusText
                 else -> colors.content
             },
         ) { content() }
@@ -341,19 +366,10 @@ fun TvSwitch(on: Boolean) {
     val x = StreamsThemeExtras.current
     val content = androidx.tv.material3.LocalContentColor.current
     val onFocusedRow = content == TvFocusText
-    val track by androidx.compose.animation.animateColorAsState(
-        when { on && onFocusedRow -> content; on -> x.primary; else -> x.surfaces.containerHigh },
-        solapuri.streams.core.designsystem.controlTween(), label = "tvTrack",
-    )
-    val thumb by androidx.compose.animation.animateColorAsState(
-        when { on && onFocusedRow -> TvFocusFill; on -> x.onPrimary; else -> x.textSecondary },
-        solapuri.streams.core.designsystem.controlTween(), label = "tvThumb",
-    )
-    val offset by androidx.compose.animation.core.animateDpAsState(if (on) 20.dp else 3.dp, solapuri.streams.core.designsystem.controlTween(), label = "tvThumbX")
-    Box(Modifier.width(42.dp).height(24.dp).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.offset(x = offset).size(18.dp).clip(CircleShape).background(thumb))
-    }
+    // On the highlighted (primary) row: a solid dark track when on, a faint one when off.
+    solapuri.streams.core.designsystem.StreamsSwitch(on, trackOn = if (onFocusedRow) content else x.primary, trackOff = if (onFocusedRow) content.copy(alpha = 0.3f) else x.surfaces.containerHigh)
 }
+
 @Composable
 fun TvSyncLine(sync: SyncState) {
     if (sync is SyncState.Idle || sync is SyncState.Done) return

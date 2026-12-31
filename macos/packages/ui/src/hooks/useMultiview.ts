@@ -1,12 +1,34 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { clearSubtitleIntent } from '../utils/subtitleIntent';
+import { isMacOS } from '../utils/platform';
 
-export type LayoutMode = 'main' | 'pip' | '2x2' | 'bigbottom' | 'sbs';
+export type LayoutMode = 'main' | 'pip' | '2x2' | 'bigbottom' | 'sbs' | '3x2' | '3x3';
+/** The windows beside the main one, which is window 1. */
+export type SlotId = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+const ALL_SLOTS: SlotId[] = [2, 3, 4, 5, 6, 7, 8, 9];
+const WINDOWS: Record<LayoutMode, number> = { main: 1, pip: 2, sbs: 2, '2x2': 4, bigbottom: 4, '3x2': 6, '3x3': 9 };
+
+/** The windows of a layout beside the main one. */
+export const slotsOf = (mode: LayoutMode | undefined): SlotId[] => ALL_SLOTS.filter((id) => id <= WINDOWS[mode ?? 'main']);
+
+/** Rows and columns of the layouts whose windows are all the same size. */
+export const gridOf = (mode: LayoutMode | undefined): { columns: number; rows: number } | null =>
+    mode === '2x2' ? { columns: 2, rows: 2 } : mode === '3x2' ? { columns: 3, rows: 2 } : mode === '3x3' ? { columns: 3, rows: 3 } : null;
+
+/** How many windows this PC plays smoothly at the same time. */
+export function maxWindows(pc: { hardwareConcurrency?: number; deviceMemory?: number } = navigator, mac = isMacOS): number {
+    const threads = pc.hardwareConcurrency || 8;
+    const memory = pc.deviceMemory || 8;
+    // Safari's engine never reports more than 8 threads: on a Mac, 8 means 8 or more.
+    return threads <= 4 || memory <= 4 ? 4 : threads < 8 || (threads === 8 && !mac) ? 6 : 9;
+}
+export const layoutFits = (mode: LayoutMode) => WINDOWS[mode] <= maxWindows();
 export type MultiviewEngineMode = 'mpv_canvas' | 'hls';
 
 export interface ViewerSlot {
-    id: 2 | 3 | 4;
+    id: SlotId;
     channelName: string | null;
     channelUrl: string | null;
     sourceName: string | null;
@@ -19,11 +41,7 @@ export interface MainSlot {
     sourceName: string | null;
 }
 
-const EMPTY_SLOTS: ViewerSlot[] = [
-    { id: 2, channelName: null, channelUrl: null, sourceName: null, active: false },
-    { id: 3, channelName: null, channelUrl: null, sourceName: null, active: false },
-    { id: 4, channelName: null, channelUrl: null, sourceName: null, active: false },
-];
+const EMPTY_SLOTS: ViewerSlot[] = ALL_SLOTS.map((id) => ({ id, channelName: null, channelUrl: null, sourceName: null, active: false }));
 
 /** Scale factor applied to mpv_set_geometry coordinates to account for DPR */
 function dpr() {
@@ -37,12 +55,16 @@ export function primaryRect(mode: LayoutMode, _engineMode?: MultiviewEngineMode)
     const H = Math.round(window.innerHeight * d);
     const gap = Math.round(2 * d);
 
+    const grid = gridOf(mode);
+    if (grid) {
+        return {
+            x: 0,
+            y: 0,
+            w: Math.floor((W - (grid.columns - 1) * gap) / grid.columns),
+            h: Math.floor((H - (grid.rows - 1) * gap) / grid.rows),
+        };
+    }
     switch (mode) {
-        case '2x2': {
-            const cw = Math.floor((W - gap) / 2);
-            const ch = Math.floor((H - gap) / 2);
-            return { x: 0, y: 0, w: cw, h: ch };
-        }
         case 'bigbottom': {
             const cellW = Math.floor((W - 2 * gap) / 3);
             const cellH = Math.floor(cellW * 9 / 16);
@@ -138,11 +160,11 @@ export function useMultiview() {
                     await Bridge.setProperty('video-zoom', 0);
                     await Bridge.setProperty('video-align-x', 0);
                     await Bridge.setProperty('video-align-y', 0);
-                    await Bridge.setProperty('keepaspect', m !== '2x2');
+                    await Bridge.setProperty('keepaspect', gridOf(m) === null);
                 } catch (e) {}
             } else {
                 try {
-                    await Bridge.setProperty('keepaspect', true);
+                    // The display mode is the user's choice: App.tsx puts it back.
                     await Bridge.setProperty('video-zoom', 0);
                     await Bridge.setProperty('video-align-x', 0);
                     await Bridge.setProperty('video-align-y', 0);
@@ -150,7 +172,7 @@ export function useMultiview() {
             }
 
             if (r.w > 0 && r.h > 0) {
-                await invoke('mpv_set_geometry', { x: r.x, y: r.y, width: r.w, height: r.h });
+                await invoke('mpv_set_geometry', { x: r.x, y: r.y, width: r.w, height: r.h, viewWidth: Math.round(window.innerWidth * dpr()) });
             } else {
                 await invoke('mpv_set_geometry', { x: 0, y: 0, width: 0, height: 0 });
             }
@@ -163,19 +185,16 @@ export function useMultiview() {
 
     const switchLayout = useCallback(async (newLayout: LayoutMode) => {
         if (newLayout === 'main') {
-            // Only canvas engine keeps native streams in the backend; HLS cells stop on unmount
-            if (engineModeRef.current === 'mpv_canvas') {
-                await invoke('multiview_canvas_stop_all').catch(() => { });
-            }
+            // Streams of the player in the backend; HLS cells stop on unmount
+            await invoke('multiview_canvas_stop_all').catch(() => { });
             setSlots(EMPTY_SLOTS.map(s => ({ ...s })));
-        } else if (newLayout === 'pip' || newLayout === 'sbs') {
-            // Stop and clear slots 3 and 4
-            for (const id of [3, 4]) {
-                if (slotsRef.current.find(s => s.id === id)?.active && engineModeRef.current === 'mpv_canvas') {
-                    invoke('multiview_canvas_stop', { slotId: id }).catch(() => { });
-                }
+        } else {
+            // Stop and clear the windows the new layout does not have
+            const kept: number[] = slotsOf(newLayout);
+            for (const { id, active } of slotsRef.current) {
+                if (active && !kept.includes(id)) invoke('multiview_canvas_stop', { slotId: id }).catch(() => { });
             }
-            setSlots(prev => prev.map(s => (s.id === 3 || s.id === 4) ? { ...s, channelName: null, channelUrl: null, sourceName: null, active: false } : s));
+            setSlots(prev => prev.map(s => (kept.includes(s.id) ? s : { ...s, channelName: null, channelUrl: null, sourceName: null, active: false })));
         }
 
         setLayout(newLayout);
@@ -187,14 +206,14 @@ export function useMultiview() {
     }, [syncMpvGeometry]);
 
     /** Load a stream URL into a secondary slot */
-    const sendToSlot = useCallback(async (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName: string | null = null) => {
+    const sendToSlot = useCallback(async (slotId: SlotId, channelName: string, channelUrl: string, sourceName: string | null = null) => {
         setSlots(prev => prev.map(s =>
             s.id === slotId ? { ...s, channelName, channelUrl, sourceName, active: true } : s
         ));
     }, []);
 
     /** Swap: load a secondary slot's stream into the primary MPV and vice versa */
-    const swapWithMain = useCallback(async (slotId: 2 | 3 | 4, currentSlots: ViewerSlot[]) => {
+    const swapWithMain = useCallback(async (slotId: SlotId, currentSlots: ViewerSlot[]) => {
         const slot = currentSlots.find(s => s.id === slotId);
         if (!slot?.channelUrl) return;
 
@@ -264,24 +283,22 @@ export function useMultiview() {
         setTimeout(reapplyGeometry, 3000);
     }, [syncMpvGeometry]);
 
-    const stopSlot = useCallback(async (slotId: 2 | 3 | 4) => {
-        // Only canvas engine keeps native streams in the backend; HLS cells stop on unmount
-        if (engineModeRef.current === 'mpv_canvas') {
-            invoke('multiview_canvas_stop', { slotId }).catch(() => { });
-        }
+    const stopSlot = useCallback(async (slotId: SlotId) => {
+        // A stream of the player in the backend; HLS cells stop on unmount
+        invoke('multiview_canvas_stop', { slotId }).catch(() => { });
         setSlots(prev => prev.map(s =>
             s.id === slotId ? { ...s, channelName: null, channelUrl: null, sourceName: null, active: false } : s
         ));
     }, []);
 
-    const setSlotProperty = useCallback(async (slotId: 2 | 3 | 4, property: string, value: any) => {
+    const setSlotProperty = useCallback(async (slotId: SlotId, property: string, value: any) => {
         try {
             await invoke('multiview_canvas_set_property', { slotId, property, value });
         } catch (e) {}
     }, []);
 
     /** Reload a slot's stream by re-loading the same URL */
-    const reloadSlot = useCallback(async (slotId: 2 | 3 | 4) => {
+    const reloadSlot = useCallback(async (slotId: SlotId) => {
         const slot = slotsRef.current.find(s => s.id === slotId);
         if (!slot?.channelUrl || !slot?.channelName) return;
 
@@ -296,20 +313,12 @@ export function useMultiview() {
         }, 150);
     }, []);
 
-    const visibleSlotIds = ((): Array<2 | 3 | 4> => {
-        switch (layout) {
-            case 'pip': return [2];
-            case 'sbs': return [2];
-            case '2x2': return [2, 3, 4];
-            case 'bigbottom': return [2, 3, 4];
-            default: return [];
-        }
-    })();
+    const visibleSlotIds: number[] = slotsOf(layout);
 
     return {
         layout,
         slots,
-        visibleSlots: slots.filter(s => (visibleSlotIds as number[]).includes(s.id)),
+        visibleSlots: slots.filter(s => visibleSlotIds.includes(s.id)),
         engineMode,
         setEngineMode,
         switchLayout,

@@ -5,7 +5,6 @@ import { createPortal } from 'react-dom';
 import { useLiveQuery } from '../hooks/useSqliteLiveQuery';
 import { useCategoriesBySource, useEnabledSources, type CategoryWithCount, type SourceWithCategories } from '../hooks/useChannels';
 import { db, getWatchlistCount, type CustomGroup, updateCategoryEnabled, updateCategoryAlias, type CustomPlaylist, type PlaylistCategoryLink, type CategoryFolder, updateCategoriesBatch } from '../db';
-import { PlaylistEditorModal } from './PlaylistEditorModal';
 import type { Source } from '@solapuri/core';
 import { useSourceVersion } from '../contexts/SourceVersionContext';
 import { normalizeBoolean } from '../utils/db-helpers';
@@ -13,9 +12,7 @@ import { matchesSearch } from '../utils/searchNormalization';
 import { useModal } from './Modal';
 import { useSettingsStore, type CategorySettings } from '../stores/settingsStore';
 import { createCustomGroup, deleteCustomGroup } from '../services/custom-groups';
-import { CustomGroupManager } from './CustomGroupManager';
 import { CreateCustomOptionModal } from './CreateCustomOptionModal';
-import { CategoryManager } from './settings/CategoryManager';
 import { FavoriteManager } from './settings/FavoriteManager';
 import { SourceContextMenu } from './SourceContextMenu';
 import { CategoryContextMenu } from './CategoryContextMenu';
@@ -23,7 +20,6 @@ import { FolderContextMenu } from './FolderContextMenu';
 import { FavoritesContextMenu } from './FavoritesContextMenu';
 import { RecentChannelsContextMenu } from './RecentChannelsContextMenu';
 import { PlaylistContextMenu } from './PlaylistContextMenu';
-import { EpgEditorModal } from './EpgEditorModal';
 import { LogoEditorModal } from './LogoEditorModal';
 import { clearRecentChannels } from '../utils/recentChannels';
 import { useCategorySortOrder, useIncludeAllChannelsToPlaylist, useSidebarDragHotkey } from '../stores/uiStore';
@@ -50,6 +46,12 @@ import {
   arrayMove,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { later } from './later';
+const CustomGroupManager = later(() => import('./CustomGroupManager').then((m) => m.CustomGroupManager));
+const PlaylistEditorModal = later(() => import('./PlaylistEditorModal').then((m) => m.PlaylistEditorModal));
+const EpgEditorModal = later(() => import('./EpgEditorModal').then((m) => m.EpgEditorModal));
+const CategoryManager = later(() => import('./settings/CategoryManager').then((m) => m.CategoryManager));
+
 import { VirtualList, type VirtualListHandle, type VirtualListItemMeasurement } from './common/VirtualList';
 import './CategoryStrip.css';
 
@@ -149,14 +151,15 @@ const CategoryStripVisibilityContext = createContext(true);
 // flag. The only thing that can turn it off is the crash boundary below, which
 // sets a ONE-SHOT per-session sentinel on error so the legacy renderer boots
 // once for that session (never a dead sidebar) and then asks again next boot.
+// Not in sessionStorage: opening that second store holds up the start (0.2 to 0.7 s) on a slow disk.
 const VIRT_CRASH_KEY = 'solapuri:virtualized-crashed';
 function useVirtualizedSidebar(): boolean {
   // Enabled unless a crash boundary set the session sentinel (then legacy runs
   // for the remainder of this session and the sentinel is cleared).
   return useState(() => {
     try {
-      if (window.sessionStorage.getItem(VIRT_CRASH_KEY) === '1') {
-        window.sessionStorage.removeItem(VIRT_CRASH_KEY);
+      if (window.localStorage.getItem(VIRT_CRASH_KEY) === '1') {
+        window.localStorage.removeItem(VIRT_CRASH_KEY);
         return false;
       }
     } catch {
@@ -176,7 +179,7 @@ class VirtualizedSidebarFallback extends Component<{ children: ReactNode }, { fa
 
   static getDerivedStateFromError() {
     try {
-      window.sessionStorage.setItem(VIRT_CRASH_KEY, '1');
+      window.localStorage.setItem(VIRT_CRASH_KEY, '1');
     } catch {
       /* ignore storage failures */
     }

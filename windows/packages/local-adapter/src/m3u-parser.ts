@@ -13,6 +13,7 @@
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import type { Channel, Category } from '@solapuri/core';
 import { DEFAULT_USER_AGENT } from './user-agent';
+import { CATCHUP_CORRECTION, STREAM_URL, streamPropsFromLine, withStreamProps, type StreamProps } from './stream-address';
 
 const XTREAM_STREAM_ID_RE = /\/live\/[^/]+\/[^/]+\/(\d+)(?:\.(?:ts|m3u8|m3u))?/i;
 
@@ -123,14 +124,19 @@ interface ExtInfMetadata {
   catchupType?: string;
   catchupDays?: number;
   catchupSource?: string;
+  catchupCorrection?: string;
 }
 
 interface HeaderCatchupDefaults {
   catchupType?: string;
   catchupDays?: number;
   catchupSource?: string;
+  catchupCorrection?: string;
   tvArchive: boolean;
 }
+
+/** `catchup="0"` says that a channel has no archive although the header gives one to all. */
+const NO_CATCHUP = /^(0|none|disabled)$/i;
 
 /**
  * Extract attribute value supporting double quotes, single quotes, and unquoted values
@@ -181,6 +187,8 @@ function extractHeaderCatchup(line: string): HeaderCatchupDefaults {
     defaults.catchupSource = catchupSource;
   }
 
+  defaults.catchupCorrection = extractAttribute(line, ['catchup-correction']) || undefined;
+
   const timeshiftStr = extractAttribute(line, ['timeshift', 'tvg-shift']);
   if (timeshiftStr && !defaults.tvArchive) {
     const shift = parseInt(timeshiftStr, 10);
@@ -201,7 +209,9 @@ export function parseM3U(content: string, sourceId: string): M3UParseResult {
   const channels: Channel[] = [];
   const categoriesMap = new Map<string, Category>();
 
-  let epgUrl: string | null = null;
+  // Files joined from several playlists have several header lines: the guide links of all are kept.
+  const epgUrls = new Set<string>();
+  let streamProps: StreamProps = {};
   let headerCatchup: HeaderCatchupDefaults = { tvArchive: false };
   let currentMetadata: ExtInfMetadata | null = null;
   let channelCounter = 0;
@@ -217,7 +227,7 @@ export function parseM3U(content: string, sourceId: string): M3UParseResult {
 
     // Parse header for EPG URL and global catchup defaults
     if (line.startsWith('#EXTM3U')) {
-      epgUrl = extractEpgUrl(line);
+      for (const url of extractEpgUrls(line)) epgUrls.add(url);
       headerCatchup = extractHeaderCatchup(line);
       continue;
     }
@@ -228,13 +238,14 @@ export function parseM3U(content: string, sourceId: string): M3UParseResult {
       continue;
     }
 
-    // Skip other comments/directives
+    // Headers and keys of the next address; skip other comments/directives
     if (line.startsWith('#')) {
+      Object.assign(streamProps, streamPropsFromLine(line));
       continue;
     }
 
     // This should be a URL - create channel if we have metadata
-    if (currentMetadata && (line.startsWith('http://') || line.startsWith('https://') || line.startsWith('rtmp://'))) {
+    if (currentMetadata && STREAM_URL.test(line)) {
       channelCounter++;
 
       // Generate stable stream_id that persists across re-syncs
@@ -269,7 +280,7 @@ export function parseM3U(content: string, sourceId: string): M3UParseResult {
         stream_icon: currentMetadata.tvgLogo || '',
         epg_channel_id: currentMetadata.tvgId || '',
         category_ids: [categoryId],
-        direct_url: line,
+        direct_url: withStreamProps(line, { ...streamProps, [CATCHUP_CORRECTION]: currentMetadata.catchupCorrection ?? '' }),
         source_id: sourceId,
         tv_archive: currentMetadata.tvArchive ? 1 : 0,
         provider_order: channelCounter - 1, // 0-based position in M3U file
@@ -283,26 +294,26 @@ export function parseM3U(content: string, sourceId: string): M3UParseResult {
       channels.push(channel);
       currentMetadata = null;
     }
+    streamProps = {};
   }
 
   return {
     channels,
     categories: Array.from(categoriesMap.values()),
-    epgUrl,
+    epgUrl: [...epgUrls].join(',') || null,
   };
 }
 
 /**
- * Extract EPG URL from #EXTM3U header
+ * Extract the EPG URLs from an #EXTM3U header; one attribute can hold several, separated by commas
  */
-function extractEpgUrl(line: string): string | null {
-  // Try url-tvg="..." or single quote / unquoted
-  const urlTvg = extractAttribute(line, ['url-tvg', 'x-tvg-url']);
-  if (urlTvg) {
-    return urlTvg;
-  }
+function extractEpgUrls(line: string): string[] {
+  return splitEpgUrls(extractAttribute(line, ['url-tvg', 'x-tvg-url', 'tvg-url', 'url-epg', 'epg-url']));
+}
 
-  return null;
+/** `http://a/x.xml,http://b/y.xml` in its parts. A comma inside an address stays: the next part must be an address too. */
+export function splitEpgUrls(urls: string): string[] {
+  return urls.split(/,(?=\s*https?:\/\/)/i).map((url) => url.trim()).filter(Boolean);
 }
 
 /**
@@ -324,13 +335,14 @@ function parseExtInf(line: string, headerDefaults?: HeaderCatchupDefaults): ExtI
     catchupType: headerDefaults?.catchupType,
     catchupDays: headerDefaults?.catchupDays,
     catchupSource: headerDefaults?.catchupSource,
+    catchupCorrection: headerDefaults?.catchupCorrection,
   };
 
   // Remove #EXTINF: prefix
   const content = line.substring(8);
 
-  // Split by comma to get display name (everything after last comma)
-  const commaIndex = content.lastIndexOf(',');
+  // The name follows the first comma outside quotes, so it can hold commas itself
+  const commaIndex = nameComma(content);
   if (commaIndex !== -1) {
     metadata.displayName = content.substring(commaIndex + 1).trim();
   }
@@ -390,6 +402,8 @@ function parseExtInf(line: string, headerDefaults?: HeaderCatchupDefaults): ExtI
     metadata.catchupSource = catchupSource;
   }
 
+  metadata.catchupCorrection = extractAttribute(attrPart, ['catchup-correction']) || metadata.catchupCorrection;
+
   const timeshiftStr = extractAttribute(attrPart, ['timeshift', 'tvg-shift']);
   if (timeshiftStr && !metadata.tvArchive) {
     const shift = parseInt(timeshiftStr, 10);
@@ -397,6 +411,10 @@ function parseExtInf(line: string, headerDefaults?: HeaderCatchupDefaults): ExtI
       metadata.tvArchive = true;
       if (!metadata.catchupType) metadata.catchupType = 'shift';
     }
+  }
+  if (NO_CATCHUP.test(metadata.catchupType ?? '')) {
+    metadata.tvArchive = false;
+    metadata.catchupType = metadata.catchupSource = metadata.catchupDays = undefined;
   }
 
   // Extract tvg-chno (channel number for ordering)
@@ -409,6 +427,16 @@ function parseExtInf(line: string, headerDefaults?: HeaderCatchupDefaults): ExtI
   }
 
   return metadata;
+}
+
+/** Where the channel's name starts: the first comma outside quotes, or the last comma when the quotes do not close. */
+function nameComma(content: string): number {
+  let inQuotes = false;
+  for (let i = 0; i < content.length; i++) {
+    if (content[i] === '"') inQuotes = !inQuotes;
+    else if (content[i] === ',' && !inQuotes) return i;
+  }
+  return content.lastIndexOf(',');
 }
 
 /**

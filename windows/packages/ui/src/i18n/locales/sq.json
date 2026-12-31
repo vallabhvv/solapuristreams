@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} rezultate",
     "resultsCount_two": "{{count}} rezultate",
     "resultsCount_zero": "{{count}} rezultate",
-    "syncPerformanceNote": "Gjatë sinkronizimit, performanca mund të jetë më e ngadaltë."
+    "syncPerformanceNote": "Gjatë sinkronizimit, performanca mund të jetë më e ngadaltë.",
+    "oneStreamNotPlaylist": "Kjo lidhje është një transmetim i vetëm, jo listë. Hapeni te Transmetim i vetëm.",
+    "noChannelsInAnswer": "Lista erdhi bosh. Kanalet tuaja u ruajtën.",
+    "downloadEmpty": "Serveri nuk dërgoi asgjë për të ruajtur.",
+    "downloadIsPage": "Serveri dërgoi një faqe interneti në vend të videos.",
+    "downloadContinues": "Lidhja u ndërpre. Vazhdon vetë…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Filma",
       "series": "Seriale",
       "liveTv": "TV Live",
-      "settings": "Cilësimet"
+      "settings": "Cilësimet",
+      "stream": "Transmetim i vetëm"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Kërkim në server",
     "stalkerServerSearchLoadAllResults": "Ngarko të gjitha rezultatet",
     "stalkerServerSearchAllSources": "Të gjitha burimet Stalker",
-    "stalkerServerSearchProgressSources": "Duke kërkuar serverët ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Duke kërkuar serverët ({{current}}/{{total}})...",
+    "continueWatching": "Vazhdo shikimin"
   },
   "dvr": {
     "resetTitle": "Rivendos",
@@ -3194,7 +3201,30 @@
       "fetching": "Duke marrë informacionin e ofruesit...",
       "dismissHintEsc": "Mbyllet automatikisht për {{seconds}}s · Shtypni Esc për të mbyllur",
       "dismissHint": "Mbyllet automatikisht për {{seconds}}s · Shtypni Esc ose {{key}} për të mbyllur"
-    }
+    },
+    "protectedStream": "Ky transmetim është i mbrojtur dhe nuk mund të luhet këtu.",
+    "smoothStream": "Ky lloj transmetimi (SmoothStreaming) nuk mund të luhet këtu.",
+    "noInternet": "Nuk ka lidhje interneti",
+    "noInternetAdvice": "Luajtja rinis vetë kur të kthehet interneti.",
+    "serverBusy": "Serveri është i zënë",
+    "serverBusyAdvice": "Shumë shikues ose një defekt te ofruesi. Provoni përsëri pas pak.",
+    "notPlayable": "Ky transmetim nuk mund të luhet",
+    "notPlayableAdvice": "Mund të mos jetë në transmetim ose të ketë një format që aplikacioni nuk e hap.",
+    "capSound": "Zëri",
+    "capSubtitles": "Titrat",
+    "capFullScreen": "Ekran i plotë",
+    "capGuide": "Guida",
+    "capInfo": "Info",
+    "capConnection": "Lidhja",
+    "capPicture": "Pamja",
+    "capSmallWindow": "Dritare e vogël",
+    "capSpeed": "Shpejtësia",
+    "chooseChannel": "Zgjidhni një kanal",
+    "layout3x2": "6 dritare",
+    "layout3x2Desc": "3 në gjerësi, 2 në lartësi",
+    "layout3x3": "9 dritare",
+    "layout3x3Desc": "3 në gjerësi, 3 në lartësi",
+    "connectionLimit": "Lidhje të lejuara nga kjo listë: {{count}}. Dritaret e tjera mund të mos hapen."
   },
   "cast": {
     "disabledTitle": "Google Cast (çaktivizuar)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Të gjitha listat",
     "pickChannel": "Zgjidhni një kanal për të parë emisionet e kaluara",
     "noChannels": "Asnjë nga listat tuaja nuk ofron shikim me vonesë"
+  },
+  "singleStream": {
+    "url": "Adresa e transmetimit",
+    "hint": "Luan lidhje HLS, DASH, TS, MP4, RTMP dhe RTSP. Transmetimi nuk ruhet si listë.",
+    "keys": "Çelësa ClearKey (kid:key)",
+    "ownAgent": "User-Agent i juaji",
+    "history": "Historiku",
+    "saveHistory": "Ruaj historikun",
+    "sortNewest": "Më të rejat së pari",
+    "sortOldest": "Më të vjetrat së pari",
+    "sortName": "Sipas emrit",
+    "deleteAll": "Fshi të gjitha",
+    "deleteAllAsk": "Të fshihet gjithë historiku?",
+    "noHistory": "Ende nuk është luajtur asgjë.",
+    "errEmpty": "Shkruani një adresë.",
+    "errAddress": "Adresa duhet të fillojë me http://, https://, rtmp:// ose rtsp://",
+    "errAgent": "Shkruani një User-Agent.",
+    "errKeys": "Çelësat duken kështu: kid:key, me 32 shenja secili."
+  },
+  "playlistCard": {
+    "validUntil": "E vlefshme deri më",
+    "never": "Pa datë përfundimi",
+    "expired": "Skaduar",
+    "daysLeft": "Ditë të mbetura: {{count}}",
+    "connections": "Lidhjet",
+    "activeOfMax": "{{active}} nga {{max}} në përdorim",
+    "atMost": "Deri në {{max}}",
+    "allInUse": "Të gjitha në përdorim",
+    "channels": "Kanalet",
+    "updated": "Përditësimi i fundit",
+    "choose": "Zgjidhni një kanal për të filluar shikimin."
   }
 }

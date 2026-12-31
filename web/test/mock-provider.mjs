@@ -19,10 +19,11 @@ function clip(name, args, input) {
   const file = path.join(MEDIA, name);
   if (!existsSync(file)) {
     mkdirSync(path.dirname(file), { recursive: true });
-    execFileSync(FFMPEG, input ? [...input, ...args, file] : [
+    // In the folder of the clip: a DASH film puts its pieces where ffmpeg runs.
+    execFileSync(FFMPEG, input ? [...input, ...args, path.basename(file)] : [
       '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
-      '-t', '60', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '50', '-c:a', 'aac', '-b:a', '64k', ...args, file,
-    ]);
+      '-t', '60', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '50', '-c:a', 'aac', '-b:a', '64k', ...args, path.basename(file),
+    ], { cwd: path.dirname(file) });
   }
   return file;
 }
@@ -40,9 +41,12 @@ export function startProvider({ port = 0, channels = 300, movies = 60, cors = tr
   // One hour, small: 5 pictures a second.
   const hour = readFileSync(clip('hour.ts', ['-f', 'mpegts'], ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=5', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', '3600', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '40', '-pix_fmt', 'yuv420p', '-g', '10', '-c:a', 'aac', '-b:a', '32k']));
   clip('hls/live.m3u8', ['-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod']);
+  clip('dash/film.mpd', ['-t', '40', '-f', 'dash', '-seg_duration', '4', '-use_template', '1', '-use_timeline', '1']);
   const poster = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#7a5fc0"/></svg>');
 
-  const state = { open: 0, most: 0, requests: [], recordings: [], sent: 0, failMovies: false, broken: false,
+  const state = { open: 0, most: 0, requests: [], recordings: [], sent: 0, archives: [], breaks: 0,
+    // How many times the connection breaks in the middle of a film.
+    cuts: 0, failMovies: false, broken: false,
     // As real servers are: how many connections the account has, ms until a part of a film comes, lists that come bit by bit.
     max: '1', filmDelay: 0, slowLists: false };
   let base = '';
@@ -111,6 +115,7 @@ export function startProvider({ port = 0, channels = 300, movies = 60, cors = tr
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     state.requests.push(p + (url.searchParams.get('action') ? `?${url.searchParams.get('action')}` : ''));
+    if (url.searchParams.has('utc')) state.archives.push(`${p}?${url.searchParams}`);
     const stream = /^\/(live|movie|series|timeshift)\//.test(p) || /^\/demo\/demo\/\d+$/.test(p);
     if (second || stream ? streamCors : cors) res.setHeader('access-control-allow-origin', '*');
     res.on('close', () => (state.sent += req.socket.bytesWritten - before));
@@ -140,6 +145,36 @@ export function startProvider({ port = 0, channels = 300, movies = 60, cors = tr
     if (p === '/list.m3u') return send('text/plain', `#EXTM3U\n${LIVE.map((c) => `#EXTINF:-1 tvg-id="${c.epg_channel_id ?? ''}" tvg-name="${c.name}" group-title="${GROUPS[c.category_id - 1]}",${c.name}\n${base}/live/demo/demo/${c.stream_id}.ts`).join('\n')}\n#EXTINF:-1 group-title="Films",A Film\n${base}/movie/demo/demo/5000.mp4\n`);
     // As real panels write it: live channels with the short address.
     if (p === '/get.php') return send('audio/x-mpegurl', `#EXTM3U\n${LIVE.map((c) => `#EXTINF:-1 tvg-id="${c.epg_channel_id ?? ''}" group-title="${GROUPS[c.category_id - 1]}",${c.name}\n${base}/demo/demo/${c.stream_id}`).join('\n')}\n#EXTINF:-1 group-title="Films",A Film\n${base}/movie/demo/demo/5000.mp4\n`);
+    // A playlist without the provider's panel: the guide has only names, two channels have an archive.
+    if (p === '/own.m3u') return send('audio/x-mpegurl', `#EXTM3U x-tvg-url="${base}/named.xml"
+#EXTINF:-1 group-title="Own" catchup="append" catchup-days="3" catchup-source="?utc={utc}&lutc={lutc}",Alpha One HD
+${base}/live/demo/demo/1003.m3u8
+#EXTINF:-1 group-title="Own" catchup="shift" catchup-days="3",Beta Two
+${base}/live/demo/demo/1004.m3u8
+#EXTINF:-1 group-title="Own",Gamma Three
+${base}/live/demo/demo/1005.ts
+`);
+    if (p === '/empty.m3u') return send('audio/x-mpegurl', '');
+    if (p === '/named.xml') {
+      const start = Math.floor(Date.now() / HOUR) * HOUR - 6 * HOUR;
+      const names = ['Alpha One', 'Beta Two', 'Gamma Three'];
+      return send('application/xml', `<?xml version="1.0"?><tv>${names.map((n, c) => `<channel id="own${c}"><display-name>${n}</display-name></channel>${Array.from({ length: 12 }, (_, h) => `<programme start="${stamp(start + h * HOUR)}" stop="${stamp(start + (h + 1) * HOUR)}" channel="own${c}"><title>${n} hour ${h}</title></programme>`).join('')}`).join('')}</tv>`);
+    }
+    // Answers that are not what the address looks like.
+    if (p === '/odd/noending') return send('application/x-mpegurl', liveList('noending'));
+    if (p === '/odd/page') return send('text/html', '<!doctype html><html><body>Please sign in</body></html>');
+    if (/^\/odd\/\d{3}$/.test(p)) return res.writeHead(Number(p.slice(5))).end();
+    if (p === '/odd/breaks.ts') {
+      // A live channel whose server goes away after some seconds, once.
+      res.writeHead(200, { 'content-type': 'video/mp2t' });
+      const once = state.breaks++ === 0;
+      let at = Math.ceil(normal.length / 15 / 188) * 188;
+      res.write(normal.subarray(0, at));
+      const step = Math.ceil(normal.length / 300 / 188) * 188;
+      const timer = setInterval(() => (at < normal.length && !(once && at > normal.length / 6) ? res.write(normal.subarray(at, (at += step))) : res.destroy()), 200);
+      return void res.on('close', () => clearInterval(timer));
+    }
+    if (p.startsWith('/dash/')) return file(p.endsWith('.mpd') ? 'application/dash+xml' : 'video/iso.segment', readFileSync(path.join(MEDIA, p)));
     if (p === '/logo.svg' || p === '/poster.svg') return send('image/svg+xml', poster);
     if (p.startsWith('/live/') && p.endsWith('.m3u8')) {
       const token = url.searchParams.get('token');
@@ -148,6 +183,13 @@ export function startProvider({ port = 0, channels = 300, movies = 60, cors = tr
     if (p.startsWith('/hls/')) return file('video/mp2t', readFileSync(path.join(MEDIA, p)));
     if (/\/500[12]\.mkv$/.test(p) && state.filmDelay && /^bytes=/.test(req.headers.range ?? '') && !/^bytes=0-$/.test(req.headers.range)) return void setTimeout(() => file('video/x-matroska', p.endsWith('5001.mkv') ? tracks : ac3), state.filmDelay);
     if (/\/500[12]\.mkv$/.test(p)) return file('video/x-matroska', p.endsWith('5001.mkv') ? tracks : ac3);
+    if (p.startsWith('/movie/') && state.cuts > 0 && req.method !== 'HEAD') {
+      state.cuts--;
+      const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1] ?? 0);
+      res.writeHead(req.headers.range ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': mp4.length - from, ...(req.headers.range && { 'content-range': `bytes ${from}-${mp4.length - 1}/${mp4.length}` }) });
+      res.write(mp4.subarray(from, from + 200_000));
+      return void setTimeout(() => res.destroy(), 300);
+    }
     if (p.startsWith('/movie/') || p.startsWith('/series/')) return file('video/mp4', mp4);
     if (p.startsWith('/timeshift/')) {
       const minutes = Math.min(60, Number(p.split('/')[4]));

@@ -30,6 +30,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import solapuri.streams.core.designsystem.StreamsMotion
 import solapuri.streams.core.designsystem.StreamsThemeExtras
+import solapuri.streams.feature.catalog.DetailsSeed
 import solapuri.streams.feature.catalog.RootState
 import solapuri.streams.feature.catalog.RootViewModel
 import solapuri.streams.feature.catalog.graphViewModel
@@ -45,6 +46,7 @@ object Routes {
     const val DOWNLOADS = "downloads"
     const val PARENTAL = "parental"
     const val MULTI = "multi"
+    const val STREAM = "stream"
     const val MOVIE = "movie/{pid}/{id}"
     const val SERIES = "series/{pid}/{id}"
     fun movie(pid: Long, id: String) = "movie/$pid/${Uri.encode(id)}"
@@ -63,7 +65,12 @@ fun MobileRoot() {
     Box(Modifier.fillMaxSize().background(background)) {
         when (val s = state) {
             RootState.Loading -> if (!intro) CircularProgressIndicator(Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.primary)
-            RootState.NoPlaylists -> OnboardingScreen(firstRun = true, onDone = {}, onCancel = null)
+            RootState.NoPlaylists -> {
+                // A single stream plays without any playlist.
+                var single by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                androidx.activity.compose.BackHandler(enabled = single) { single = false }
+                if (single) SingleStreamScreen(onBack = { single = false }) else OnboardingScreen(firstRun = true, onDone = {}, onCancel = null, onSingleStream = { single = true })
+            }
             is RootState.Ready -> MainNavigation(s, root)
         }
         if (intro) {
@@ -93,8 +100,7 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
     // The guide on screen stands for Live TV (opened as Live TV in landscape), not the TV Guide shortcut: turning
     // the phone back to portrait then returns to Live TV.
     var guideAsLive by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    // The player's Settings and Multiview buttons open these screens here (the stream continues in
-    // picture-in-picture when it can).
+    // The player's buttons (Multiview, Search...) open these screens here.
     LaunchedEffect(nav) {
         PlayerHooks.requests.collect { destination ->
             when (destination) {
@@ -113,6 +119,7 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
                 PlayerHooks.Destination.MOVIES -> nav.navigate(Routes.tabs(Tab.MOVIES)) { launchSingleTop = true }
                 PlayerHooks.Destination.SHOWS -> nav.navigate(Routes.tabs(Tab.SERIES)) { launchSingleTop = true }
                 PlayerHooks.Destination.MYLIST -> nav.navigate(Routes.MYLIST) { launchSingleTop = true }
+                PlayerHooks.Destination.STREAM -> nav.navigate(Routes.STREAM) { launchSingleTop = true }
             }
             PlayerHooks.consumed()
         }
@@ -121,7 +128,10 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
     // Back from the player on a live channel: Live TV opens its group with the channel highlighted.
     LaunchedEffect(nav) {
         PlayerHooks.returnTo.collect { target ->
-            if (target != null && target.fresh && liveIsGuideNow) {
+            if (target != null && nav.currentDestination?.route == Routes.GUIDE && !guideAsLive && !liveIsGuideNow) {
+                // Opened from the TV Guide sideways, and the phone is upright now: the guide stays.
+                PlayerHooks.returnTo.value = null
+            } else if (target != null && target.fresh && liveIsGuideNow) {
                 // Landscape: back to the TV guide (it stays on screen when the channel was opened from it).
                 if (nav.currentDestination?.route != Routes.GUIDE) {
                     guideAsLive = true
@@ -156,8 +166,11 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
             HomeDestination.MULTI -> Routes.MULTI
             HomeDestination.ADD_PLAYLIST -> Routes.ADD
             HomeDestination.MYLIST -> Routes.MYLIST
+            HomeDestination.STREAM -> Routes.STREAM
         }
     }
+    val openMovie: (solapuri.streams.core.model.Movie) -> Unit = { DetailsSeed.movie = it; nav.navigate(Routes.movie(it.playlistId, it.id)) }
+    val openSeries: (solapuri.streams.core.model.Series) -> Unit = { DetailsSeed.series = it; nav.navigate(Routes.series(it.playlistId, it.id)) }
     NavHost(
         navController = nav,
         startDestination = Routes.HOME,
@@ -189,8 +202,8 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
                 onHome = { nav.popBackStack(Routes.HOME, inclusive = false) },
                 state = state,
                 onRefresh = root::refresh,
-                onOpenMovie = { nav.navigate(Routes.movie(it.playlistId, it.id)) },
-                onOpenSeries = { nav.navigate(Routes.series(it.playlistId, it.id)) },
+                onOpenMovie = openMovie,
+                onOpenSeries = openSeries,
                 onAddPlaylist = { nav.navigate(Routes.ADD) },
                 onOpenGuide = {
                     guideAsLive = false
@@ -222,7 +235,9 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
         }
         composable(Routes.CATCHUP) { CatchUpScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.DOWNLOADS) { DownloadsScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.MYLIST) { MyListScreen(onBack = { nav.popBackStack() }, onOpenMovie = openMovie, onOpenSeries = openSeries) }
         composable(Routes.MULTI) { MultiScreenScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.STREAM) { SingleStreamScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.PARENTAL) { ParentalCategoriesScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.ADD) {
             OnboardingScreen(firstRun = false, onDone = { nav.popBackStack() }, onCancel = { nav.popBackStack() })
@@ -230,6 +245,8 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
         composable(
             Routes.MOVIE,
             arguments = listOf(navArgument("pid") { type = NavType.LongType }, navArgument("id") { type = NavType.StringType }),
+            // The tapped poster glides to its place: the page itself only fades in around it.
+            enterTransition = { fadeIn(tween(StreamsMotion.FAST)) },
         ) { entry ->
             val pid = entry.arguments?.getLong("pid") ?: return@composable
             val id = entry.arguments?.getString("id") ?: return@composable
@@ -238,6 +255,7 @@ private fun MainNavigation(state: RootState.Ready, root: RootViewModel) {
         composable(
             Routes.SERIES,
             arguments = listOf(navArgument("pid") { type = NavType.LongType }, navArgument("id") { type = NavType.StringType }),
+            enterTransition = { fadeIn(tween(StreamsMotion.FAST)) },
         ) { entry ->
             val pid = entry.arguments?.getLong("pid") ?: return@composable
             val id = entry.arguments?.getString("id") ?: return@composable

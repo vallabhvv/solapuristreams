@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchCatchup } from '../services/clients';
+import type { GuideIndex } from '../services/guide';
 import { moveFocusInList } from '../services/spatialNav';
 import type { Channel, Playlist, Programme } from '../types';
 import { ChannelLogo } from './ChannelLogo';
@@ -7,6 +8,7 @@ import { ChannelLogo } from './ChannelLogo';
 interface Props {
   playlist: Playlist;
   channel: Channel;
+  guide: GuideIndex;
   /** While a recording plays the list stays loaded behind it, so Back returns to the same row. */
   hidden: boolean;
   onPlay: (programme: Programme) => void;
@@ -23,7 +25,7 @@ function dayName(ms: number): string {
 }
 
 /** Past programmes of one channel: days on the left, the chosen day's programmes on the right, newest first. */
-export function CatchupPanel({ playlist, channel, hidden, onPlay, onClose }: Props) {
+export function CatchupPanel({ playlist, channel, guide, hidden, onPlay, onClose }: Props) {
   const [programmes, setProgrammes] = useState<Programme[] | null>(null);
   const [day, setDay] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -33,7 +35,7 @@ export function CatchupPanel({ playlist, channel, hidden, onPlay, onClose }: Pro
 
   useEffect(() => {
     let open = true;
-    void fetchCatchup(playlist, channel).then((list) => {
+    void fetchCatchup(playlist, channel, guide).then((list) => {
       if (open) setProgrammes([...list].reverse());
     });
     return () => {

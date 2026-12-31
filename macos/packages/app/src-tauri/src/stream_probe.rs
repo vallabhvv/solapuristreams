@@ -242,11 +242,10 @@ async fn probe_audio_bitrate(
     let ua = user_agent
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(crate::DEFAULT_USER_AGENT);
-    cmd.arg("-user_agent").arg(ua);
     cmd.arg("-analyzeduration").arg("3000000");
     cmd.arg("-probesize").arg("3000000");
     cmd.arg("-rw_timeout").arg(format!("{}", timeout_duration.as_micros()));
-    cmd.arg("-i").arg(url);
+    crate::ffmpeg_stream_input(&mut cmd, url, Some(ua));
     cmd.arg("-map").arg("0:a:0");
     cmd.arg("-t").arg(format!("{}", sample_secs));
     cmd.arg("-c").arg("copy");
@@ -408,14 +407,16 @@ async fn check_http_stream_with_ua(
 
     let start_time = Instant::now();
 
+    let address = crate::stream_address::parse(url);
     let mut req = client
-        .get(url)
+        .get(&address.url)
         .header(reqwest::header::ACCEPT, "*/*")
         .header(reqwest::header::CONNECTION, "close")
         .timeout(timeout_duration);
     if let Some(ua) = ua_header {
         req = req.header(reqwest::header::USER_AGENT, ua);
     }
+    req = req.headers(address.header_map());
 
     let response = match req.send().await {
         Ok(res) => res,
@@ -469,7 +470,7 @@ async fn check_http_stream_with_ua(
         .unwrap_or("")
         .to_lowercase();
 
-    let is_hls = content_type.contains("mpegurl") || url.to_lowercase().ends_with(".m3u8");
+    let is_hls = content_type.contains("mpegurl") || address.url.to_lowercase().ends_with(".m3u8");
 
     if is_hls {
         // Read text snippet for DRM check (limit to 128KB)
@@ -717,11 +718,10 @@ async fn run_ffmpeg_probe(
     let ua = user_agent
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(crate::DEFAULT_USER_AGENT);
-    cmd.arg("-user_agent").arg(ua);
     cmd.arg("-analyzeduration").arg("3000000");
     cmd.arg("-probesize").arg("3000000");
     cmd.arg("-rw_timeout").arg(format!("{}", timeout_duration.as_micros()));
-    cmd.arg("-i").arg(url);
+    crate::ffmpeg_stream_input(&mut cmd, url, Some(ua));
     cmd.arg("-t").arg(format!("{}", sample_secs));
 
     let mut saved_screenshot_path = None;

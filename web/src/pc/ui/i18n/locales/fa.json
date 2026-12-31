@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} نتیجه",
     "resultsCount_two": "{{count}} نتیجه",
     "resultsCount_zero": "{{count}} نتیجه",
-    "syncPerformanceNote": "در حین همگام‌سازی، عملکرد ممکن است کندتر باشد."
+    "syncPerformanceNote": "در حین همگام‌سازی، عملکرد ممکن است کندتر باشد.",
+    "oneStreamNotPlaylist": "این پیوند یک پخش تکی است، نه فهرست پخش. آن را در بخش پخش تکی باز کنید.",
+    "noChannelsInAnswer": "فهرست پخش خالی برگشت. کانال‌های شما حفظ شدند.",
+    "downloadEmpty": "سرور چیزی برای ذخیره نفرستاد.",
+    "downloadIsPage": "سرور به‌جای ویدیو یک صفحهٔ وب فرستاد.",
+    "downloadContinues": "اتصال قطع شد. خودکار ادامه می‌یابد…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "فیلم‌ها",
       "series": "سریال‌ها",
       "liveTv": "تلویزیون زنده",
-      "settings": "تنظیمات"
+      "settings": "تنظیمات",
+      "stream": "پخش تکی"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker جستجوی سرور",
     "stalkerServerSearchLoadAllResults": "بارگذاری همه نتایج",
     "stalkerServerSearchAllSources": "همه منابع Stalker",
-    "stalkerServerSearchProgressSources": "در حال جستجوی سرورها ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "در حال جستجوی سرورها ({{current}}/{{total}})...",
+    "continueWatching": "ادامهٔ تماشا"
   },
   "dvr": {
     "resetTitle": "بازنشانی",
@@ -3194,7 +3201,30 @@
       "fetching": "در حال دریافت اطلاعات ارائه‌دهنده...",
       "dismissHintEsc": "بستن خودکار در {{seconds}} ثانیه · Esc برای بستن",
       "dismissHint": "بستن خودکار در {{seconds}} ثانیه · Esc یا {{key}} برای بستن"
-    }
+    },
+    "protectedStream": "این پخش محافظت‌شده است و اینجا پخش نمی‌شود.",
+    "smoothStream": "این نوع پخش (SmoothStreaming) اینجا پخش نمی‌شود.",
+    "noInternet": "اتصال اینترنت نیست",
+    "noInternetAdvice": "با برگشتن اینترنت، پخش خودکار دوباره شروع می‌شود.",
+    "serverBusy": "سرور شلوغ است",
+    "serverBusyAdvice": "بینندگان زیاد یا خرابی نزد ارائه‌دهنده. کمی بعد دوباره امتحان کنید.",
+    "notPlayable": "این پخش اجرا نمی‌شود",
+    "notPlayableAdvice": "شاید اکنون پخش نمی‌شود یا قالبی دارد که برنامه باز نمی‌کند.",
+    "capSound": "صدا",
+    "capSubtitles": "زیرنویس",
+    "capFullScreen": "تمام‌صفحه",
+    "capGuide": "راهنما",
+    "capInfo": "اطلاعات",
+    "capConnection": "اتصال",
+    "capPicture": "تصویر",
+    "capSmallWindow": "پنجرهٔ کوچک",
+    "capSpeed": "سرعت",
+    "chooseChannel": "انتخاب کانال",
+    "layout3x2": "۶ پنجره",
+    "layout3x2Desc": "۳ در عرض، ۲ در ارتفاع",
+    "layout3x3": "۹ پنجره",
+    "layout3x3Desc": "۳ در عرض، ۳ در ارتفاع",
+    "connectionLimit": "اتصال‌های مجاز این فهرست: {{count}}. شاید پنجره‌های بیشتر باز نشوند."
   },
   "cast": {
     "disabledTitle": "Google Cast (غیرفعال)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "همه فهرست‌های پخش",
     "pickChannel": "برای دیدن برنامه‌های گذشته یک کانال انتخاب کنید",
     "noChannels": "هیچ‌یک از فهرست‌های پخش شما پخش برنامه‌های گذشته را ندارد"
+  },
+  "singleStream": {
+    "url": "نشانی پخش",
+    "hint": "پیوندهای HLS، DASH، TS، MP4 را پخش می‌کند. پخش به‌عنوان فهرست ذخیره نمی‌شود.",
+    "keys": "کلیدهای ClearKey (kid:key)",
+    "ownAgent": "User-Agent دلخواه",
+    "history": "تاریخچه",
+    "saveHistory": "ذخیرهٔ تاریخچه",
+    "sortNewest": "ابتدا جدیدترین",
+    "sortOldest": "ابتدا قدیمی‌ترین",
+    "sortName": "بر اساس نام",
+    "deleteAll": "حذف همه",
+    "deleteAllAsk": "همهٔ تاریخچه حذف شود؟",
+    "noHistory": "هنوز چیزی پخش نشده است.",
+    "errEmpty": "یک نشانی وارد کنید.",
+    "errAddress": "نشانی باید با http://، https://، rtmp:// یا rtsp:// شروع شود",
+    "errAgent": "یک User-Agent وارد کنید.",
+    "errKeys": "کلیدها این شکل را دارند: kid:key، هر کدام ۳۲ نویسه."
+  },
+  "playlistCard": {
+    "validUntil": "معتبر تا",
+    "never": "بدون تاریخ پایان",
+    "expired": "منقضی شده",
+    "daysLeft": "روزهای مانده: {{count}}",
+    "connections": "اتصال‌ها",
+    "activeOfMax": "{{active}} از {{max}} در حال استفاده",
+    "atMost": "حداکثر {{max}}",
+    "allInUse": "همه در حال استفاده",
+    "channels": "کانال‌ها",
+    "updated": "آخرین به‌روزرسانی",
+    "choose": "برای شروع تماشا یک کانال انتخاب کنید."
   }
 }

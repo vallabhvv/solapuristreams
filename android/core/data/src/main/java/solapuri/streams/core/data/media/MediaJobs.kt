@@ -25,12 +25,19 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import solapuri.streams.core.data.AppOptions
+import solapuri.streams.core.data.Opt
 import solapuri.streams.core.data.PlaybackRepository
+import solapuri.streams.core.data.ScheduledRecording
+import solapuri.streams.core.data.StreamCookies
 import solapuri.streams.core.data.UserFacingException
+import solapuri.streams.core.database.ChannelEntity
 import solapuri.streams.core.database.MediaJobEntity
 import solapuri.streams.core.database.StreamsDatabase
 import solapuri.streams.core.model.ContentKind
+import solapuri.streams.core.model.PlayableItem
 import solapuri.streams.core.model.PlaybackRequest
+import solapuri.streams.core.model.StreamAddress
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,7 +46,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 enum class MediaKind { RECORDING, MOVIE, EPISODE, CATCHUP }
-enum class MediaStatus { QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
+enum class MediaStatus { SCHEDULED, QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
 
 /** A download or recording as shown in the app. */
 data class MediaJob(
@@ -60,14 +67,19 @@ data class MediaJob(
     val createdAt: Long,
     val finishedAt: Long?,
     val stopAtMs: Long?,
-    /** Catch-up: programme start; recordings: when recording began. */
+    /** Catch-up and scheduled recordings: programme start; other recordings: when recording began. */
     val startMs: Long? = null,
+    val endMs: Long? = null,
     /** A running download's speed, bytes per second. */
     val speedBytesPerSec: Long? = null,
 ) {
     val active: Boolean get() = status == MediaStatus.QUEUED || status == MediaStatus.RUNNING
     val progress: Float? get() = totalBytes?.takeIf { it > 0 }?.let { (bytes.toFloat() / it).coerceIn(0f, 1f) }
     val location: String get() = "Download/${MediaStorage.ROOT}/$folder" + (fileName?.let { "/$it" } ?: "")
+
+    /** The recording scheduled for the programme that starts at [programmeStartMs]. */
+    fun isScheduledFor(playlistId: Long, channelId: String, programmeStartMs: Long) =
+        status == MediaStatus.SCHEDULED && this.playlistId == playlistId && itemId == channelId && startMs == programmeStartMs
 
     /** Plays the saved file in the app's player. */
     fun playRequest(): PlaybackRequest? = fileUri?.let { PlaybackRequest(playlistId, ContentKind.LOCAL, it, titleHint = title) }
@@ -82,9 +94,10 @@ class MediaJobs(
     private val context: Context,
     private val db: StreamsDatabase,
     private val playback: PlaybackRepository,
-    private val http: OkHttpClient,
+    client: OkHttpClient,
     private val scope: CoroutineScope,
 ) {
+    private val http = StreamCookies.client(client)
     private val dao get() = db.mediaJobs()
     private val storage = MediaStorage(context)
     private val running = ConcurrentHashMap<Long, Job>()
@@ -115,11 +128,12 @@ class MediaJobs(
 
     /**
      * At start: jobs left running by an earlier app process were interrupted. Downloads are paused (Resume continues
-     * where they stopped); recordings end.
+     * where they stopped); recordings end. Scheduled recordings whose time has passed were missed.
      */
     fun onAppStart() {
         val processStart = System.currentTimeMillis()
         scope.launch {
+            dao.scheduled().filter { (it.stopAtMs ?: 0L) <= processStart }.forEach { missed(it) }
             dao.active().filter { it.createdAt < processStart }.forEach { job ->
                 dao.update(
                     if (job.kind == MediaKind.RECORDING.name) {
@@ -193,17 +207,49 @@ class MediaJobs(
     /** Records a live channel from now until [stopAtMs]. */
     suspend fun record(playlistId: Long, channelId: String, stopAtMs: Long, programme: String?): Long {
         val channel = db.channels().get(playlistId, channelId) ?: throw UserFacingException("Channel not found. Refresh the playlist.")
+        if (!playback.canSave(playlistId, channelId)) throw UserFacingException(PlaybackRepository.NOT_RECORDABLE)
         jobs.value.firstOrNull { it.kind == MediaKind.RECORDING && it.active && it.itemId == channelId }?.let { return it.id }
-        val id = dao.insert(
-            MediaJobEntity(
-                kind = MediaKind.RECORDING.name, status = MediaStatus.QUEUED.name, title = programme?.takeIf { it.isNotBlank() } ?: channel.name,
-                subtitle = channel.name, image = channel.logo, playlistId = playlistId, contentKind = ContentKind.LIVE.name, itemId = channel.id,
-                contextId = null, startMs = System.currentTimeMillis(), endMs = null, stopAtMs = stopAtMs, fileUri = null,
-                folder = MediaStorage.RECORDINGS, fileName = null, createdAt = System.currentTimeMillis(),
-            ),
-        )
+        val id = dao.insert(recordingOf(channel, MediaStatus.QUEUED, programme, System.currentTimeMillis(), null, stopAtMs))
         start(id)
         return id
+    }
+
+    private fun recordingOf(channel: ChannelEntity, status: MediaStatus, programme: String?, startMs: Long, endMs: Long?, stopAtMs: Long) = MediaJobEntity(
+        kind = MediaKind.RECORDING.name, status = status.name, title = programme?.takeIf { it.isNotBlank() } ?: channel.name,
+        subtitle = channel.name, image = channel.logo, playlistId = channel.playlistId, contentKind = ContentKind.LIVE.name, itemId = channel.id,
+        contextId = null, startMs = startMs, endMs = endMs, stopAtMs = stopAtMs, fileUri = null,
+        folder = MediaStorage.RECORDINGS, fileName = null, createdAt = System.currentTimeMillis(),
+    )
+
+    /**
+     * TV guide › Schedule recording: records a programme that has not started, from Settings › Other › Recording ›
+     * "start before" minutes until "stop after" minutes past its end. Until then it is in the Recordings list, where
+     * it can be cancelled ([remove]).
+     */
+    suspend fun schedule(playlistId: Long, channelId: String, title: String, startMs: Long, endMs: Long, options: AppOptions) {
+        val channel = db.channels().get(playlistId, channelId) ?: throw UserFacingException("Channel not found. Refresh the playlist.")
+        if (!playback.canSave(playlistId, channelId)) throw UserFacingException(PlaybackRepository.NOT_RECORDABLE)
+        if (jobs.value.any { it.isScheduledFor(playlistId, channelId, startMs) }) return
+        val id = dao.insert(recordingOf(channel, MediaStatus.SCHEDULED, title, startMs, endMs, endMs + options.int(Opt.RECORD_AFTER) * 60_000L))
+        ScheduledRecording.enqueue(context, id, startMs - options.int(Opt.RECORD_BEFORE) * 60_000L)
+    }
+
+    /** The time of a scheduled recording has come. */
+    internal suspend fun startScheduled(id: Long) {
+        val job = dao.get(id)?.takeIf { it.status == MediaStatus.SCHEDULED.name } ?: return
+        val now = System.currentTimeMillis()
+        if ((job.stopAtMs ?: 0L) <= now) return missed(job)
+        dao.update(job.copy(status = MediaStatus.QUEUED.name, startMs = now, createdAt = now))
+        start(id)
+    }
+
+    private suspend fun missed(job: MediaJobEntity) =
+        dao.update(job.copy(status = MediaStatus.FAILED.name, error = "Missed: this device was off or asleep at that time.", finishedAt = System.currentTimeMillis()))
+
+    /** The playlist is being deleted: its scheduled recordings can no longer run. */
+    suspend fun cancelScheduled(playlistId: Long) = dao.scheduled().filter { it.playlistId == playlistId }.forEach {
+        ScheduledRecording.cancel(context, it.id)
+        dao.delete(it.id)
     }
 
     /** Ends a recording now and keeps what was recorded. */
@@ -237,10 +283,11 @@ class MediaJobs(
         }
     }
 
-    /** Removes the entry; [deleteFile] also deletes the saved video. */
+    /** Removes the entry; [deleteFile] also deletes the saved video. A scheduled recording is cancelled. */
     fun remove(id: Long, deleteFile: Boolean) {
         scope.launch {
             val job = dao.get(id) ?: return@launch
+            if (job.status == MediaStatus.SCHEDULED.name) ScheduledRecording.cancel(context, id)
             running.remove(id)?.cancel()
             calls.remove(id)?.cancel()
             if (deleteFile || job.status != MediaStatus.DONE.name) job.fileUri?.let { storage.delete(Uri.parse(it)) }
@@ -327,6 +374,16 @@ class MediaJobs(
     /** A provider answer that is not a lasting refusal: try again later. */
     private class HttpFailure(val code: Int) : java.io.IOException("The provider answered $code.")
 
+    /** The provider answered, but with nothing (or a page with a text) instead of a video. */
+    private class NothingSent : Exception()
+
+    /**
+     * A request as the player makes it: with the headers the playlist asks for, and no compression (a server that
+     * compresses holds a live stream back for half a minute).
+     */
+    private fun request(url: String, item: PlayableItem): Request.Builder =
+        Request.Builder().url(url).header("Accept-Encoding", "identity").apply { item.headers.forEach { (name, value) -> header(name, value) } }
+
     private fun Exception.isTemporary(): Boolean = when (this) {
         is HttpFailure -> code != 400 && code != 404 && code != 410
         is java.io.IOException -> true
@@ -334,15 +391,31 @@ class MediaJobs(
     }
 
     private suspend fun downloadOnce(start: MediaJobEntity) {
-        var job = start.copy(status = MediaStatus.RUNNING.name)
-        val request = job.toRequest()
-        val url = playback.downloadUrl(request) // a fresh link each time (portal links are used once)
-        if (isHls(url)) {
+        val job = start.copy(status = MediaStatus.RUNNING.name)
+        val item = playback.saveItem(job.toRequest()) // a fresh link each time (portal links are used once)
+        try {
+            saveVideo(job, item)
+        } catch (e: Exception) {
+            // Catch-up: the provider may use the other address format; tried when the first one gave nothing at all.
+            val other = item.fallbackUrl
+            val latest = dao.get(job.id) ?: throw e
+            if (other == null || (e !is NothingSent && e !is HttpFailure) || savedBytes(latest) > 0) throw e
+            saveVideo(latest, item.copy(url = other, fallbackUrl = null))
+        }
+    }
+
+    /** Removes what was saved so far: the video starts again (or never came). */
+    private suspend fun dropFile(job: MediaJobEntity): MediaJobEntity {
+        job.fileUri?.let { storage.delete(Uri.parse(it)) }
+        return job.copy(fileUri = null, fileName = null, bytes = 0).also { dao.update(it) }
+    }
+
+    private suspend fun saveVideo(start: MediaJobEntity, item: PlayableItem) {
+        var job = start
+        val url = item.url
+        if (isHls(item)) {
             // HLS is saved segment by segment into a new file: an interrupted one starts again.
-            job.fileUri?.let { storage.delete(Uri.parse(it)) }
-            job = job.copy(fileUri = null, fileName = null, bytes = 0)
-            dao.update(job)
-            saveHls(job, url, until = { false })
+            saveHls(dropFile(job), item, until = { false })
             return
         }
         val extension = when (job.kind) {
@@ -356,7 +429,7 @@ class MediaJobs(
             created
         }
         val have = if (job.bytes > 0) storage.size(uri) else 0L
-        val call = downloadHttp.newCall(Request.Builder().url(url).apply { if (have > 0) header("Range", "bytes=$have-") }.build())
+        val call = downloadHttp.newCall(request(url, item).apply { if (have > 0) header("Range", "bytes=$have-") }.build())
         calls[job.id] = call
         val handle = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
         try { call.execute() } finally { handle.dispose() }.use { response ->
@@ -366,6 +439,18 @@ class MediaJobs(
                 return
             }
             if (!response.isSuccessful) throw HttpFailure(response.code)
+            val type = response.header("Content-Type").orEmpty().lowercase()
+            // Something else than the video while continuing one: what is saved stays, and it is tried again later.
+            if (have > 0 && ("mpegurl" in type || "text/html" in type)) throw java.io.IOException("Not the video.")
+            if ("mpegurl" in type) {
+                // The address leads to an HLS playlist after all.
+                saveHls(dropFile(job), item.copy(url = response.request.url.toString(), mimeTypeHint = StreamAddress.HLS_MIME), until = { false })
+                return
+            }
+            if ("text/html" in type) {
+                dropFile(job)
+                throw NothingSent()
+            }
             // Connected again: the "continuing by itself" note goes.
             dao.get(job.id)?.takeIf { it.error != null }?.let { dao.update(it.copy(error = null)) }
             val append = response.code == 206 && have > 0
@@ -394,6 +479,10 @@ class MediaJobs(
                 }
             }
             if (total != null && done < total) throw java.io.IOException("The download stopped early.") // continues from here
+            if (done == 0L) {
+                dropFile(job)
+                throw NothingSent()
+            }
             finish(job.copy(bytes = done, totalBytes = total ?: done), uri)
         }
     }
@@ -403,7 +492,8 @@ class MediaJobs(
     private suspend fun record(start: MediaJobEntity) {
         var job = start.copy(status = MediaStatus.RUNNING.name)
         dao.update(job)
-        val url = playback.downloadUrl(job.toRequest())
+        val item = playback.saveItem(job.toRequest())
+        val url = item.url
         val (uri, name) = storage.create(job.folder, fileNameFor(job, "ts"), MediaStorage.mimeFor("ts"))
         job = job.copy(fileUri = uri.toString(), fileName = name)
         dao.update(job)
@@ -436,8 +526,8 @@ class MediaJobs(
                                 StreamTap.detach(url, sink)
                             }
                         }
-                        isHls(url) -> saveHls(job, url, until = shouldStop, write = write)
-                        else -> streamTo(job.id, url, write, shouldStop)
+                        isHls(item) -> saveHls(job, item, until = shouldStop, write = write)
+                        else -> streamTo(job.id, item, write, shouldStop)
                     }
                 } catch (e: CancellationException) {
                     if (job.id in stopRequested) break else throw e
@@ -460,8 +550,8 @@ class MediaJobs(
     }
 
     /** Own connection to a live MPEG-TS stream, until [shouldStop]. */
-    private suspend fun streamTo(id: Long, url: String, write: (ByteArray, Int, Int) -> Unit, shouldStop: () -> Boolean) {
-        val call = http.newCall(Request.Builder().url(url).build())
+    private suspend fun streamTo(id: Long, item: PlayableItem, write: (ByteArray, Int, Int) -> Unit, shouldStop: () -> Boolean) {
+        val call = http.newCall(request(item.url, item).build())
         calls[id] = call
         // A blocking read cannot see the stop time: cancel the connection when it comes.
         val watchdog = scope.launch {
@@ -496,12 +586,12 @@ class MediaJobs(
      */
     private suspend fun saveHls(
         job: MediaJobEntity,
-        url: String,
+        item: PlayableItem,
         until: () -> Boolean,
         write: ((ByteArray, Int, Int) -> Unit)? = null,
     ) {
-        var media = url.toHttpUrl()
-        val first = get(media.toString())
+        var media = item.url.toHttpUrl()
+        val first = get(media.toString(), item)
         if ("#EXT-X-STREAM-INF" in first) {
             // Master playlist: take the highest-quality variant.
             val lines = first.lines()
@@ -527,7 +617,7 @@ class MediaJobs(
         try {
             while (!until()) {
                 currentCoroutineContext().ensureActive()
-                val text = get(media.toString())
+                val text = get(media.toString(), item)
                 if ("#EXT-X-KEY" in text && "METHOD=NONE" !in text) throw UserFacingException("This stream is encrypted and cannot be saved.")
                 if ("#EXT-X-MAP" in text) throw UserFacingException("This stream's format cannot be saved yet.")
                 val sequence = Regex("#EXT-X-MEDIA-SEQUENCE:(\\d+)").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
@@ -540,7 +630,7 @@ class MediaJobs(
                     val segmentUrl = media.resolve(segment) ?: continue
                     val segmentStartBytes = bytes
                     val segmentStartMs = System.currentTimeMillis()
-                    val call = http.newCall(Request.Builder().url(segmentUrl).build())
+                    val call = http.newCall(request(segmentUrl.toString(), item).build())
                     calls[job.id] = call
                     call.execute().use { r ->
                         if (!r.isSuccessful) throw UserFacingException("The provider answered ${r.code}.")
@@ -566,11 +656,17 @@ class MediaJobs(
         } finally {
             output?.let { runCatching { it.flush(); it.close() } }
         }
-        uri?.let { finish(job.copy(fileUri = it.toString(), bytes = bytes, totalBytes = bytes), it) }
+        uri?.let {
+            if (bytes == 0L) {
+                dropFile(dao.get(job.id) ?: job)
+                throw NothingSent()
+            }
+            finish(job.copy(fileUri = it.toString(), bytes = bytes, totalBytes = bytes), it)
+        }
     }
 
-    private fun get(url: String): String =
-        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+    private fun get(url: String, item: PlayableItem): String =
+        http.newCall(request(url, item).build()).execute().use { r ->
             if (!r.isSuccessful) throw UserFacingException("The provider answered ${r.code}.")
             r.body.string()
         }
@@ -600,7 +696,7 @@ class MediaJobs(
 
     private fun stamp(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(Date(ms))
 
-    private fun isHls(url: String) = url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+    private fun isHls(item: PlayableItem) = item.mimeTypeHint == StreamAddress.HLS_MIME || item.url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
 
     private fun extensionOf(url: String): String? =
         url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
@@ -608,6 +704,7 @@ class MediaJobs(
 
     private fun Exception.userText(): String = (this as? UserFacingException)?.message
         ?: when (this) {
+            is NothingSent -> "The provider sent no video for this."
             is java.net.UnknownHostException -> "No internet connection."
             is java.net.SocketTimeoutException -> "The provider did not answer in time."
             is java.io.IOException -> "The connection was interrupted."
@@ -620,7 +717,7 @@ class MediaJobs(
     private fun MediaJobEntity.toModel() = MediaJob(
         id = id, kind = MediaKind.valueOf(kind), status = MediaStatus.valueOf(status), title = title, subtitle = subtitle, image = image,
         playlistId = playlistId, itemId = itemId, fileUri = fileUri, folder = folder, fileName = fileName, bytes = bytes,
-        totalBytes = totalBytes, error = error, createdAt = createdAt, finishedAt = finishedAt, stopAtMs = stopAtMs, startMs = startMs,
+        totalBytes = totalBytes, error = error, createdAt = createdAt, finishedAt = finishedAt, stopAtMs = stopAtMs, startMs = startMs, endMs = endMs,
         speedBytesPerSec = speeds[id]?.takeIf { status == MediaStatus.RUNNING.name && kind != MediaKind.RECORDING.name },
     )
 

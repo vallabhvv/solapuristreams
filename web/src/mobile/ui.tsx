@@ -104,6 +104,73 @@ export function IconButton({ icon: Icon, label, onClick, active }: { icon: Lucid
   );
 }
 
+/** A button of the player, with its name under the icon. `onClick` gets where it is: its menu grows out of it. */
+export function CaptionButton({ icon: Icon, label, caption = label, onClick, active }: { icon: LucideIcon; label: string; caption?: string; onClick: (at: DOMRect) => void; active?: boolean }) {
+  return (
+    <button type="button" className={`m-cap${active ? ' is-on' : ''}`} aria-label={label} onClick={(e) => onClick(e.currentTarget.getBoundingClientRect())}>
+      <span><Icon size={19} /></span>
+      <small>{caption}</small>
+    </button>
+  );
+}
+
+/**
+ * A menu of the player (Android AnchoredCard): above the button that was pressed, or below it at the top of the screen, at most
+ * 60 % of the height. A choice is marked at once, and the mark glides to it; the card stays until a tap beside it or Back.
+ */
+export function Card({ title, note, items, anchor, onClose }: { title: string; note?: string; items: SheetItem[]; anchor: DOMRect | null; onClose: () => void }) {
+  useBack(true, onClose);
+  const card = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const inUse = items.findIndex((i) => i.active);
+  useEffect(() => setPicked(null), [inUse]);
+  const marked = picked ?? inUse;
+  // Opens on the choice in use.
+  useEffect(() => {
+    const list = card.current?.querySelector('.m-card__list');
+    if (list && inUse > 2) list.scrollTop = (inUse - 1) * 44;
+    card.current?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const width = 248;
+  const below = anchor !== null && anchor.top + anchor.height / 2 < window.innerHeight / 2;
+  const middle = anchor ? anchor.left + anchor.width / 2 : window.innerWidth;
+  const left = Math.max(12, Math.min(middle - width / 2, window.innerWidth - width - 12));
+  const room = !anchor ? window.innerHeight : below ? window.innerHeight - anchor.bottom - 20 : anchor.top - 20;
+  const place: React.CSSProperties = {
+    width, left, maxHeight: Math.min(room, window.innerHeight * 0.6), transformOrigin: `${middle - left}px ${below ? 0 : 100}%`,
+    ...(anchor && below ? { top: anchor.bottom + 8 } : { bottom: anchor ? window.innerHeight - anchor.top + 8 : 84 }),
+  };
+  return (
+    <div className="m-card-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="m-card" role="dialog" aria-label={title} tabIndex={-1} ref={card} style={place} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), onClose())}>
+        <h2>{title}</h2>
+        {note && <p>{note}</p>}
+        <div className="m-card__list">
+          {marked >= 0 && <i className="m-card__mark" style={{ transform: `translateY(${marked * 44}px)` }} />}
+          {items.map(({ label, icon: Icon, detail, active, onClick }, i) => (
+            <button
+              key={i}
+              type="button"
+              className={i === marked ? 'is-on' : ''}
+              aria-pressed={active === undefined ? undefined : i === marked}
+              onClick={() => {
+                onClick();
+                // A choice stays open, an action is done.
+                if (active === undefined) onClose();
+                else setPicked(i);
+              }}
+            >
+              {Icon && <Icon size={18} />}
+              <span>{label}</span>
+              {detail && <small>{detail}</small>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TopBar({ title, subtitle, onBack, home, children }: { title: string; subtitle?: string; onBack: () => void; home?: boolean; children?: ReactNode }) {
   return (
     <header className="m-topbar">

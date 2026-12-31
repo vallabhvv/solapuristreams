@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LayoutMode, type MultiviewEngineMode } from '../../hooks/useMultiview';
+import { gridOf, layoutFits, type LayoutMode, type MultiviewEngineMode } from '../../hooks/useMultiview';
 import './LayoutPicker.css';
 
 interface LayoutPickerProps {
@@ -38,23 +38,17 @@ const LAYOUTS: { mode: LayoutMode; labelKey: string; descKey: string }[] = [
         labelKey: 'layout2x2',
         descKey: 'layout2x2Desc',
     },
+    {
+        mode: '3x2',
+        labelKey: 'layout3x2',
+        descKey: 'layout3x2Desc',
+    },
+    {
+        mode: '3x3',
+        labelKey: 'layout3x3',
+        descKey: 'layout3x3Desc',
+    },
 ];
-
-const LAYOUT_LABEL_KEYS: Record<string, string> = {
-    layoutMain: 'layoutMain',
-    layoutPip: 'layoutPip',
-    layoutSbs: 'layoutSbs',
-    layoutBigBottom: 'layoutBigBottom',
-    layout2x2: 'layout2x2',
-};
-
-const LAYOUT_DESC_KEYS: Record<string, string> = {
-    layoutMainDesc: 'layoutMainDesc',
-    layoutPipDesc: 'layoutPipDesc',
-    layoutSbsDesc: 'layoutSbsDesc',
-    layoutBigBottomDesc: 'layoutBigBottomDesc',
-    layout2x2Desc: 'layout2x2Desc',
-};
 
 export function LayoutPicker({ currentLayout, onSelect, engineMode, onEngineChange, isHeroPage, onOpenChange }: LayoutPickerProps) {
     const { t } = useTranslation('player');
@@ -85,7 +79,7 @@ export function LayoutPicker({ currentLayout, onSelect, engineMode, onEngineChan
             <button
                 className={`layout-picker-btn title-bar-settings-btn ${currentLayout !== 'main' ? 'layout-picker-btn-active' : ''}`}
                 onClick={() => setOpen(o => !o)}
-                title={t('layoutLabel', { layout: t(LAYOUT_LABEL_KEYS[LAYOUTS.find(l => l.mode === currentLayout)?.labelKey || 'layoutMain'] as never) })}
+                title={t('layoutLabel', { layout: t((LAYOUTS.find(l => l.mode === currentLayout)?.labelKey || 'layoutMain') as never) })}
             >
                 <LayoutIcon mode={currentLayout} />
             </button>
@@ -117,7 +111,7 @@ export function LayoutPicker({ currentLayout, onSelect, engineMode, onEngineChan
 
                     <div className="layout-picker-divider" />
 
-                    {LAYOUTS.map(layout => (
+                    {LAYOUTS.filter(layout => layoutFits(layout.mode)).map(layout => (
                         <button
                             key={layout.mode}
                             className={`layout-picker-option ${layout.mode === currentLayout ? 'layout-picker-option-active' : ''}`}
@@ -127,8 +121,8 @@ export function LayoutPicker({ currentLayout, onSelect, engineMode, onEngineChan
                                 <LayoutPreview mode={layout.mode} />
                             </div>
                             <div className="layout-picker-option-text">
-                                <span className="layout-picker-option-label">{t(LAYOUT_LABEL_KEYS[layout.labelKey] as never)}</span>
-                                <span className="layout-picker-option-desc">{t(LAYOUT_DESC_KEYS[layout.descKey] as never)}</span>
+                                <span className="layout-picker-option-label">{t(layout.labelKey as never)}</span>
+                                <span className="layout-picker-option-desc">{t(layout.descKey as never)}</span>
                             </div>
                             {layout.mode === currentLayout && (
                                 <span className="layout-picker-check">✓</span>
@@ -169,14 +163,15 @@ function LayoutIcon({ mode }: { mode: LayoutMode }) {
             </svg>
         );
     }
-    if (mode === '2x2') {
-        // 4-cell grid
+    const grid = gridOf(mode);
+    if (grid) {
+        const w = (14 - 2 * (grid.columns - 1)) / grid.columns;
+        const h = (14 - 2 * (grid.rows - 1)) / grid.rows;
         return (
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor" opacity="0.9" />
-                <rect x="9" y="1" width="6" height="6" rx="1" fill="currentColor" opacity="0.5" />
-                <rect x="1" y="9" width="6" height="6" rx="1" fill="currentColor" opacity="0.5" />
-                <rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" opacity="0.5" />
+                {Array.from({ length: grid.columns * grid.rows }, (_, i) => (
+                    <rect key={i} x={1 + (i % grid.columns) * (w + 2)} y={1 + Math.floor(i / grid.columns) * (h + 2)} width={w} height={h} rx="0.75" fill="currentColor" opacity={i === 0 ? 0.9 : 0.5} />
+                ))}
             </svg>
         );
     }
@@ -193,6 +188,7 @@ function LayoutIcon({ mode }: { mode: LayoutMode }) {
 
 // Small grid preview in dropdown
 function LayoutPreview({ mode }: { mode: LayoutMode }) {
+    const grid = gridOf(mode);
     return (
         <div className="layout-preview">
             {mode === 'main' && (
@@ -212,12 +208,10 @@ function LayoutPreview({ mode }: { mode: LayoutMode }) {
                     <div className="lp-cell lp-cell-secondary" />
                 </div>
             )}
-            {mode === '2x2' && (
-                <div className="lp-grid-2x2">
+            {grid && (
+                <div className="lp-grid-2x2" style={{ gridTemplateColumns: `repeat(${grid.columns}, 1fr)`, gridTemplateRows: `repeat(${grid.rows}, 1fr)` }}>
                     <div className="lp-cell lp-cell-main" />
-                    <div className="lp-cell lp-cell-secondary" />
-                    <div className="lp-cell lp-cell-secondary" />
-                    <div className="lp-cell lp-cell-secondary" />
+                    {Array.from({ length: grid.columns * grid.rows - 1 }, (_, i) => <div key={i} className="lp-cell lp-cell-secondary" />)}
                 </div>
             )}
             {mode === 'bigbottom' && (

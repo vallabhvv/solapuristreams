@@ -669,6 +669,22 @@ pub async fn get_log<R: Runtime>(app: &AppHandle<R>, tail: usize) -> Result<Valu
     }))
 }
 
+/// Opens a stream with its own headers and keys. `Mpv::command` writes the command as one line of text, so an address
+/// with a space broke and one with ";" could add commands of its own: here every argument stays one argument.
+pub fn load_stream(mpv: &Mpv, address: &str) -> Result<(), String> {
+    let args = std::iter::once("loadfile".to_string())
+        .chain(crate::stream_address::parse(address).loadfile_args())
+        .map(std::ffi::CString::new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut argv: Vec<*const std::os::raw::c_char> = args.iter().map(|a| a.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    match unsafe { libmpv2_sys::mpv_command(mpv.ctx.as_ptr(), argv.as_mut_ptr() as *mut *const std::os::raw::c_char) } {
+        0.. => Ok(()),
+        code => Err(format!("mpv error {}", code)),
+    }
+}
+
 pub async fn load_file<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<(), String> {
     let state = app.state::<MpvCoreState>();
     let mpv = {
@@ -687,8 +703,7 @@ pub async fn load_file<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<()
         }
     };
 
-    mpv.command("loadfile", &[&url])
-        .map_err(|e| format!("loadfile error: {:?}", e))?;
+    load_stream(&mpv, &url).map_err(|e| format!("loadfile error: {}", e))?;
 
     let mut current = state.current_url.lock().unwrap();
     *current = Some(url);

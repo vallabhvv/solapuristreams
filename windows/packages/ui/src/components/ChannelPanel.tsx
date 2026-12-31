@@ -1,3 +1,12 @@
+import { gridOf, type SlotId } from '../hooks/useMultiview';
+import { PlaylistCard } from './PlaylistCard';
+import { later } from './later';
+const CustomGroupManager = later(() => import('./CustomGroupManager').then((m) => m.CustomGroupManager));
+const FailoverGroupListModal = later(() => import('./FailoverGroupListModal').then((m) => m.FailoverGroupListModal));
+const PlaylistListModal = later(() => import('./PlaylistListModal').then((m) => m.PlaylistListModal));
+const EpgEditorModal = later(() => import('./EpgEditorModal').then((m) => m.EpgEditorModal));
+const ChannelManager = later(() => import('./settings/ChannelManager').then((m) => m.ChannelManager));
+
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useSourceVersion } from '../contexts/SourceVersionContext';
@@ -12,13 +21,8 @@ import { ChannelRow } from './ChannelRow';
 import { ProgramContextMenu } from './ProgramContextMenu';
 import { SearchResultRow } from './SearchResultRow';
 import { WatchlistRow } from './WatchlistRow';
-import { ChannelManager } from './settings/ChannelManager';
 import { FavoriteManager } from './settings/FavoriteManager';
-import { CustomGroupManager } from './CustomGroupManager';
-import { FailoverGroupListModal } from './FailoverGroupListModal';
 import { ViewAllProgramsModal } from './ViewAllProgramsModal';
-import { PlaylistListModal } from './PlaylistListModal';
-import { EpgEditorModal } from './EpgEditorModal';
 
 import { useChannelSortOrder, useEpgView, useEpgVisibleHours, useEpgClockFormat, useEpgShowDate, useUIStore, useEpgThreeColumn, useEpgThreeColumnRowLayout, isThreeColumnRowActive, isVerticalPreviewLayoutActive } from '../stores/uiStore';
 import { NowPlayingBar } from './NowPlayingBar';
@@ -111,8 +115,8 @@ interface ChannelRowData {
   onPlayCatchup?: (channel: StoredChannel, programTitle: string, startTimeMs: number, durationMinutes: number, programDesc?: string) => void;
   handleFavoriteToggle: () => void;
   categoryId: string | null;
-  currentLayout?: string;
-  onSendToSlot?: (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName?: string | null) => void;
+  currentLayout?: LayoutMode;
+  onSendToSlot?: (slotId: SlotId, channelName: string, channelUrl: string, sourceName?: string | null) => void;
   onPlayInPopout?: (channel: StoredChannel) => void;
   onPlayInExternal?: (channel: StoredChannel) => void;
   currentChannel?: StoredChannel | null;
@@ -225,8 +229,8 @@ interface SearchProgramRowData {
   visibleHours: number;
   handleSearchChannelClick: (channel: StoredChannel) => void;
   refreshSearchResults: () => void;
-  currentLayout?: string;
-  onSendToSlot?: (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName?: string | null) => void;
+  currentLayout?: LayoutMode;
+  onSendToSlot?: (slotId: SlotId, channelName: string, channelUrl: string, sourceName?: string | null) => void;
   onPlayInPopout?: (channel: StoredChannel) => void;
   onPlayInExternal?: (channel: StoredChannel) => void;
   includeSourceInSearch?: boolean;
@@ -319,13 +323,13 @@ interface ChannelPanelProps {
   watchlistItems?: WatchlistItem[];
   onWatchlistRefresh?: () => void;
   // Multiview props
-  currentLayout?: string;
+  currentLayout?: LayoutMode;
   multiviewEngineMode?: MultiviewEngineMode;
-  onSendToSlot?: (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName?: string | null) => void;
+  onSendToSlot?: (slotId: SlotId, channelName: string, channelUrl: string, sourceName?: string | null) => void;
   multiviewSlots?: ViewerSlot[];
-  onSwapWithMain?: (slotId: 2 | 3 | 4) => void;
-  onStopSlot?: (slotId: 2 | 3 | 4) => void;
-  onReloadSlot?: (slotId: 2 | 3 | 4) => void;
+  onSwapWithMain?: (slotId: SlotId) => void;
+  onStopSlot?: (slotId: SlotId) => void;
+  onReloadSlot?: (slotId: SlotId) => void;
   showSettingsPopup?: boolean;
   // Search display props
   includeSourceInSearch?: boolean;
@@ -2594,7 +2598,7 @@ export function ChannelPanel({
 
   const isMultiview = currentLayout && currentLayout !== 'main';
   const isHls = multiviewEngineMode === 'hls';
-  const showMultiviewGrid = isMultiview && (currentLayout === '2x2' || currentLayout === 'bigbottom');
+  const showMultiviewGrid = isMultiview && (gridOf(currentLayout) !== null || currentLayout === 'bigbottom');
   const showMultiviewSplit = isMultiview && (currentLayout === 'pip' || currentLayout === 'sbs');
 
   // Handle Video Resizing for Preview Mode via ResizeObserver
@@ -3186,7 +3190,7 @@ export function ChannelPanel({
         {/* The actual video is rendered by MPV "under" this transparent div */}
         {/* Only show placeholder when truly no channel is selected (not in watchlist/favorites mode with a selection) */}
         {!selectedChannel && !isWatchlistMode && categoryId !== '__favorites__' && categoryId !== '__recent__' && (
-          <div className="guide-preview-placeholder">{t('selectAChannel')}</div>
+          <PlaylistCard sourceId={sourceId?.startsWith('playlist:') ? null : sourceId ?? null} />
         )}
         {/* Show Error Overlay if there is an error */}
         {error && (

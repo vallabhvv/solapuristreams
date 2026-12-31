@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,6 +68,9 @@ import solapuri.streams.feature.catalog.Texts
 import solapuri.streams.feature.catalog.graphViewModel
 import solapuri.streams.tv.BuildConfig
 
+/** Room for the highlight around the first result, which stays level with the titles above it. */
+private val ResultRow = Modifier.offset(x = (-6).dp)
+
 @Composable
 fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit) {
     val vm = graphViewModel { SearchViewModel(it) }
@@ -76,19 +80,8 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
     val context = LocalContext.current
     val extras = StreamsThemeExtras.current
     val results = state.results
-    val prefs = remember { context.getSharedPreferences("tv_search", android.content.Context.MODE_PRIVATE) }
-    var history by remember { mutableStateOf(prefs.getString("history", "").orEmpty().split('\n').filter { it.isNotBlank() }) }
-    // Remember what was searched (most recent first, 12 at most) when a result is opened or Search is pressed.
-    // Settings › Other › Search › Show search history.
-    val showHistory = solapuri.streams.feature.catalog.LocalAppGraph.current.options.options.collectAsStateWithLifecycle().value
-        .bool(solapuri.streams.core.data.Opt.SEARCH_HISTORY)
-    val saveSearch: () -> Unit = {
-        val q = query.trim()
-        if (q.length >= 2 && showHistory) {
-            history = (listOf(q) + history.filterNot { it.equals(q, ignoreCase = true) }).take(12)
-            prefs.edit().putString("history", history.joinToString("\n")).apply()
-        }
-    }
+    val history by vm.history.collectAsStateWithLifecycle()
+    val saveSearch = vm::rememberSearch
 
     // Long press on a result: the same options as in Movies, Shows and the TV guide.
     val moviesVm = solapuri.streams.feature.catalog.graphViewModel { solapuri.streams.feature.catalog.MoviesViewModel(it) }
@@ -114,8 +107,8 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
     // Settings › Other › Search › Stay on search screen when switching channels.
     val graphForSearch = solapuri.streams.feature.catalog.LocalAppGraph.current
     val playFromSearch: (solapuri.streams.core.model.Channel) -> Unit = { c ->
-        solapuri.streams.core.player.PlayerHooks.returnToCaller = graphForSearch.options.options.value.bool(solapuri.streams.core.data.Opt.SEARCH_STAY)
-        Playback.start(context, vm.playRequest(c))
+        val stay = graphForSearch.options.options.value.bool(solapuri.streams.core.data.Opt.SEARCH_STAY)
+        Playback.start(context, vm.playRequest(c), caller = if (stay) solapuri.streams.core.player.PlayerHooks.Caller.SEARCH else null)
     }
     // Voice search (when the device has a speech recogniser): the words become the search.
     val voiceIntent = remember {
@@ -177,13 +170,13 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
         }
         Spacer(Modifier.height(14.dp))
         when {
-            query.trim().length < 2 -> if (history.isEmpty() || !showHistory) {
+            query.trim().length < 2 -> if (history.isEmpty()) {
                 TvEmpty("Search your playlist", "Press OK on the box above and type at least 2 letters.")
             } else {
                 // Recent searches, like a set-top box: OK searches again.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Search history", style = MaterialTheme.typography.labelLarge, color = extras.textMuted, modifier = Modifier.weight(1f))
-                    androidx.tv.material3.Button(onClick = { history = emptyList(); prefs.edit().remove("history").apply() }, colors = tvButtonColors(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("Clear") }
+                    androidx.tv.material3.Button(onClick = vm::clearHistory, colors = tvButtonColors(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("Clear") }
                 }
                 Spacer(Modifier.height(8.dp))
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), modifier = Modifier.fillMaxWidth(0.6f)) {
@@ -216,10 +209,11 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                 val series = (seriesPlaylists.firstOrNull { it.first.id == seriesPick } ?: seriesPlaylists.firstOrNull())?.second?.series.orEmpty()
                 val channels = (channelPlaylists.firstOrNull { it.first.id == channelPick } ?: channelPlaylists.firstOrNull())?.second?.channels.orEmpty()
                 LazyColumn(contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (state.close) item { Text(Texts.closeMatches(state.query), style = MaterialTheme.typography.bodyMedium, color = extras.textSecondary) }
                     if (movies.isNotEmpty()) {
                         item { SearchPills("Movies", moviePlaylists.map { it.first }, moviePick ?: moviePlaylists.first().first.id) { moviePick = it } }
                         item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(6.dp), modifier = ResultRow) {
                                 items(movies, key = { "m${it.playlistId}/${it.id}" }) { m ->
                                     val coords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                                     val first = m.id == movies.first().id
@@ -236,7 +230,7 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                     if (series.isNotEmpty()) {
                         item { SearchPills("Shows", seriesPlaylists.map { it.first }, seriesPick ?: seriesPlaylists.first().first.id) { seriesPick = it } }
                         item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(6.dp), modifier = ResultRow) {
                                 items(series, key = { "s${it.playlistId}/${it.id}" }) { s ->
                                     val coords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                                     val first = movies.isEmpty() && s.id == series.first().id
@@ -253,7 +247,7 @@ fun TvSearchScreen(onOpenMovie: (Movie) -> Unit, onOpenSeries: (Series) -> Unit)
                     if (channels.isNotEmpty()) {
                         item { SearchPills("Channels", channelPlaylists.map { it.first }, channelPick ?: channelPlaylists.first().first.id) { channelPick = it } }
                         item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(6.dp), modifier = ResultRow) {
                                 items(channels, key = { "c${it.playlistId}/${it.id}" }) { c ->
                                     val coords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                                     val first = movies.isEmpty() && series.isEmpty() && c.id == channels.first().id
@@ -303,7 +297,9 @@ internal fun ChannelOptionsMenu(channel: solapuri.streams.core.model.Channel, an
     val favourites by remember(channel.playlistId) { graph.catalog.favoriteIds(channel.playlistId, solapuri.streams.core.model.ContentKind.LIVE) }.collectAsStateWithLifecycle(emptySet())
     var programmes by remember { mutableStateOf<List<solapuri.streams.core.model.Programme>>(emptyList()) }
     var remindFor by remember { mutableStateOf<solapuri.streams.core.model.Programme?>(null) }
+    var canRecord by remember { mutableStateOf(false) }
     LaunchedEffect(channel.id) {
+        canRecord = graph.playback.canSave(channel.playlistId, channel.id)
         val key = channel.epgChannelId ?: return@LaunchedEffect
         val now = System.currentTimeMillis()
         programmes = runCatching { graph.epg.schedule(channel.playlistId, key, now - 60_000L, now + 12 * 3_600_000L) }.getOrDefault(emptyList())
@@ -333,7 +329,7 @@ internal fun ChannelOptionsMenu(channel: solapuri.streams.core.model.Channel, an
         subtitle = current?.let { "${it.title} · ${timeFormat.format(java.util.Date(it.startMs))}–${timeFormat.format(java.util.Date(it.stopMs))}" },
         items = buildList {
             add(TvMenuItem("Watch", androidx.compose.material.icons.Icons.Filled.PlayArrow, onClick = onWatch))
-            add(TvMenuItem("Record until ${timeFormat.format(java.util.Date(stopAt))}", dot = solapuri.streams.core.designsystem.StreamsPalette.live) {
+            if (canRecord) add(TvMenuItem("Record until ${timeFormat.format(java.util.Date(stopAt))}", dot = solapuri.streams.core.designsystem.StreamsPalette.live) {
                 saveWithPermission { media.recordLive(channel.playlistId, channel.id, stopAt, current?.title) }
             })
             if (next != null) add(TvMenuItem("Set reminder · ${timeFormat.format(java.util.Date(next.startMs))} ${next.title}", androidx.compose.material.icons.Icons.Filled.Notifications, keepOpen = true) { remindFor = next })

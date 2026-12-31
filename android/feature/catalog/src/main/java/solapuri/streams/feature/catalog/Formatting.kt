@@ -15,6 +15,13 @@ object Texts {
     const val STALKER_TAKES_TIME = "Movies and series take a few minutes to load. You can watch meanwhile."
     const val STALKER_LOADING = "Movies and series are still loading. You can watch meanwhile."
 
+    /** Above search results when nothing had the words as typed. */
+    fun closeMatches(query: String) = "No exact match for \"${query.trim()}\". These are the closest titles."
+
+    /** "Just now", "5 minutes ago", "Yesterday"... */
+    fun ago(time: Long): String =
+        if (System.currentTimeMillis() - time < 60_000) "Just now" else android.text.format.DateUtils.getRelativeTimeSpanString(time).toString()
+
     fun sync(state: SyncState): String = when (state) {
         SyncState.Idle -> ""
         is SyncState.Running -> when (state.stage) {
@@ -31,6 +38,7 @@ object Texts {
 
     fun guide(state: EpgState): String = when (state) {
         EpgState.Idle -> ""
+        EpgState.NoSource -> "This playlist has no TV guide. You can add a guide link in Settings › EPG."
         is EpgState.Running -> "Updating TV guide… ${count(state.programmes)} programmes"
         is EpgState.Done -> buildString {
             append("TV guide: ${plural(state.programmes, "programme")} for ${plural(state.channelsMatched, "channel")}")
@@ -60,6 +68,10 @@ object Texts {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(epochMs))
 
     fun time(epochMs: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(epochMs))
+
+    /** A recording that has not begun: "Scheduled · 31 Dec 2026 21:00–22:00" (the programme's times). */
+    fun scheduled(job: solapuri.streams.core.data.media.MediaJob): String =
+        "Scheduled · " + dateTime(job.startMs ?: 0L) + (job.endMs?.let { "–${time(it)}" } ?: "")
 
     /** File size: "820 KB", "412 MB", "1.84 GB". */
     fun bytes(n: Long): String = when {

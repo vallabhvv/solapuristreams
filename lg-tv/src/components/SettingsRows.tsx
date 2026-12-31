@@ -232,6 +232,7 @@ export function SettingTextBlock({ heading, text }: { heading?: string; text: st
 export function RadioDot({ selected }: { selected: boolean }) {
   return (
     <div
+      className="tv-radio"
       style={{
         width: 20,
         height: 20,

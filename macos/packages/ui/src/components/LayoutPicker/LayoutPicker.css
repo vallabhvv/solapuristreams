@@ -28,6 +28,12 @@
     animation: lpDropIn 0.12s ease-out;
 }
 
+/* No window buttons to the right of it on a Mac: opened to the right it left the window. */
+.app.is-macos .layout-picker-dropdown {
+    left: auto;
+    right: 0;
+}
+
 .layout-picker-dropdown.shifted-left {
     position: fixed;
     top: 48px;

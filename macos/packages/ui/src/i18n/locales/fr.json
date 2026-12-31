@@ -302,7 +302,7 @@
     "exitFullscreen": "Quitter le plein écran",
     "reminderMinutesBefore": "Rappel : {{minutes}} min avant",
     "autoSwitchSecondsBefore": "Bascule automatique {{seconds}}s avant",
-    "searchPlaceholder": "Rechercher des chaînes et l'EPG",
+    "searchPlaceholder": "Tout rechercher",
     "rec": "ENREG",
     "live": "EN DIRECT",
     "running": "En cours",
@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} résultats",
     "resultsCount_two": "{{count}} résultats",
     "resultsCount_zero": "{{count}} résultats",
-    "syncPerformanceNote": "Pendant la synchronisation, les performances peuvent être plus lentes."
+    "syncPerformanceNote": "Pendant la synchronisation, les performances peuvent être plus lentes.",
+    "oneStreamNotPlaylist": "Ce lien est un flux unique, pas une playlist. Ouvrez-le dans Flux unique.",
+    "noChannelsInAnswer": "La playlist est revenue vide. Vos chaînes ont été conservées.",
+    "downloadEmpty": "Le serveur n'a rien envoyé à enregistrer.",
+    "downloadIsPage": "Le serveur a envoyé une page web au lieu de la vidéo.",
+    "downloadContinues": "Connexion perdue. Reprise automatique…"
   },
   "nav": {
     "epgButtons": {
@@ -417,11 +422,13 @@
     "items": {
       "calendar": "Calendrier",
       "cast": "Cast",
+      "catchup": "Rattrapage",
       "downloads": "Téléchargements",
       "movies": "Films",
       "series": "Séries",
       "liveTv": "TV en direct",
-      "settings": "Paramètres"
+      "settings": "Paramètres",
+      "stream": "Flux unique"
     }
   },
   "settings": {
@@ -2617,7 +2624,8 @@
     "stalkerServerSearchTab": "Stalker Recherche serveur",
     "stalkerServerSearchLoadAllResults": "Charger tous les résultats",
     "stalkerServerSearchAllSources": "Toutes les sources Stalker",
-    "stalkerServerSearchProgressSources": "Recherche sur les serveurs ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Recherche sur les serveurs ({{current}}/{{total}})...",
+    "continueWatching": "Continuer à regarder"
   },
   "dvr": {
     "resetTitle": "Réinitialiser",
@@ -3195,7 +3203,30 @@
       "fetching": "Récupération des informations...",
       "dismissHintEsc": "Fermeture automatique dans {{seconds}}s · Échap pour fermer",
       "dismissHint": "Fermeture automatique dans {{seconds}}s · Échap ou {{key}} pour fermer"
-    }
+    },
+    "protectedStream": "Ce flux est protégé et ne peut pas être lu ici.",
+    "smoothStream": "Ce type de flux (SmoothStreaming) ne peut pas être lu ici.",
+    "noInternet": "Pas de connexion Internet",
+    "noInternetAdvice": "La lecture reprend toute seule dès le retour d'Internet.",
+    "serverBusy": "Le serveur est occupé",
+    "serverBusyAdvice": "Trop de spectateurs ou une panne chez le fournisseur. Réessayez dans un instant.",
+    "notPlayable": "Ce flux ne peut pas être lu",
+    "notPlayableAdvice": "Il est peut-être hors antenne ou dans un format que l'application ne peut pas ouvrir.",
+    "capSound": "Son",
+    "capSubtitles": "Sous-titres",
+    "capFullScreen": "Plein écran",
+    "capGuide": "Guide",
+    "capInfo": "Infos",
+    "capConnection": "Connexion",
+    "capPicture": "Image",
+    "capSmallWindow": "Petite fenêtre",
+    "capSpeed": "Vitesse",
+    "chooseChannel": "Choisir une chaîne",
+    "layout3x2": "6 fenêtres",
+    "layout3x2Desc": "3 en largeur, 2 en hauteur",
+    "layout3x3": "9 fenêtres",
+    "layout3x3Desc": "3 en largeur, 3 en hauteur",
+    "connectionLimit": "Connexions autorisées par cette playlist : {{count}}. D'autres fenêtres risquent de ne pas s'ouvrir."
   },
   "cast": {
     "disabledTitle": "Google Cast (désactivé)",
@@ -3904,5 +3935,48 @@
     "uaRowSource": "User-agent de la source",
     "uaRowNone": "Aucun user-agent",
     "uaRowBrowser": "User-agent du navigateur"
+  },
+  "masterSearch": {
+    "seeAll": "Tout voir",
+    "liveChannels": "Chaînes en direct",
+    "onGuide": "Dans le guide TV",
+    "searching": "Recherche…"
+  },
+  "catchup": {
+    "search": "Rechercher des émissions et des chaînes",
+    "allPlaylists": "Toutes les playlists",
+    "pickChannel": "Choisissez une chaîne pour voir ses émissions passées",
+    "noChannels": "Aucune de vos playlists ne propose le rattrapage"
+  },
+  "singleStream": {
+    "url": "Adresse du flux",
+    "hint": "Lit les liens HLS, DASH, TS, MP4, RTMP et RTSP. Le flux n'est pas enregistré comme playlist.",
+    "keys": "Clés ClearKey (kid:key)",
+    "ownAgent": "User-Agent personnel",
+    "history": "Historique",
+    "saveHistory": "Enregistrer l'historique",
+    "sortNewest": "Plus récents d'abord",
+    "sortOldest": "Plus anciens d'abord",
+    "sortName": "Par nom",
+    "deleteAll": "Tout supprimer",
+    "deleteAllAsk": "Supprimer tout l'historique ?",
+    "noHistory": "Rien n'a encore été lu.",
+    "errEmpty": "Saisissez une adresse.",
+    "errAddress": "L'adresse doit commencer par http://, https://, rtmp:// ou rtsp://",
+    "errAgent": "Saisissez un User-Agent.",
+    "errKeys": "Les clés ont cette forme : kid:key, 32 caractères chacune."
+  },
+  "playlistCard": {
+    "validUntil": "Valable jusqu'au",
+    "never": "Sans date de fin",
+    "expired": "Expiré",
+    "daysLeft": "Jours restants : {{count}}",
+    "connections": "Connexions",
+    "activeOfMax": "{{active}} sur {{max}} utilisées",
+    "atMost": "Jusqu'à {{max}}",
+    "allInUse": "Toutes utilisées",
+    "channels": "Chaînes",
+    "updated": "Dernière mise à jour",
+    "choose": "Choisissez une chaîne pour commencer à regarder."
   }
 }

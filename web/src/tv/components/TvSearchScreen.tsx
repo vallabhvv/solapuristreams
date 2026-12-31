@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Play } from 'lucide-react';
+import { FEW, findTitles } from '../../titleSearch';
 import { createHeldOkState } from '../services/heldOk';
 import type { Channel, Movie, NowNextEpg, Series } from '../types';
 import { ChannelTile, PosterTile } from './MediaTiles';
@@ -127,24 +128,24 @@ export function TvSearchScreen({
 
   const trimmed = query.trim();
   const q = trimmed.toLowerCase();
+  // The closest titles need longer: they follow when the typing rests.
+  const [close, setClose] = useState(false);
+  useEffect(() => {
+    setClose(false);
+    const t = window.setTimeout(() => setClose(true), 220);
+    return () => window.clearTimeout(t);
+  }, [q]);
 
-  const matchedMovies = useMemo(
-    () => (q.length >= 2 ? movies.filter((m) => m.name.toLowerCase().includes(q)).slice(0, 28) : []),
-    [movies, q],
-  );
-  const matchedSeries = useMemo(
-    () => (q.length >= 2 ? series.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 28) : []),
-    [series, q],
-  );
-  const matchedChannels = useMemo(() => {
-    if (q.length < 2) return [];
-    const list = channels.filter((c) => c.name.toLowerCase().includes(q) || String(c.number) === q);
-    if (favoritesFirst) {
-      const favSet = new Set(favourites);
-      list.sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
-    }
-    return list.slice(0, 36);
-  }, [channels, favoritesFirst, favourites, q]);
+  const { matchedMovies, matchedSeries, matchedChannels } = useMemo(() => {
+    if (q.length < 2) return { matchedMovies: [], matchedSeries: [], matchedChannels: [] };
+    const all = (near: boolean) => ({ matchedMovies: findTitles(movies, q, 28, near), matchedSeries: findTitles(series, q, 28, near), matchedChannels: findTitles(channels, q, 36, near) });
+    const exact = all(false);
+    const out = close && exact.matchedMovies.length + exact.matchedSeries.length + exact.matchedChannels.length < FEW ? all(true) : exact;
+    const numbered = /^\d+$/.test(q) ? channels.find((c) => String(c.number) === q) : undefined;
+    if (numbered && !out.matchedChannels.includes(numbered)) out.matchedChannels.unshift(numbered);
+    if (favoritesFirst) out.matchedChannels.sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
+    return out;
+  }, [channels, close, favSet, favoritesFirst, movies, q, series]);
 
   const totalMatches = matchedMovies.length + matchedSeries.length + matchedChannels.length;
 
@@ -239,7 +240,7 @@ export function TvSearchScreen({
             </div>
           )
         ) : totalMatches === 0 ? (
-          <div style={{ paddingTop: 18, fontSize: 16, color: 'var(--text2)' }}>
+          <div style={{ paddingTop: 18, fontSize: 16, color: 'var(--text2)', visibility: close ? 'visible' : 'hidden' }}>
             No results for &ldquo;{trimmed}&rdquo;
           </div>
         ) : (

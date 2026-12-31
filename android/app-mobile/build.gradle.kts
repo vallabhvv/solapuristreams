@@ -6,8 +6,8 @@ android {
     namespace = "solapuri.streams.mobile"
 
     defaultConfig {
-        versionCode = 48
-        versionName = "0.2.0"
+        versionCode = 49
+        versionName = "0.2.1"
     }
 }
 

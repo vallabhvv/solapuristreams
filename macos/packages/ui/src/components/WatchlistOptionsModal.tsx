@@ -68,6 +68,7 @@ export function WatchlistOptionsModal({
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         onCancel();
       }
     };

@@ -1,7 +1,9 @@
 import { recordOptions } from './TvExtras';
 import { canSave } from '../../downloads';
+import { canRecord } from '../../shared';
 import { useEffect, useRef } from 'react';
 import { Captions,
+  Clock,
   Film,
   History,
   ListVideo,
@@ -66,6 +68,8 @@ interface Props {
   onLockControls: () => void;
   onReloadStream: () => void;
   onOpenGuide: () => void;
+  onOpenCatchup: () => void;
+  onPlayCatchup: (ch: Channel, p: Programme) => void;
   onOpenSettings: () => void;
   onInteraction: () => void;
 }
@@ -122,6 +126,8 @@ export function PlayerOverlay({
   onLockControls,
   onReloadStream,
   onOpenGuide,
+  onOpenCatchup,
+  onPlayCatchup,
   onOpenSettings,
   onInteraction,
 }: Props) {
@@ -165,17 +171,19 @@ export function PlayerOverlay({
         onSelectGroup={onSelectGroup}
         onSelectChannel={onSelectChannel}
         onSelectSection={onSelectSection}
+        onPlayCatchup={onPlayCatchup}
         onClose={() => onModeChange('none')}
         onInteraction={onInteraction}
       />
     );
   }
 
-  const records = canSave() ? recordOptions(channel, epg) : [];
+  const records = canSave() && canRecord(channel) ? recordOptions(channel, epg) : [];
   const recording = records[0]?.selected;
   const extra: PlayerExtraButton[] = [
     { id: 'multiview', icon: LayoutGrid, label: 'Multiview', onClick: () => onSelectSection('multi') },
-    ...(canSave() ? [{ id: 'record', icon: recording ? CircleStop : Circle, label: recording ? 'Recording' : 'Record', active: recording || activeChoice === 'record', onClick: () => onActiveChoiceChange('record') }] : []),
+    ...(channel.catchupDays ? [{ id: 'catchup', icon: History, label: 'Catch-up', onClick: onOpenCatchup }] : []),
+    ...(records.length ? [{ id: 'record', icon: recording ? CircleStop : Circle, label: recording ? 'Recording' : 'Record', active: recording || activeChoice === 'record', onClick: () => onActiveChoiceChange('record') }] : []),
   ];
   const idx = channels.findIndex((c) => c.id === channel.id);
   const stripStart = Math.max(0, idx - 6);
@@ -195,7 +203,7 @@ export function PlayerOverlay({
     { id: 'guide', icon: ListVideo, label: 'Guide', onClick: onOpenGuide },
     {
       id: 'recent',
-      icon: History,
+      icon: Clock,
       label: 'Recent',
       onClick: () => {
         onSelectGroup('__recent__');
@@ -386,6 +394,14 @@ export function PlayerOverlay({
             {/* Horizontal nearby ChannelCards (matching ChannelStrip lines 1005-1047) */}
             <div
               className="no-scrollbar"
+              onKeyDown={(e) => {
+                // Down goes to the first button, not to the one that happens to be below.
+                if (e.keyCode !== 40) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onInteraction();
+                railBtnRefs.current[0]?.focus();
+              }}
               style={{
                 display: 'flex',
                 gap: 10,
@@ -478,7 +494,7 @@ export function PlayerOverlay({
                   nextBtn?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
                 }
               }}
-              className="no-scrollbar"
+              className="no-scrollbar tv-action-rail"
               style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px', overflowX: 'auto' }}
             >
               {quickActions.map((opt, idx) => {

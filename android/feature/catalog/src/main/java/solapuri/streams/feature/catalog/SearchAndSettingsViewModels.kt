@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
@@ -39,38 +40,57 @@ data class SearchState(
     val searching: Boolean = false,
     val results: SearchResults? = null,
     val byPlaylist: List<Pair<Playlist, SearchResults>> = emptyList(),
+    /** Nothing had the words as typed: these are the closest titles. */
+    val close: Boolean = false,
 )
+
+/** Fewer results than this as typed: close matches are looked for too. */
+private const val FEW_RESULTS = 5
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class SearchViewModel(private val graph: AppGraph) : ViewModel() {
     private val query = MutableStateFlow("")
     val queryText: StateFlow<String> = query.asStateFlow()
 
-    val state: StateFlow<SearchState> = combine(query.debounce(300), graph.playlists.activePlaylist, graph.playlists.playlists, graph.parental.includeLocked) { q, p, all, include ->
+    val state: StateFlow<SearchState> = combine(query.debounce(200), graph.playlists.activePlaylist, graph.playlists.playlists, graph.parental.includeLocked) { q, p, all, include ->
         SearchParams(q, p, all, include)
     }.flatMapLatest { (q, playlist, all, include) ->
-        if (playlist == null || q.trim().length < 2) return@flatMapLatest flowOf(SearchState(query = q))
+        if (playlist == null) return@flatMapLatest flowOf(SearchState(query = q))
+        // Every enabled playlist, the one in use first.
+        val o = graph.options.options.value
+        val playlists = (listOf(playlist) + all.filter { it.id != playlist.id }).filter { o.playlistEnabled(it.id) || it.id == playlist.id }
+        graph.catalog.openSearch(playlists.map { it.id }, include)
+        if (q.trim().length < 2) return@flatMapLatest flowOf(SearchState(query = q))
         kotlinx.coroutines.flow.flow {
-            val o = graph.options.options.value
-            // Every enabled playlist, the one in use first.
-            val playlists = (listOf(playlist) + all.filter { it.id != playlist.id }).filter { o.playlistEnabled(it.id) || it.id == playlist.id }
-            suspend fun found(searching: Boolean): SearchState {
-                val byPlaylist = kotlinx.coroutines.coroutineScope {
-                    playlists.map { p -> async { p to searchIn(p.id, q, include) } }.map { it.await() }
-                }.filter { !it.second.isEmpty }
-                val results = byPlaylist.firstOrNull { it.first.id == playlist.id }?.second ?: SearchResults(emptyList(), emptyList(), emptyList())
-                return SearchState(query = q, searching = searching, results = results, byPlaylist = byPlaylist)
+            val none = SearchResults(emptyList(), emptyList(), emptyList())
+            val exact = HashMap<Long, SearchResults>()
+            val close = HashMap<Long, SearchResults>()
+            fun few() = exact.values.sumOf { it.size } < FEW_RESULTS
+            suspend fun show(searching: Boolean) {
+                val found = playlists.associateWith { p -> (exact[p.id] ?: none) + (close[p.id] ?: none) }
+                emit(SearchState(q, searching, found[playlist] ?: none, found.filterValues { !it.isEmpty }.toList(), close = exact.values.all { it.isEmpty }))
             }
-            // What the app already has shows at once; Stalker portals are asked as well (their titles are not all
-            // loaded), and the list fills in when they answer. The screen shows a loading animation meanwhile.
+            // The playlist in use answers first, the others fill in.
+            playlists.forEach { p ->
+                exact[p.id] = searchIn(p.id, q, include)
+                // Hardly anything as typed: probably a spelling mistake. The closest titles follow what was found.
+                if (p == playlist && few()) close[p.id] = graph.catalog.searchClose(p.id, q, include)
+                if (exact.getValue(p.id).size + (close[p.id]?.size ?: 0) > 0) show(searching = true)
+            }
+            // Stalker portals are asked as well (their titles are not all loaded), and the list fills in when they answer.
             val portals = playlists.filter { graph.catalog.searchesPortal(it.id) }
-            emit(found(searching = portals.isNotEmpty()))
-            if (portals.isEmpty()) return@flow
-            kotlinx.coroutines.delay(250) // still typing: a newer query replaces this one before the portal is asked
-            kotlinx.coroutines.coroutineScope { portals.map { p -> async { graph.catalog.searchPortal(p.id, q) } }.forEach { it.await() } }
-            emit(found(searching = false))
+            if (portals.isNotEmpty()) {
+                show(searching = true)
+                kotlinx.coroutines.delay(250) // still typing: a newer query replaces this one before the portal is asked
+                kotlinx.coroutines.coroutineScope { portals.map { p -> async { graph.catalog.searchPortal(p.id, q); exact[p.id] = searchIn(p.id, q, include) } }.forEach { it.await() } }
+            }
+            if (few()) playlists.drop(1).forEach { p ->
+                close[p.id] = graph.catalog.searchClose(p.id, q, include)
+                if (!close.getValue(p.id).isEmpty) show(searching = true)
+            }
+            show(searching = false)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchState())
+    }.onCompletion { graph.catalog.closeSearch() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchState())
 
     /** True while the query typed is not searched yet (the debounce): the screen shows the loading animation. */
     val pending: StateFlow<Boolean> = combine(query, state) { q, s -> q.trim().length >= 2 && (q != s.query || s.results == null) }
@@ -91,6 +111,27 @@ class SearchViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun setQuery(value: String) {
         query.value = value
+    }
+
+    private val prefs = graph.appContext.getSharedPreferences("tv_search", android.content.Context.MODE_PRIVATE)
+    private val searched = MutableStateFlow(prefs.getString("history", "").orEmpty().split('\n').filter { it.isNotBlank() })
+
+    /** What was searched last, newest first; empty with Settings › Other › Search › Show search history off. */
+    val history: StateFlow<List<String>> = combine(searched, graph.options.options) { list, o -> if (o.bool(solapuri.streams.core.data.Opt.SEARCH_HISTORY)) list else emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), if (graph.options.options.value.bool(solapuri.streams.core.data.Opt.SEARCH_HISTORY)) searched.value else emptyList())
+
+    /** The search was finished (the keyboard's Search key, or a result was opened): remembered, the last 12. */
+    fun rememberSearch() {
+        val q = query.value.trim()
+        if (q.length < 2 || !graph.options.options.value.bool(solapuri.streams.core.data.Opt.SEARCH_HISTORY)) return
+        save((listOf(q) + searched.value.filterNot { it.equals(q, ignoreCase = true) }).take(12))
+    }
+
+    fun clearHistory() = save(emptyList())
+
+    private fun save(list: List<String>) {
+        searched.value = list
+        prefs.edit().putString("history", list.joinToString("\n")).apply()
     }
 
     fun playRequest(channel: Channel) = PlaybackRequest(channel.playlistId, ContentKind.LIVE, channel.id)
@@ -138,6 +179,7 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun delete(id: Long) = viewModelScope.launch {
         graph.sync.cancel(id)
+        graph.media.cancelScheduled(id)
         graph.playlists.delete(id)
     }
 

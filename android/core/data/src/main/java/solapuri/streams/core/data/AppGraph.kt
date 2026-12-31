@@ -56,7 +56,8 @@ class AppGraph(context: Context, private val device: String, private val appName
     val epg: EpgRepository by lazy { EpgRepository(database, playlists, vault, httpClient, appScope, options, stalker, xtream) }
     val sync: SyncManager by lazy { SyncManager(database, playlists, xtream, httpClient, appScope, epg, options, stalker, stalkerVod) }
     val catalog: CatalogRepository by lazy { CatalogRepository(database, playlists, xtream, options, stalkerVod) }
-    val playback: PlaybackRepository by lazy { PlaybackRepository(database, playlists, options, stalker) }
+    val playback: PlaybackRepository by lazy { PlaybackRepository(database, playlists, options, stalker, httpClient) }
+    val streamHistory: StreamHistory by lazy { StreamHistory(appContext, vault, options, appScope) }
     val parental: ParentalRepository by lazy { ParentalRepository(database, settings) }
     val backup: BackupRepository by lazy { BackupRepository(database, playlists, settings, options) }
     val catchUp: CatchUpRepository by lazy { CatchUpRepository(catalog, playlists, epg, xtream, parental, stalker) }
@@ -84,8 +85,11 @@ class AppGraph(context: Context, private val device: String, private val appName
     @Volatile
     private var allPlaylists: List<solapuri.streams.core.model.Playlist> = emptyList()
 
+    private var wasVisible = false
+
     /** Call once from Application.onCreate. */
     fun onAppStart() {
+        offline = appContext::isOffline
         appScope.launch { playlists.activePlaylist.collect { activePlaylistId = it?.id } }
         appScope.launch { playlists.playlists.collect { allPlaylists = it } }
         AutoStart.register(appContext, this)
@@ -101,6 +105,16 @@ class AppGraph(context: Context, private val device: String, private val appName
         }
         media.onAppStart()
         GuideRefreshWorker.schedule(appContext)
+        // Installed for the first time: compiled once the user leaves the app (updates: UpdatedReceiver).
+        appScope.launch {
+            appVisible.collectLatest { visible ->
+                if (visible) wasVisible = true
+                if (!visible && wasVisible) {
+                    kotlinx.coroutines.delay(3_000)
+                    SelfCompile.runIfDue(appContext)
+                }
+            }
+        }
         updater.checkIfDue() // direct builds: look for a new version (at most every 6 hours)
         (appContext as? android.app.Application)?.registerActivityLifecycleCallbacks(AppVisibilityTracker(parental, appVisible))
     }

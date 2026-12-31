@@ -1222,6 +1222,9 @@ export interface RecentlyWatchedItem<T> {
   episode_title?: string;
 }
 
+/** Started and not finished: the credits count as finished. */
+export const isUnfinished = (w: { progress_percent: number; progress_seconds: number }) => w.progress_seconds > 0 && w.progress_percent < 95;
+
 /**
  * Get recently watched movies with full movie data and progress
  * Joins watch history with movie data to get complete movie objects

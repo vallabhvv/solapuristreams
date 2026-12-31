@@ -3,6 +3,9 @@
 // on http pages, where most providers need this website to be: there it lives in memory and is copied to IndexedDB.
 import sqlite3InitModule, { type Database, type Sqlite3Static } from '@sqlite.org/sqlite-wasm';
 import { openDirect } from '../../net';
+import { FEW, TitleIndex } from '../../titleSearch';
+import { splitEpgUrls } from '../local-adapter/m3u-parser';
+import { cyrillicToLatin, latinToCyrillic } from '../ui/utils/searchNormalization';
 import { buildLookup, readGuide, XmltvReader, type ChannelMapping, type EpgOutcome } from './epg';
 
 type Row = Record<string, unknown>;
@@ -445,21 +448,31 @@ async function importGuide(url: string, sources: GuideSource[], feedRef: string 
   const started = Date.now();
   const readers = sources.map((source) => {
     const mappings = source.channelMappings ?? neededMappings(db, source.sourceId, feedRef, deadFeeds);
-    return { source, reader: new XmltvReader(buildLookup(mappings), Boolean(source.advancedEpgMatching)), wanted: mappings.length > 0 };
+    return { source, reader: new XmltvReader(buildLookup(mappings), Boolean(source.advancedEpgMatching), new Map(mappings.map((m) => [m.stream_id, m.epg_channel_id]))), wanted: mappings.length > 0 };
   });
   let bytes = 0;
   if (readers.some((r) => r.wanted)) {
-    const res = await openDirect(url);
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    const totalBytes = res.headers.get('content-encoding') ? null : Number(res.headers.get('content-length')) || null;
-    let lastTold = 0;
-    for await (const text of readGuide(res.body, (n) => (bytes = n))) {
-      for (const r of readers) if (r.wanted) r.reader.push(text);
-      if (Date.now() - lastTold > 400) {
-        lastTold = Date.now();
-        for (const r of readers) tell(r.source.sourceId, 'parsing', bytes, totalBytes, r.reader.out, 0);
+    // A file joined from several playlists names the guide of each. One of them may be gone.
+    let failure: unknown = null;
+    for (const link of splitEpgUrls(url)) {
+      const before = bytes;
+      try {
+        const res = await openDirect(link);
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        const totalBytes = res.headers.get('content-encoding') ? null : Number(res.headers.get('content-length')) || null;
+        let lastTold = 0;
+        for await (const text of readGuide(res.body, (n) => (bytes = before + n))) {
+          for (const r of readers) if (r.wanted) r.reader.push(text);
+          if (Date.now() - lastTold > 400) {
+            lastTold = Date.now();
+            for (const r of readers) tell(r.source.sourceId, 'parsing', bytes, totalBytes && before + totalBytes, r.reader.out, 0);
+          }
+        }
+      } catch (err) {
+        failure = err;
       }
     }
+    if (failure && readers.every((r) => r.reader.out.total === 0)) throw failure;
     if (readers.every((r) => r.reader.out.total === 0)) throw new Error('No programmes found in this TV guide.');
   }
   const results = [];
@@ -490,13 +503,31 @@ function tell(source_id: string, phase: string, bytes: number, total: number | n
 
 type Args = Record<string, any>;
 
-const READ_ONLY = new Set(['sql_select', 'db_health']);
+const READ_ONLY = new Set(['sql_select', 'db_health', 'title_search_load', 'title_search', 'title_search_clear']);
+
+/** All titles, while the search is open. */
+const titles = new Map<string, { ids: string[]; index: TitleIndex }>();
 
 const commands: Record<string, (a: Args, db: Database) => unknown> = {
   sql_select: (a, db) => run(db, a.sql, a.values),
   sql_execute: (a, db) => {
     run(db, a.sql, a.values);
     return { rowsAffected: db.changes(), lastInsertId: Number(sqlite3.capi.sqlite3_last_insert_rowid(db.pointer!)) };
+  },
+  title_search_load: ({ kind, sql, params }, db) => {
+    const rows = run(db, sql, params).map((r) => Object.values(r) as [string, string | null]);
+    titles.set(kind, { ids: rows.map((r) => r[0]), index: new TitleIndex(rows.map((r) => r[1] ?? '')) });
+  },
+  title_search_clear: () => titles.clear(),
+  title_search: ({ kind, query, limit }): string[] | null => {
+    const list = titles.get(kind);
+    if (!list) return null;
+    const found = new Set<number>();
+    const lower = query.trim().toLowerCase();
+    // Russian and Ukrainian titles are found with Latin letters too, and the other way round.
+    for (const q of new Set([lower, cyrillicToLatin(lower), latinToCyrillic(lower), lower.replace(/ё/g, 'е')])) for (const row of list.index.exact(q, limit)) found.add(row);
+    if (found.size < FEW && lower.length >= 3) for (const row of list.index.close(lower, limit)) found.add(row);
+    return [...found].slice(0, limit).map((row) => list.ids[row]);
   },
   bulk_insert: ({ request: r }, db) => {
     if (r.rows.length === 0) return written(0);

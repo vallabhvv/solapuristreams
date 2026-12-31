@@ -49,6 +49,8 @@ export function removeReminder(itemId: string, startMs: number): void {
   save(list.filter((r) => !same(r, itemId, startMs)));
 }
 
+export const dropReminders = (which: (r: Reminder) => boolean): void => void (list.some(which) && save(list.filter((r) => !which(r))));
+
 /** Takes what is due now; each one is shown once. */
 export function takeDue(now = Date.now()): Reminder[] {
   const due = list.filter((r) => r.atMs <= now);

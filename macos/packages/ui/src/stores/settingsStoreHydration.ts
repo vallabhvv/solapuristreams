@@ -3,6 +3,7 @@ import type { SettingsState } from './settingsStore';
 import type { SavedLayoutState } from '../hooks/useLayoutPersistence';
 import type { ThemeId } from '../types/app';
 import i18n, { isSupportedLocale } from '../i18n';
+import { lightPcDefaults } from '../utils/lightPc';
 
 /* ---------------------------------------------------------------------------
    Shape sanitization for the hydrated settings blob.
@@ -530,11 +531,12 @@ async function hydrateSettingsStore(): Promise<void> {
       if (data.timeshiftMigrationCheck !== true) {
         const hasTimeshift = data.timeshiftEnabled === true;
         if (!hasTimeshift) {
-          store.setState({ timeshiftEnabled: true, timeshiftCacheBytes: 268_435_456 }); // 256MB
+          const timeshiftCacheBytes = data.timeshiftCacheBytes ?? 268_435_456; // 256MB
+          store.setState({ timeshiftEnabled: true, timeshiftCacheBytes });
           window.storage
             .updateSettings({
               timeshiftEnabled: true,
-              timeshiftCacheBytes: 268_435_456,
+              timeshiftCacheBytes,
               timeshiftMigrationCheck: true,
             })
             .catch((err) => console.warn('[settingsHydration] Failed to run timeshift migration:', err));
@@ -567,6 +569,14 @@ async function hydrateSettingsStore(): Promise<void> {
           store.setState(patch);
         }
       } catch (e) {}
+    }
+
+    // Weak PC, first start: switch on the lighter settings. Saved before the
+    // player starts, because it reads its picture quality from disk.
+    const light = lightPcDefaults({ ...result.data, ...store.getState() }, navigator);
+    if (light) {
+      store.setState(light);
+      await window.storage.updateSettings(light);
     }
   } catch (e) {
     console.error('[settingsHydration] Failed to load settings:', e);

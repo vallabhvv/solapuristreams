@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { isBackKey, isImeCancelKey, isImeDoneKey } from '../services/tizen';
+import { createHeldKey, heldStep } from '../services/heldKeys';
 import { moveSpatialFocus } from '../services/spatialNav';
 
 export function SettingHeader({ text }: { text: string }) {
@@ -209,6 +210,7 @@ export function SettingInfoRow({ title, value }: { title: string; value: string 
 export function RadioDot({ selected }: { selected: boolean }) {
   return (
     <div
+      className="tv-radio"
       style={{
         width: 20,
         height: 20,
@@ -230,14 +232,18 @@ export function SettingMoveRow({
   title,
   active,
   onTogglePick,
+  listSize,
   onMove,
 }: {
+  listSize: number;
   moveId?: string;
   title: string;
   active: boolean;
   onTogglePick: () => void;
-  onMove: (delta: -1 | 1) => void;
+  /** Rows to move by; -Infinity / Infinity: to the top / bottom. */
+  onMove: (delta: number) => void;
 }) {
+  const heldSide = useRef(createHeldKey()).current;
   return (
     <button
       type="button"
@@ -248,17 +254,23 @@ export function SettingMoveRow({
         if (e.keyCode === 38) {
           e.preventDefault();
           e.stopPropagation();
-          onMove(-1);
+          onMove(-heldStep(listSize));
         } else if (e.keyCode === 40) {
           e.preventDefault();
           e.stopPropagation();
-          onMove(1);
+          onMove(heldStep(listSize));
+        } else if (e.keyCode === 37 || e.keyCode === 39) {
+          e.preventDefault();
+          e.stopPropagation();
+          const toEnd = e.keyCode === 37 ? -Infinity : Infinity;
+          if (!heldSide.done()) heldSide.press(() => onMove(toEnd));
         } else if (isBackKey(e)) {
           e.preventDefault();
           e.stopPropagation();
           onTogglePick();
         }
       }}
+      onKeyUp={() => heldSide.release()}
       className="tv-focusable tv-row-focus"
       style={{
         width: '100%',
@@ -282,7 +294,7 @@ export function SettingMoveRow({
         </div>
         {active && (
           <div className="tv-row-dim" style={{ fontSize: 12, color: 'var(--text2)' }}>
-            ▲ ▼ to move · OK to drop
+            ▲ ▼ to move · hold ◀ for the top, ▶ for the bottom · OK to drop
           </div>
         )}
       </div>
@@ -319,7 +331,10 @@ export function SettingsTextDialog({
     <div
       style={{
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
         zIndex: 75,
         background: 'rgba(0,0,0,0.68)',
         display: 'flex',
@@ -425,7 +440,10 @@ export function SettingsConfirmDialog({
     <div
       style={{
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
         zIndex: 75,
         background: 'rgba(0,0,0,0.68)',
         display: 'flex',

@@ -35,7 +35,7 @@ export function dbCall<T>(cmd: string, args: Record<string, unknown> = {}): Prom
   });
 }
 
-const DATABASE = /^(bulk_|update_source_meta$|stream_parse_epg|cache_entire_epg_db$)/;
+const DATABASE = /^(bulk_|update_source_meta$|stream_parse_epg|cache_entire_epg_db$|title_search)/;
 const nothing = () => null;
 
 const others: Record<string, (a: any) => unknown> = {
@@ -53,6 +53,10 @@ const others: Record<string, (a: any) => unknown> = {
   set_minimize_to_tray: nothing,
   set_launch_at_startup: nothing,
   set_audio_visualizer_active: nothing,
+  // Streams of the Windows app's own player in more windows; here every window is a part of the page.
+  multiview_canvas_stop: nothing,
+  multiview_canvas_stop_all: nothing,
+  multiview_canvas_set_property: nothing,
   mpv_set_verbose_logging: nothing,
 };
 

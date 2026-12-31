@@ -1,3 +1,6 @@
+import type { CatchupRule } from '../catchupAddress';
+import type { Manifest } from './services/streamAddress';
+
 export type PlaylistKind = 'xtream' | 'm3u' | 'stalker';
 
 export interface Playlist {
@@ -13,6 +16,8 @@ export interface Playlist {
   includeLive?: boolean;
   includeVod?: boolean;
   customEpgUrl?: string;
+  /** M3U: the guide links in the file itself. */
+  guideUrls?: string[];
   updateIntervalHours?: number;
   updateOnStart?: boolean;
   disabled?: boolean;
@@ -55,11 +60,13 @@ export interface Channel {
   logo?: string;
   streamUrl: string;
   epgId?: string;
-  /** Xtream: how many days back the channel's recordings go (catch-up); none when missing. */
+  /** How many days back the channel's recordings go (catch-up); none when missing. */
   catchupDays?: number;
+  /** M3U: how the archive is played. */
+  catchup?: CatchupRule;
   /** Playlist playback properties (headers, DASH/HLS hint, DRM marker) — M3U only. */
   headers?: Record<string, string>;
-  manifest?: 'mpd' | 'hls';
+  manifest?: Manifest;
   drm?: boolean;
 }
 
@@ -77,7 +84,7 @@ export interface Movie {
   added?: number;
   /** Playlist playback properties (headers, DASH/HLS hint, DRM marker) — M3U only. */
   headers?: Record<string, string>;
-  manifest?: 'mpd' | 'hls';
+  manifest?: Manifest;
   drm?: boolean;
 }
 
@@ -183,14 +190,15 @@ export interface VodPlaybackRequest {
     /** Counts the seeks, so asking for the same minute again still reopens the stream. */
     seq: number;
   };
+  /** A single stream (Single stream page): it may be live, and is not in any playlist. */
+  single?: boolean;
   /** Playlist playback properties (headers, DASH/HLS hint, DRM marker) — M3U only. */
   headers?: Record<string, string>;
-  manifest?: 'mpd' | 'hls';
+  manifest?: Manifest;
   drm?: boolean;
 }
 
-/** `multi` opens from the player only. */
-export type ScreenTab = 'search' | 'live' | 'movies' | 'shows' | 'downloads' | 'mylist' | 'multi' | 'settings';
+export type ScreenTab = 'search' | 'live' | 'movies' | 'shows' | 'downloads' | 'mylist' | 'single' | 'multi' | 'settings';
 
 export type DisplayMode =
   | 'normal'
@@ -276,6 +284,8 @@ export interface AppSettings {
   searchShowHistory: boolean;
   searchFavoritesFirst: boolean;
   searchStay: boolean;
+  /** Single stream: what was played is listed. */
+  streamHistory: boolean;
   /** Parts of the settings that need the PIN: settings, playlists, epg. */
   pinFor: string[];
   /** Minutes away from the page until it locks again; 0: not before it is closed. */

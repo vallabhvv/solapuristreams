@@ -123,7 +123,7 @@ private fun CategoryHeader(name: String, onBack: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clickable(onClickLabel = "Categories", onClick = onBack)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp), // 48 dp high: easy to hit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Categories", tint = extras.textSecondary, modifier = Modifier.size(20.dp))

@@ -42,7 +42,11 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import solapuri.streams.core.data.media.MediaKind
+import solapuri.streams.core.designsystem.PosterHandoff
+import solapuri.streams.core.designsystem.SkeletonLines
 import solapuri.streams.core.designsystem.StreamsThemeExtras
+import solapuri.streams.core.designsystem.posterHandoff
+import solapuri.streams.core.designsystem.skeleton
 import solapuri.streams.core.designsystem.staggeredEnter
 import solapuri.streams.core.player.Playback
 import solapuri.streams.core.player.PlayerActivity
@@ -66,15 +70,15 @@ private fun TvDetailsBackdrop(image: String?, title: String) {
 
 /** Poster beside the title and info chips. */
 @Composable
-private fun TvTitleBlock(poster: String?, title: String, chips: List<String>, genre: String?) {
+private fun TvTitleBlock(poster: String?, title: String, chips: List<String>, genre: String?, from: androidx.compose.ui.geometry.Rect?) {
     val extras = StreamsThemeExtras.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val posterSize = remember(density) { with(density) { androidx.compose.ui.unit.IntSize(132.dp.roundToPx(), 198.dp.roundToPx()) } }
-    Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.staggeredEnter(0)) {
+    Row(verticalAlignment = Alignment.Bottom, modifier = if (from == null) Modifier.staggeredEnter(0) else Modifier) {
         TvArtwork(
             poster,
             title,
-            Modifier.width(132.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).border(1.dp, Color.White.copy(alpha = 0.18f), MaterialTheme.shapes.medium),
+            Modifier.posterHandoff(from).width(132.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).border(1.dp, Color.White.copy(alpha = 0.18f), MaterialTheme.shapes.medium),
             decodeSize = posterSize,
         )
         Spacer(Modifier.width(22.dp))
@@ -104,6 +108,14 @@ private fun TvTitleBlock(poster: String?, title: String, chips: List<String>, ge
     }
 }
 
+/** The app's play icon with a text (the character for it is drawn as a blue emoji on some devices). */
+@Composable
+private fun PlayLabel(text: String) {
+    androidx.tv.material3.Icon(solapuri.streams.core.designsystem.StreamsLineIcons.Play, contentDescription = null, modifier = Modifier.height(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(text)
+}
+
 @Composable
 private fun tvPrimaryButtonColors() = ButtonDefaults.colors(
     containerColor = MaterialTheme.colorScheme.primary,
@@ -127,6 +139,7 @@ fun TvMovieDetailsScreen(playlistId: Long, movieId: String) {
     val extras = StreamsThemeExtras.current
     val context = LocalContext.current
     val playFocus = remember { FocusRequester() }
+    val from = remember { PosterHandoff.take() }
     val d = state.details
 
     Box(Modifier.fillMaxSize()) {
@@ -140,7 +153,7 @@ fun TvMovieDetailsScreen(playlistId: Long, movieId: String) {
                 return@Column
             }
             LaunchedEffect(Unit) { runCatching { playFocus.requestFocus() } }
-            TvTitleBlock(d.movie.poster, d.movie.name, listOfNotNull(d.releaseDate?.take(4), Texts.duration(d.durationSecs), Texts.rating(d.movie.rating)), d.genre)
+            TvTitleBlock(d.movie.poster, d.movie.name, listOfNotNull(d.releaseDate?.take(4), Texts.duration(d.durationSecs), Texts.rating(d.movie.rating)), d.genre, from)
             val resume = progress?.takeIf { it.positionMs > 10_000 && !it.isFinished }
             val download = media.jobFor(jobs, MediaKind.MOVIE, movieId)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.staggeredEnter(1)) {
@@ -149,7 +162,7 @@ fun TvMovieDetailsScreen(playlistId: Long, movieId: String) {
                     colors = tvPrimaryButtonColors(),
                     border = tvFocusBorder(),
                     modifier = Modifier.focusRequester(playFocus),
-                ) { Text(if (resume != null) "▶  Resume ${PlayerActivity.formatTime(resume.positionMs)}" else "▶  Play") }
+                ) { PlayLabel(if (resume != null) "Resume ${PlayerActivity.formatTime(resume.positionMs)}" else "Play") }
                 OutlinedButton(onClick = vm::toggleFavorite) { Text(if (favorite) "♥  Favourite" else "♡  Add to favourites") }
                 TvDownloadButton(download, onDownload = { saveWithPermission { media.downloadMovie(playlistId, movieId) } })
             }
@@ -159,6 +172,7 @@ fun TvMovieDetailsScreen(playlistId: Long, movieId: String) {
                 }
             }
             Column(Modifier.staggeredEnter(2), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.loading && d.plot == null) SkeletonLines(4, Modifier.fillMaxWidth(0.9f))
                 d.plot?.let { Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 5, overflow = TextOverflow.Ellipsis) }
                 d.director?.let { Text("Director: $it", style = MaterialTheme.typography.bodySmall, color = extras.textSecondary, maxLines = 1) }
                 d.cast?.let { Text("Cast: $it", style = MaterialTheme.typography.bodySmall, color = extras.textSecondary, maxLines = 2) }
@@ -179,6 +193,8 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
     val context = LocalContext.current
     val series = state.details?.series
     val playFocus = remember { FocusRequester() }
+    val from = remember { PosterHandoff.take() }
+    val waiting = state.refreshing && state.episodesInSeason.isEmpty()
 
     Box(Modifier.fillMaxSize()) {
         TvDetailsBackdrop(state.extras?.backdrop ?: series?.cover, series?.name ?: "")
@@ -189,6 +205,7 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
                     series?.name ?: "Loading…",
                     listOfNotNull(series?.releaseDate?.take(4), Texts.rating(series?.rating), state.details?.seasons?.size?.takeIf { it > 0 }?.let { Texts.plural(it, "season") }),
                     state.extras?.genre ?: series?.genre,
+                    from,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.staggeredEnter(1)) {
                     state.nextUp?.let { next ->
@@ -198,12 +215,12 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
                             colors = tvPrimaryButtonColors(),
                             border = tvFocusBorder(),
                             modifier = Modifier.focusRequester(playFocus),
-                        ) { Text("▶  ${if (state.progress.isEmpty()) "Play" else "Continue"} S${next.season} E${next.number}") }
+                        ) { PlayLabel("${if (state.progress.isEmpty()) "Play" else "Continue"} S${next.season} E${next.number}") }
                     }
                     OutlinedButton(onClick = vm::toggleFavorite) { Text(if (favorite) "♥  Favourite" else "♡  Add to favourites") }
                 }
                 (state.extras?.plot ?: series?.plot)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.staggeredEnter(2)) }
-                if (state.refreshing) Text("Loading episodes…", color = extras.textSecondary)
+                if (waiting && (state.extras?.plot ?: series?.plot) == null) SkeletonLines(3, Modifier.fillMaxWidth(0.9f))
                 state.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                     OutlinedButton(onClick = vm::reload) { Text("Retry") }
@@ -229,6 +246,13 @@ fun TvSeriesDetailsScreen(playlistId: Long, seriesId: String) {
                     }
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+                    if (waiting) items(5) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).skeleton())
+                            Spacer(Modifier.width(16.dp))
+                            SkeletonLines(2, Modifier.weight(1f), height = 11.dp)
+                        }
+                    }
                     items(state.episodesInSeason, key = { it.id }) { episode ->
                         val p = state.progress[episode.id]
                         val download = media.jobFor(jobs, MediaKind.EPISODE, episode.id)

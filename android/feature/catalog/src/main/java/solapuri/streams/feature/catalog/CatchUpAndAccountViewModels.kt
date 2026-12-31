@@ -27,6 +27,8 @@ data class CatchUpState(
     /** Playable past programmes of [selected], newest first. */
     val programmes: List<Programme> = emptyList(),
     val error: String? = null,
+    /** Whether programmes of [selected] can be downloaded (not when its stream comes in separate or locked pieces). */
+    val canSave: Boolean = true,
 )
 
 /** Catch-up screen: channels with an archive, then the programmes of the chosen channel over its whole archive. */
@@ -54,6 +56,8 @@ class CatchUpViewModel(private val graph: AppGraph) : ViewModel() {
         _state.update { it.copy(selected = channel, loadingProgrammes = true, programmes = emptyList(), error = null) }
         programmesJob = viewModelScope.launch {
             try {
+                val canSave = graph.playback.canSave(channel.playlistId, channel.id, ContentKind.CATCHUP)
+                _state.update { if (it.selected?.id == channel.id) it.copy(canSave = canSave) else it }
                 val list = graph.catchUp.programmes(channel) { recent ->
                     // The latest days first, while the older ones load.
                     _state.update { if (it.selected?.id == channel.id) it.copy(programmes = recent) else it }

@@ -41,6 +41,9 @@ export function normalizeChannelName(name: string): string {
     .toLowerCase();
 }
 
+/** Without quality marks as well: "Colors HD" is "Colors". The key cannot be mixed up with an id. */
+const plainName = (name: string): string => `name:${normalizeChannelName(name.replace(/\b(hd|fhd|uhd|sd|4k|hevc|h265|1080p|720p)\b/gi, ' '))}`;
+
 /** Channel id, its lowercase form, the channel's name and its simplified name all lead to the channel. */
 export function buildLookup(mappings: ChannelMapping[]): Map<string, string[]> {
   const lookup = new Map<string, string[]>();
@@ -57,17 +60,23 @@ export function buildLookup(mappings: ChannelMapping[]): Map<string, string[]> {
     const name = (m.channel_name ?? '').trim();
     add(name, m.stream_id);
     add(normalizeChannelName(name), m.stream_id);
+    add(plainName(name), m.stream_id);
   }
   return lookup;
 }
 
-/** "20260914080000 +0530" as UTC in the form the programs table compares as text. */
-export function xmltvToIso(raw: string): string {
+/** "20260914080000 +0530" as milliseconds; 0 when it is no time. */
+export function xmltvMs(raw: string): number {
   const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?[^+-]*(?:([+-])(\d\d):?(\d\d))?/.exec(raw.trim());
-  if (!m) return '';
+  if (!m) return 0;
   const offset = m[7] ? (m[7] === '-' ? -1 : 1) * (Number(m[8]) * 60 + Number(m[9])) : 0;
   const ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)) - offset * 60_000;
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
+  return Number.isFinite(ms) ? ms : 0;
+}
+/** The same in the form the programs table compares as text. */
+export function xmltvToIso(raw: string): string {
+  const ms = xmltvMs(raw);
+  return ms ? new Date(ms).toISOString() : '';
 }
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -86,7 +95,7 @@ function attribute(tag: string, name: string): string {
   return m ? unescapeXml(m[1] ?? m[2] ?? '') : '';
 }
 
-function innerText(block: string, name: string, from = 0): { text: string; end: number } | null {
+export function innerText(block: string, name: string, from = 0): { text: string; end: number } | null {
   const open = new RegExp(`<${name}(?:\\s[^>]*)?>`, 'g');
   open.lastIndex = from;
   const m = open.exec(block);
@@ -111,9 +120,27 @@ export class XmltvReader {
   private readonly lookup: Map<string, string[]>;
   private readonly advanced: boolean;
 
-  constructor(lookup: Map<string, string[]>, advanced: boolean) {
+  /** The guide id each of our channels has itself. With it, a channel whose id this guide does not know is found by its name. */
+  private readonly own: Map<string, string> | null;
+  private readonly guideIds = new Set<string>();
+  private readonly guideNames = new Map<string, string[]>();
+
+  constructor(lookup: Map<string, string[]>, advanced: boolean, own: Map<string, string> | null = null) {
     this.lookup = lookup;
     this.advanced = advanced;
+    this.own = own;
+  }
+
+  private byName(id: string): string[] | undefined {
+    const names = this.own && this.guideNames.get(id);
+    if (!names) return undefined;
+    // Asked once for each channel of the guide.
+    this.guideNames.delete(id);
+    const found = names.flatMap((n) => this.lookup.get(n) ?? this.lookup.get(normalizeChannelName(n)) ?? this.lookup.get(plainName(n)) ?? []);
+    const ids = [...new Set(found)].filter((s) => !this.guideIds.has((this.own!.get(s) ?? '').toLowerCase()));
+    if (ids.length === 0) return undefined;
+    this.aliases.set(id, ids);
+    return ids;
   }
 
   push(text: string): void {
@@ -151,7 +178,9 @@ export class XmltvReader {
       if (found.text) names.push(found.text);
       at = found.end;
     }
+    if (id) this.guideIds.add(id.toLowerCase());
     if (!id || names.length === 0) return;
+    if (this.own) this.guideNames.set(id, names);
     const icon = /<icon\s[^>]*>/.exec(block);
     this.out.channels.push({ id, name: names[0], icon: icon ? attribute(icon[0], 'src') || null : null });
     // Advanced matching: the guide's own names for this id also lead to our channels.
@@ -169,7 +198,7 @@ export class XmltvReader {
     const tag = block.slice(0, block.indexOf('>') + 1);
     const id = attribute(tag, 'channel');
     const ids =
-      this.lookup.get(id) ?? this.lookup.get(id.toLowerCase()) ?? this.lookup.get(normalizeChannelName(id)) ?? this.aliases.get(id);
+      this.lookup.get(id) ?? this.lookup.get(id.toLowerCase()) ?? this.lookup.get(normalizeChannelName(id)) ?? this.aliases.get(id) ?? this.byName(id);
     if (!ids) {
       this.out.unmatchedChannels.add(id);
       return;
@@ -188,6 +217,24 @@ export class XmltvReader {
   }
 }
 
+/** Browsers of TVs up to 2020 cannot unpack by themselves. */
+async function* inflate(reader: ReadableStreamDefaultReader<Uint8Array>, first: Uint8Array, onBytes: (bytes: number) => void): AsyncGenerator<string> {
+  const { Inflate } = await import('pako');
+  const decoder = new TextDecoder();
+  let ready: Uint8Array[] = [];
+  const unpack = new Inflate();
+  unpack.onData = (part) => void ready.push(part as Uint8Array);
+  let bytes = 0;
+  for (let part: Uint8Array | undefined = first; part; part = (await reader.read()).value) {
+    onBytes((bytes += part.length));
+    unpack.push(part);
+    if (unpack.err) throw new Error('The TV guide file is damaged');
+    for (const r of ready) yield decoder.decode(r, { stream: true });
+    ready = [];
+  }
+  yield decoder.decode();
+}
+
 /** A guide as text, unpacked when it is a gzip file. */
 export async function* readGuide(body: ReadableStream<Uint8Array>, onBytes: (bytes: number) => void): AsyncGenerator<string> {
   const reader = body.getReader();
@@ -195,6 +242,10 @@ export async function* readGuide(body: ReadableStream<Uint8Array>, onBytes: (byt
   const first = await reader.read();
   if (first.done) return;
   const gzip = first.value[0] === 0x1f && first.value[1] === 0x8b;
+  if (gzip && typeof DecompressionStream === 'undefined') {
+    yield* inflate(reader, first.value, onBytes);
+    return;
+  }
   let pending: Uint8Array | null = first.value;
   const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
     async pull(controller) {

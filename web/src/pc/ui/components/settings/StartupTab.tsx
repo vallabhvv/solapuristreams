@@ -1,3 +1,4 @@
+import type { SlotId } from '../../hooks/useMultiview';
 import { useState, useEffect } from 'react';
 import type { LayoutMode } from '../../hooks/useMultiview';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +11,7 @@ export interface SavedLayoutState {
     channelUrl: string | null;
   };
   slots: {
-    id: 2 | 3 | 4;
+    id: SlotId;
     channelName: string | null;
     channelUrl: string | null;
     active: boolean;
@@ -70,6 +71,8 @@ export function StartupTab({
       case 'main': return i18n.t('settings:startup.layouts.main');
       case 'pip': return i18n.t('settings:startup.layouts.pip');
       case '2x2': return i18n.t('settings:startup.layouts.grid2x2');
+            case '3x2': return i18n.t('player:layout3x2');
+            case '3x3': return i18n.t('player:layout3x3');
       case 'bigbottom': return i18n.t('settings:startup.layouts.bigbottom');
       default: return layout;
     }

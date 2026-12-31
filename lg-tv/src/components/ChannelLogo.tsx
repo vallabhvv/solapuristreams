@@ -18,11 +18,23 @@ function getInitials(name: string): string {
     .join('') || 'TV';
 }
 
+/** Logos that loaded: shown at once the next time. */
+const seen = new Set<string>();
+
 export function ChannelLogo({ name, logo, size = 38, radius = 8 }: Props) {
   const [failed, setFailed] = useState(false);
+  // While a list runs by, no pictures are asked for: a logo is loaded once its row has been there for a moment.
+  const [wanted, setWanted] = useState(() => !logo || seen.has(logo));
 
   useEffect(() => {
     setFailed(false);
+    if (!logo || seen.has(logo)) {
+      setWanted(true);
+      return;
+    }
+    setWanted(false);
+    const t = window.setTimeout(() => setWanted(true), 140);
+    return () => window.clearTimeout(t);
   }, [logo]);
 
   return (
@@ -40,11 +52,12 @@ export function ChannelLogo({ name, logo, size = 38, radius = 8 }: Props) {
         padding: Math.round(size * 0.12),
       }}
     >
-      {logo && !failed ? (
+      {logo && wanted && !failed ? (
         <img
           src={logo}
           alt=""
-          loading="lazy"
+          decoding="async"
+          onLoad={() => seen.add(logo)}
           onError={() => setFailed(true)}
           style={{ width: '100%', height: '100%', objectFit: 'contain' }}
         />

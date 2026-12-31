@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * A download (movie, episode, catch-up) or a live recording, saved under Download/Solapuri/… (schema v3).
- * [kind] is RECORDING, MOVIE, EPISODE or CATCHUP; [status] QUEUED, RUNNING, DONE, FAILED or CANCELLED.
+ * [kind] is RECORDING, MOVIE, EPISODE or CATCHUP; [status] SCHEDULED (a recording that has not begun), QUEUED, RUNNING,
+ * PAUSED, DONE, FAILED or CANCELLED.
  */
 @Entity(tableName = "media_job")
 data class MediaJobEntity(
@@ -50,6 +51,9 @@ interface MediaJobDao {
 
     @Query("SELECT * FROM media_job WHERE status IN ('QUEUED', 'RUNNING') ORDER BY createdAt")
     suspend fun active(): List<MediaJobEntity>
+
+    @Query("SELECT * FROM media_job WHERE status = 'SCHEDULED'")
+    suspend fun scheduled(): List<MediaJobEntity>
 
     @Insert
     suspend fun insert(job: MediaJobEntity): Long

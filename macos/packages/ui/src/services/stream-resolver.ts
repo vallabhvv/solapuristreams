@@ -13,6 +13,7 @@
 
 import { StalkerClient } from '@solapuri/local-adapter';
 import { userAgentFor } from './user-agent';
+import { xtreamAccess } from './catchup';
 import { useSettingsStore } from '../stores/settingsStore';
 
 // ---------------------------------------------------------------------------
@@ -29,6 +30,7 @@ interface SourceData {
     mac?: string;
     user_agent?: string;
     name?: string;
+    xtream_catchup?: { url?: string; username?: string; password?: string };
 }
 
 /** Extra options for catchup / timeshift URLs */
@@ -153,7 +155,10 @@ export async function resolvePlayUrl(
         }
 
         // ── M3U Catchup (catchup-source template or catchup type) ────────────────
-        if (catchup && catchup.catchupSource && catchup.catchupSource.trim().length > 0) {
+        // The kinds that say exactly how the address is made come first; "shift" and the rest can still be an Xtream
+        // panel, whose own archive address is better (below).
+        const saysHow = /^(append|flussonic|fs)/i.test(catchup?.catchupType ?? '') && !sourceData.xtream_catchup?.url;
+        if (catchup && (saysHow || catchup.catchupSource?.trim())) {
             const { buildM3uCatchupUrl } = await import('@solapuri/local-adapter');
             resolvedUrl = buildM3uCatchupUrl({
                 catchupSource: catchup.catchupSource,
@@ -163,7 +168,7 @@ export async function resolvePlayUrl(
                 durationMinutes: catchup.durationMinutes,
                 epgChannelId: catchup.epgChannelId,
             });
-            console.log(`[stream-resolver] M3U Catchup resolved URL via catchup-source: ${resolvedUrl}`);
+
             return { url: resolvedUrl, userAgent, sourceName };
         }
 
@@ -177,23 +182,9 @@ export async function resolvePlayUrl(
             // 1. From xtream_catchup config on M3U source
             // 2. From source properties (Xtream source)
             // 3. Fallback: extract credentials & stream_id from rawUrl (e.g. http://server:port/live/user/pass/stream_id.ts or /user/pass/stream_id)
-            const xtreamCatchup = (sourceData as any).xtream_catchup;
-            let xcUrl = xtreamCatchup?.url || sourceData.url || '';
-            let xcUsername = xtreamCatchup?.username || sourceData.username || '';
-            let xcPassword = xtreamCatchup?.password || sourceData.password || '';
-            let streamId = rawStreamId;
-
-            if ((!xcUsername || !xcPassword || !xcUrl) && rawUrl.includes('://')) {
-                const match = rawUrl.match(/^(https?:\/\/[^/]+)(?:\/live)?\/([^/]+)\/([^/]+)\/(\d+)(?:\.(?:ts|m3u8|m3u))?/i);
-                if (match) {
-                    xcUrl = xcUrl || match[1];
-                    xcUsername = xcUsername || match[2];
-                    xcPassword = xcPassword || match[3];
-                    streamId = streamId || match[4];
-                }
-            }
-
-            if (xcUrl && xcUsername && xcPassword && streamId) {
+            const access = xtreamAccess(sourceData, rawUrl, rawStreamId);
+            if (access) {
+                const { baseUrl: xcUrl, username: xcUsername, password: xcPassword, streamId } = access;
                 // Use the requested program duration (plus any padding configured by caller)
                 const actualDurationMinutes = Math.max(1, Math.ceil(durationMinutes));
 
@@ -233,16 +224,7 @@ export async function resolvePlayUrl(
                     actualDurationMinutes,
                     new Date(serverTimeMs),
                 );
-                console.log(`[stream-resolver] Catchup URL: ${resolvedUrl}`);
-                console.log(`[stream-resolver] Catchup details:`, {
-                    sourceType: sourceData.type,
-                    xcUrl,
-                    streamId,
-                    actualDurationMinutes,
-                    serverTimeMs: new Date(serverTimeMs).toISOString(),
-                    originalStartMs: new Date(startTimeMs).toISOString(),
-                    offsetMs,
-                });
+
                 return { url: resolvedUrl, userAgent, sourceName };
             }
 
@@ -257,7 +239,7 @@ export async function resolvePlayUrl(
                     durationMinutes: catchup.durationMinutes,
                     epgChannelId: catchup.epgChannelId,
                 });
-                console.log(`[stream-resolver] M3U Catchup resolved URL via catchupType fallback: ${resolvedUrl}`);
+
                 return { url: resolvedUrl, userAgent, sourceName };
             }
         }

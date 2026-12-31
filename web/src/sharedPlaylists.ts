@@ -41,8 +41,11 @@ export async function takePlaylistsForPc(): Promise<void> {
   if (sources.length) await store.set('sources', sources);
 }
 
-/** Before the TV or phone layout starts. */
-export async function takePlaylistsForApp(): Promise<void> {
+/** Done before the TV or phone layout reads its playlists; its first screen does not wait for it. */
+let taken: Promise<void> | null = null;
+export const appPlaylistsReady = (): Promise<void> => (taken ??= takePlaylistsForApp().catch((err: unknown) => console.warn('[Playlists]', err)));
+
+async function takePlaylistsForApp(): Promise<void> {
   if (!firstTime('app') || (await getPlaylists()).length) return;
   const store = await Store.load('.settings.dat');
   for (const p of ((await store.get<Source[]>('sources')) ?? []).map(toPlaylist).filter(present)) await updatePlaylistRecord(p);

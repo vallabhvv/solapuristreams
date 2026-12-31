@@ -47,8 +47,8 @@ https://akariko-bck1.sankuria.sbs/stream/jp/fuji_tv/stream-output.m3u8?mode=hls
   });
 
   it('should resolve catchup-source template with date specifiers ({Y}, {m}, {d}, {H}, {M}, {S})', () => {
-    // 2026-07-26T12:30:00.000Z
-    const startTimeMs = Date.UTC(2026, 6, 26, 12, 30, 0);
+    // In the time of this PC, as Kodi and the Android app do
+    const startTimeMs = new Date(2026, 6, 26, 12, 30, 0).getTime();
     const url = buildM3uCatchupUrl({
       catchupSource: 'http://server.com/replay?start={Y}-{m}-{d}T{H}:{M}:{S}&duration={duration}&channel={catchup-id}',
       catchupType: 'default',

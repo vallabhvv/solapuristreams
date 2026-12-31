@@ -1,29 +1,9 @@
-import i18n from 'i18next';
+import i18n, { type BackendModule } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import en from './locales/en.json';
-import fr from './locales/fr.json';
-import ar from './locales/ar.json';
-import tr from './locales/tr.json';
-import es from './locales/es.json';
-import ptBR from './locales/pt-BR.json';
-import it from './locales/it.json';
-import de from './locales/de.json';
-import pl from './locales/pl.json';
-import sr from './locales/sr.json';
-import hr from './locales/hr.json';
-import bs from './locales/bs.json';
-import sq from './locales/sq.json';
-import ru from './locales/ru.json';
-import el from './locales/el.json';
-import nl from './locales/nl.json';
-import fa from './locales/fa.json';
-import hi from './locales/hi.json';
-import ur from './locales/ur.json';
-import zhCN from './locales/zh-CN.json';
-import zhTW from './locales/zh-TW.json';
-import vi from './locales/vi.json';
-import hu from './locales/hu.json';
-import uk from './locales/uk.json';
+
+/** Every language but English is a separate file, read only when it is chosen. */
+const localeLoaders = import.meta.glob<Record<string, any>>(['./locales/*.json', '!./locales/en.json'], { import: 'default' });
 
 /** Locale registry. Locales ship with app code (Vite bundles the JSON imports). */
 export const SUPPORTED_LOCALES: { code: string; label: string }[] = [
@@ -84,36 +64,26 @@ function getInitialLanguage(): string {
   return 'en';
 }
 
-i18n.use(initReactI18next).init({
+const lazyLocales: BackendModule = {
+  type: 'backend',
+  init() {},
+  read(lng, ns, callback) {
+    const load = localeLoaders[`./locales/${lng}.json`];
+    if (!load) return callback(null, {});
+    load().then((locale) => callback(null, locale[ns] ?? {}), (err) => callback(err, false));
+  },
+};
+
+/** Resolves once the start-up language is loaded (it never rejects: English is always there). */
+export const i18nReady = i18n.use(lazyLocales).use(initReactI18next).init({
+  partialBundledLanguages: true,
+  load: 'currentOnly',
   resources: {
     // `as any`: i18next's Resource type expects flat `{ [key: string]: string }` per namespace,
     // but en.json is nested by namespace (`common`/`settings`/`nav`). The typed shape lives in
     // i18next.d.ts (CustomTypeOptions) which is what t() key-checking uses at compile time.
     // Do not "clean up"; typing it here would fight the runtime structure i18next actually wants.
     en: en as any,
-    fr: fr as any,
-    ar: ar as any,
-    tr: tr as any,
-    es: es as any,
-    'pt-BR': ptBR as any,
-    it: it as any,
-    de: de as any,
-    pl: pl as any,
-    sr: sr as any,
-    hr: hr as any,
-    bs: bs as any,
-    sq: sq as any,
-    ru: ru as any,
-    el: el as any,
-    nl: nl as any,
-    fa: fa as any,
-    hi: hi as any,
-    ur: ur as any,
-    'zh-CN': zhCN as any,
-    'zh-TW': zhTW as any,
-    vi: vi as any,
-    hu: hu as any,
-    uk: uk as any,
   },
   lng: getInitialLanguage(),
   fallbackLng: 'en',
@@ -167,6 +137,12 @@ export function translateNativeError(msg: string | null | undefined): string {
       return i18n.t('settings:proxy.notEnabled');
     case 'Download not found or already finished':
       return i18n.t('common:downloadNotFoundOrFinished');
+    case 'The server sent nothing to save':
+      return i18n.t('common:downloadEmpty');
+    case 'The server sent a web page instead of the video':
+      return i18n.t('common:downloadIsPage');
+    case 'Connection lost. Continuing by itself...':
+      return i18n.t('common:downloadContinues');
     case 'Recording not found':
       return i18n.t('common:recordingNotFound');
     case 'Interrupted by app restart':

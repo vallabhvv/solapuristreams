@@ -8,9 +8,11 @@ interface Props {
   canClose: boolean;
   onClose: () => void;
   onSynced: (playlist: Playlist) => void;
+  /** Play one stream without adding a playlist. */
+  onSingleStream: () => void;
 }
 
-export function AddPlaylistModal({ open, canClose, onClose, onSynced }: Props) {
+export function AddPlaylistModal({ open, canClose, onClose, onSynced, onSingleStream }: Props) {
   const [kind, setKind] = useState<PlaylistKind>('xtream');
   const [name, setName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
@@ -63,7 +65,10 @@ export function AddPlaylistModal({ open, canClose, onClose, onSynced }: Props) {
     <div
       style={{
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
         zIndex: 60,
         background: 'rgba(10, 9, 13, 0.86)',
         display: 'flex',
@@ -146,6 +151,22 @@ export function AddPlaylistModal({ open, canClose, onClose, onSynced }: Props) {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={onSingleStream}
+            className="tv-focusable tv-pill-focus"
+            style={{
+              background: 'var(--raised)',
+              border: '1px solid var(--divider)',
+              color: 'var(--text2)',
+              borderRadius: 999,
+              padding: '10px 22px',
+              fontSize: 16,
+              fontWeight: 600,
+            }}
+          >
+            Single stream
+          </button>
         </div>
 
         <Field

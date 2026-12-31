@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { makeBackup, restoreBackup, saveText } from '../../backup';
 import { canSave } from '../../downloads';
 import { changePin, lockNow, setGrace, setLocked, unlock, useParental, type LockKind } from '../../parental';
-import { WEB_VERSION } from '../../net';
+import { isTv, WEB_VERSION } from '../../net';
+import { removeReminder, useReminders } from '../../reminders';
+import { clearStreams, useStreamHistory } from '../../streamHistory';
 import { fetchAccount, type Account } from '../services/clients';
 import type { AppSettings, Playlist } from '../types';
 import { SettingActionRow, SettingHeader, SettingInfoRow, SettingLinkRow, SettingToggleRow } from './SettingsRows';
@@ -27,7 +29,7 @@ interface Named {
 }
 
 export const MORE_TITLES: Record<string, string> = {
-  parental: 'Parental controls', 'parental/groups': 'Locked groups', 'other/reminders': 'Reminders', 'other/recording': 'Recording',
+  parental: 'Parental controls', 'parental/groups': 'Locked groups', 'other/reminders': 'Reminders', 'other/recording': 'Recording', 'other/single': 'Single stream',
 };
 
 const minutes = (list: number[], zero = '0') => list.map((n) => ({ value: String(n), label: n ? String(n) : zero }));
@@ -100,9 +102,31 @@ function LockedGroupsPage({ ctx }: { ctx: MoreContext }) {
   );
 }
 
-function RemindersPage({ ctx: { settings, update, choose } }: { ctx: MoreContext }) {
+function SingleStreamPage({ ctx: { settings, update, tell } }: { ctx: MoreContext }) {
+  const history = useStreamHistory();
   return (
     <>
+      <SettingToggleRow title="Save history" subtitle="Streams opened by their address are listed on the Single stream page" checked={settings.streamHistory} onToggle={() => update({ streamHistory: !settings.streamHistory })} />
+      <SettingActionRow title="Clear history" subtitle={history.length ? `${history.length} stream${history.length === 1 ? '' : 's'}` : 'Empty'} onClick={() => void clearStreams().then(() => tell('History cleared'))} />
+    </>
+  );
+}
+
+function RemindersPage({ ctx: { settings, update, choose, tell } }: { ctx: MoreContext }) {
+  const reminders = [...useReminders()].sort((a, b) => a.atMs - b.atMs);
+  return (
+    <>
+      <SettingHeader text="Set reminders" />
+      {reminders.length === 0 && <SettingInfoRow title="No reminders" value="Hold a channel or programme and choose Set reminder" />}
+      {reminders.map((r) => (
+        <SettingActionRow
+          key={`${r.itemId}${r.startMs}`}
+          title={r.title}
+          subtitle={`${new Date(r.startMs).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ${r.place} · OK takes it back`}
+          onClick={() => (removeReminder(r.itemId, r.startMs), tell('Reminder removed'))}
+        />
+      ))}
+      <SettingHeader text="When it is time" />
       <SettingActionRow
         title="Popup timeout, sec"
         subtitle={settings.remindTimeoutSec ? String(settings.remindTimeoutSec) : 'None'}
@@ -192,11 +216,14 @@ export function CatchupSettings({ ctx, pl }: { ctx: MoreContext; pl: Playlist })
 
 export function BackupRows({ ctx }: { ctx: MoreContext }) {
   const file = useRef<HTMLInputElement>(null);
+  // The browsers of LG and Samsung TVs neither save files nor let anybody pick one.
+  const offered = !isTv() || canSave();
   const save = (withLogins: boolean) =>
     void makeBackup(withLogins, WEB_VERSION).then((text) => {
       saveText(text, `solapuri-streams-backup-${new Date().toISOString().slice(0, 10)}.json`);
       ctx.tell(withLogins ? 'Backup saved (includes logins: keep the file private).' : 'Backup saved.');
     });
+  if (!offered) return null;
   return (
     <>
       <SettingActionRow
@@ -264,6 +291,7 @@ export function morePage(page: string, ctx: MoreContext) {
     case 'parental/groups': return <LockedGroupsPage ctx={ctx} />;
     case 'other/reminders': return <RemindersPage ctx={ctx} />;
     case 'other/recording': return <RecordingPage ctx={ctx} />;
+    case 'other/single': return <SingleStreamPage ctx={ctx} />;
     default: return null;
   }
 }

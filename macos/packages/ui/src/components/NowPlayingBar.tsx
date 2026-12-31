@@ -766,9 +766,10 @@ export function NowPlayingBar({
                       onClick={() => setShowSpeedMenu(v => !v)}
                       disabled={!canControl}
                       title={t('playbackSpeed', { speed })}
+                      data-caption={t('capSpeed')}
                       style={{ fontWeight: 700, fontSize: '0.8rem', minWidth: '28px' }}
                     >
-                      {`${speed}x`}
+                      <span className="npb-speed-value">{`${speed}x`}</span>
                     </button>
                     {showSpeedMenu && (
                       <div className="npb-aspect-menu npb-speed-menu">
@@ -799,6 +800,7 @@ export function NowPlayingBar({
                     className={`npb-clean-btn${guideTransparent ? ' active' : ''}`}
                     onClick={onToggleTransparentGuide}
                     title={t('toggleTransparentGuide')}
+                    data-caption={t('capGuide')}
                   >
                     <TvIcon />
                   </button>
@@ -810,6 +812,7 @@ export function NowPlayingBar({
                     onClick={onToggleStats}
                     disabled={!canControl}
                     title={t('toggleStats')}
+                    data-caption={t('capInfo')}
                   >
                     <StatsIcon />
                   </button>
@@ -827,6 +830,7 @@ export function NowPlayingBar({
                           : t('player.connectionInfo.title', 'Connection Info')
                         : t('player.toggleConnectionInfo', 'Toggle connection info (O)')
                     }
+                    data-caption={t('capConnection')}
                   >
                     <ConnectionIcon />
                   </button>
@@ -839,6 +843,7 @@ export function NowPlayingBar({
                       onClick={() => setShowAspectMenu(v => !v)}
                       disabled={!canControl}
                       title={t('aspectRatio')}
+                      data-caption={t('capPicture')}
                     >
                       <AspectRatioIcon />
                     </button>
@@ -908,6 +913,8 @@ export function NowPlayingBar({
                   onClick={onShowAudioModal}
                   disabled={!canControl}
                   title={t('audioLanguage')}
+                  data-caption={t('capSound')}
+                  data-menu="audio"
                 >
                   <TranslateIcon />
                 </button>
@@ -917,6 +924,8 @@ export function NowPlayingBar({
                   onClick={onShowSubtitleModal}
                   disabled={!canControl}
                   title={t('subtitlesTracks')}
+                  data-caption={t('capSubtitles')}
+                  data-menu="subtitle"
                 >
                   <SubtitleIcon />
                 </button>
@@ -953,6 +962,7 @@ export function NowPlayingBar({
                     onClick={onTogglePip}
                     disabled={!canControl}
                     title={pipMode ? t('exitPip') : t('pip')}
+                    data-caption={t('capSmallWindow')}
                   >
                     <PiPIcon active={!!pipMode} />
                   </button>
@@ -972,6 +982,7 @@ export function NowPlayingBar({
                   onClick={onToggleFullscreen}
                   disabled={!canControl}
                   title={t('toggleFullscreen')}
+                  data-caption={t('capFullScreen')}
                 >
                   <FullscreenIcon />
                 </button>

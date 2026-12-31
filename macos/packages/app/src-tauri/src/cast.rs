@@ -874,8 +874,10 @@ pub async fn cast_resolve_url(url: String, user_agent: Option<String>) -> Result
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-    let mut request = client.get(&url);
-    let ua = user_agent.filter(|s| !s.is_empty())
+    let address = crate::stream_address::parse(&url);
+    let mut request = client.get(&address.url).headers(address.header_map());
+    let ua = address.header("User-Agent").map(str::to_string)
+        .or(user_agent.filter(|s| !s.is_empty()))
         .unwrap_or_else(|| "Mozilla/5.0 (compatible; Chromecast)".to_string());
     request = request.header("User-Agent", ua);
 
@@ -885,6 +887,5 @@ pub async fn cast_resolve_url(url: String, user_agent: Option<String>) -> Result
         .map_err(|e| format!("Failed to resolve URL: {}", e))?;
 
     let final_url = response.url().to_string();
-    log::info!("[Cast] Resolved URL: {} -> {}", url, final_url);
     Ok(final_url)
 }

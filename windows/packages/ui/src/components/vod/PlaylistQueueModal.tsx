@@ -25,6 +25,7 @@ import { useActivePlaylistStore } from '../../stores/activePlaylistStore';
 import { useVodPlaylistStore, type PlaylistItem } from '../../stores/vodPlaylistStore';
 import { usePlaylistItemsProgress, type PlaylistItemProgress } from '../../hooks/usePlaylistProgress';
 import './PlaylistQueueModal.css';
+import { useEscape } from '../../hooks/useEscape';
 
 /** Format seconds as m:ss for resume hints. */
 function formatSeconds(seconds: number): string {
@@ -201,14 +202,7 @@ export function PlaylistQueueModal({ isOpen, onClose, onPlayItem }: PlaylistQueu
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [overDragId, setOverDragId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [isOpen, onClose]);
+  useEscape(isOpen, onClose);
 
   if (!isOpen) return null;
 

@@ -12,9 +12,11 @@ import { ArrowLeft,
   RotateCw,
   SkipForward, Download } from 'lucide-react';
 import type { DisplayMode, VodPlaybackRequest } from '../types';
+import { saveable } from '../services/streamAddress';
 import { formatTimeMs } from './VodDetails';
 import type { PlayerTrackState } from './LiveVideoPlayer';
 import type { PlayerChoiceSheet } from './PlayerChoiceCard';
+import { pageRect, pageX } from '../services/pointer';
 import { PlayerChoiceHost, PlayerOptionsRow } from './PlayerOptionsRow';
 import type { PlayerOverlayMode } from './PlayerOverlay';
 
@@ -229,7 +231,7 @@ export function VodPlayerOverlay({
           onLockControls={onLockControls}
           onToggleFavourite={onToggleFavourite}
           onReload={onReload}
-          extra={canSave() ? [{ id: 'download', icon: Download, label: 'Download', onClick: () => tv.tell(download(vod.streamUrl, vod.kind === 'episode' && vod.subtitle ? `${vod.subtitle} ${vod.title}` : vod.title, vod.catchup ? 'catchup' : vod.kind)) }] : []}
+          extra={canSave() && saveable(vod) ? [{ id: 'download', icon: Download, label: 'Download', onClick: () => tv.tell(download(vod.streamUrl, vod.kind === 'episode' && vod.subtitle ? `${vod.subtitle} ${vod.title}` : vod.title, vod.catchup ? 'catchup' : vod.kind)) }] : []}
           onOpenSettings={onOpenSettings}
           onUpToInfo={() => onModeChange('info')}
           onInteraction={onInteraction}
@@ -280,6 +282,7 @@ export function VodPlayerOverlay({
         justifyContent: 'space-between',
         background: 'rgba(12, 11, 16, 0.36)',
       }}
+      onClick={(e) => (e.target as Element).closest('button') || activeChoice || onModeChange('none')}
     >
       {/* Top Bar */}
       <div
@@ -478,8 +481,9 @@ export function VodPlayerOverlay({
               }
             }}
             onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+              if (e.detail === 0) return;
+              const rect = pageRect(e.currentTarget);
+              const ratio = Math.min(1, Math.max(0, (pageX(e.clientX) - rect.left) / (rect.right - rect.left)));
               if (durationMs > 0) onSeekBy(ratio * durationMs - positionMs);
             }}
             className="tv-focusable"

@@ -298,6 +298,7 @@ pub async fn spawn_and_load<R: Runtime>(
         "--volume=100".into(),
         "--mute=no".into(),
         "--no-border".into(),
+        "--deinterlace=auto".into(),
     ];
 
     if always_on_top {
@@ -404,13 +405,17 @@ pub async fn spawn_and_load<R: Runtime>(
 
     // Load the URL
     if let Some(ref tx) = ipc_tx_clone {
-        send_ipc(tx, "loadfile", vec![json!(url)]).await;
+        send_ipc(tx, "loadfile", load_args(&url)).await;
     }
 
     // Emit opened event
     let _ = app.emit("popout-opened", ());
 
     Ok(())
+}
+
+fn load_args(url: &str) -> Vec<Value> {
+    crate::stream_address::parse(url).loadfile_args().into_iter().map(Value::String).collect()
 }
 
 /// Load a new URL into an existing popout.
@@ -422,7 +427,7 @@ pub async fn load_url<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<(),
     };
 
     if let Some(tx) = tx {
-        send_ipc(&tx, "loadfile", vec![json!(url)]).await;
+        send_ipc(&tx, "loadfile", load_args(&url)).await;
         Ok(())
     } else {
         Err("Popout not running".to_string())

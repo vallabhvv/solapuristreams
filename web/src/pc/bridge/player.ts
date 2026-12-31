@@ -2,10 +2,13 @@
 // lies behind the (see-through) screens and answers the same commands and events.
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
+import { openDash, type Dash } from '../../dash';
 import { oneConnection, openFilm, type Film } from '../../film';
-import { converting, hlsLoader, NO_SOUND, secondsAhead, tsLoader, watchSound } from '../../loaders';
+import { answerWas, converting, hlsLoader, NO_SOUND, secondsAhead, tsLoader, watchSound } from '../../loaders';
 import { canReadStreams, noteStreams, openDirect, playVideo, report, whyNotPlaying } from '../../net';
+import { dropPicture, keepPicture, settleMs } from '../../still';
 import { nativeFirst, planFor, toVtt, type Engine } from '../../streams';
+import { joinStreamAddress, learnType, manifestOf, parseStreamAddress, sendableHeaders, type Manifest, type StreamProps } from '../../tv/services/streamAddress';
 import { useToastStore } from '../ui/stores/toastStore';
 import { dbCall } from './core';
 import { emit } from './event';
@@ -17,11 +20,18 @@ box.id = 'player-behind';
 const video = document.createElement('video');
 video.playsInline = true;
 video.disableRemotePlayback = true;
-box.append(video);
+/** The last picture, over the video until the next one is there. */
+const still = document.createElement('canvas');
+still.width = still.height = 0;
+still.style.visibility = 'hidden';
+box.append(video, still);
 document.body.prepend(box);
 
 let hls: Hls | null = null;
 let ts: mpegts.Player | null = null;
+let dash: Dash | null = null;
+/** What the playlist says about the address that is opened: headers, kind of list, protection. */
+let props: StreamProps = { url: '' };
 /** Counts the loads, so answers of a stream that was already replaced are ignored. */
 let session = 0;
 let loaded = false;
@@ -79,6 +89,8 @@ function stopEngines(): void {
   stopWatchingSound();
   hls?.destroy();
   hls = null;
+  dash?.close();
+  dash = null;
   if (ts) {
     try {
       ts.unload();
@@ -117,21 +129,53 @@ function stop(): void {
   sendStatus();
 }
 
-function load(url: string): void {
+let openTimer = 0;
+function load(address: string): void {
+  keepPicture(video, still);
   stop();
+  props = parseStreamAddress(address);
+  const { url } = props;
   tracksKnown = Promise.resolve();
   // For films (film.ts): whether one of the accounts allows only one connection.
   void dbCall<Array<{ n: number | null }>>('sql_select', { sql: 'SELECT MIN(CAST(max_connections AS INTEGER)) AS n FROM sourcesMeta WHERE CAST(max_connections AS INTEGER) > 0' }).then((r) => (oneConnection.on = r[0]?.n === 1)).catch(() => {});
   recording = announced;
   announced = null;
   wantPaused = false;
-  open(url, url);
+  current = url;
+  loaded = waiting = opening = true;
+  if (props.drm || navigator.onLine === false) return refuse(props.drm ? 'This stream is protected (DRM) and cannot be played in a browser.' : NO_INTERNET);
+  // Quick presses open only the last channel.
+  window.clearTimeout(openTimer);
+  const mine = session;
+  openTimer = window.setTimeout(() => mine === session && open(url, url), settleMs(0));
 }
+
+const NO_INTERNET = 'No internet connection';
+/** Nothing plays, and this is why. */
+function refuse(message: string): void {
+  opening = false;
+  loaded = false;
+  waiting = false;
+  dropPicture(still);
+  emit(/HTTP \d/.test(message) ? 'mpv-http-error' : 'mpv-end-file-error', message);
+  emit('mpv-end-file', { reason: 'error', fileError: message, position: video.currentTime, duration: length() });
+  emit('mpv-stream-ended', null);
+  sendStatus();
+}
+// The internet is back: what could not be opened, or stands still, is asked for again.
+window.addEventListener('online', () => {
+  if (!current || wantPaused || ended || recording || (loaded && !waiting)) return;
+  const again = joinStreamAddress(props);
+  const mine = session;
+  // The app itself may have opened it again meanwhile (usePlayback.ts).
+  window.setTimeout(() => mine === session && (!loaded || waiting) && load(again), 500);
+});
 
 /** `url` is what was asked for; `address` is the part of it that is opened now. */
 function open(url: string, address: string): void {
   const mine = ++session;
-  const plan = planFor(address, { mse: Hls.isSupported(), ts: mpegts.isSupported(), nativeHls: video.canPlayType('application/vnd.apple.mpegurl') !== '', readable: canReadStreams(url) });
+  const plan = planFor(address, { mse: Hls.isSupported(), ts: mpegts.isSupported(), nativeHls: video.canPlayType('application/vnd.apple.mpegurl') !== '', readable: canReadStreams(url) }, address === url ? props.manifest : undefined);
+  const headers = sendableHeaders(props.headers);
   loaded = true;
   waiting = true;
   ended = false;
@@ -164,17 +208,7 @@ function open(url: string, address: string): void {
   const next = () => {
     stopEngines();
     const step = plan[0];
-    if (!step) {
-      opening = false;
-      loaded = false;
-      waiting = false;
-      const message = whyNotPlaying(url, tried);
-      emit(/HTTP \d/.test(message) ? 'mpv-http-error' : 'mpv-end-file-error', message);
-      emit('mpv-end-file', { reason: 'error', fileError: message, position: video.currentTime, duration: length() });
-      emit('mpv-stream-ended', null);
-      sendStatus();
-      return;
-    }
+    if (!step) return refuse(navigator.onLine === false ? NO_INTERNET : whyNotPlaying(url, tried));
     watchdog = window.setTimeout(() => failed('timed out'), START_MS);
     stopWatchingSound = watchSound(video, () => useToastStore.getState().addToast(NO_SOUND, 'error'));
     video.onerror = null;
@@ -183,18 +217,27 @@ function open(url: string, address: string): void {
       const isLive = !/\/(timeshift|movie|series)\/|timeshift\.php/.test(step.url);
       ts = mpegts.createPlayer(
         { type: 'mpegts', isLive, url: step.url, cors: true },
-        { enableWorker: false, enableStashBuffer: false, autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 60, autoCleanupMinBackwardDuration: 30, lazyLoad: false, customLoader: tsLoader(isLive ? undefined : () => secondsAhead(video)) },
+        { enableWorker: false, enableStashBuffer: false, autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 60, autoCleanupMinBackwardDuration: 30, lazyLoad: false, customLoader: tsLoader(isLive ? undefined : () => secondsAhead(video), headers) },
       );
-      ts.on(mpegts.Events.ERROR, (_type: string, detail: string, info?: { code?: number }) => {
+      ts.on(mpegts.Events.ERROR, (_type: string, detail: string, info?: { code?: number; msg?: string }) => {
         if (mine === session && goOn()) return;
+        const is = answerWas(info?.msg);
+        if (is && is !== 'page') {
+          // The server told what it really is: only the players for that are left.
+          learnType(step.url, is as Manifest);
+          plan.splice(1, plan.length, ...planFor(step.url, { mse: Hls.isSupported(), ts: false, nativeHls: false, readable: true }, is as Manifest));
+        }
+        if (is) return failed(is === 'page' ? 'a web page' : `a list (${is})`);
         const refused = detail === mpegts.ErrorDetails.NETWORK_EXCEPTION && !video.videoWidth;
         failed(info?.code && info.code >= 400 ? `HTTP ${info.code}` : refused ? 'refused for websites' : detail, refused);
       });
       ts.attachMediaElement(video);
       ts.load();
+    } else if (step.engine === 'dash') {
+      dash = openDash(video, step.url, manifestOf(step.url, props.manifest), headers, failed, () => void (mine !== session || wantPaused || playVideo(video).catch(() => {})));
     } else if (step.engine === 'hls') {
       let recovered = false;
-      hls = new Hls({ enableWorker: true, maxBufferLength: 30, backBufferLength: 30, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, fLoader: hlsLoader() });
+      hls = new Hls({ enableWorker: true, maxBufferLength: 30, backBufferLength: 30, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, fLoader: hlsLoader(), ...(headers && { xhrSetup: (xhr: XMLHttpRequest) => Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v)) }) });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (!data.fatal) return;
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
@@ -276,6 +319,7 @@ async function jump(again = false): Promise<void> {
     waiting = false;
     return;
   }
+  keepPicture(video, still);
   stopEngines();
   offset = minute * 60;
   goalSince = Date.now();
@@ -318,6 +362,7 @@ function applyLook(): void {
   const wide = ratio ? box.clientWidth / box.clientHeight > Number(ratio.split('/')[0]) / Number(ratio.split('/')[1]) : false;
   s.width = ratio && wide ? 'auto' : '100%';
   s.height = ratio && !wide ? 'auto' : '100%';
+  Object.assign(still.style, { objectFit: s.objectFit, aspectRatio: s.aspectRatio, width: s.width, height: s.height });
 }
 new ResizeObserver(applyLook).observe(box);
 
@@ -325,6 +370,7 @@ const started = () => {
   window.clearTimeout(watchdog);
   waiting = false;
   ended = false;
+  dropPicture(still);
   onPlaying();
   emit('mpv-playback-restart', true);
   sendStatus();
@@ -362,18 +408,20 @@ window.setInterval(() => loaded && sendStatus(), 500);
 
 type NativeAudio = { length: number; [n: number]: { label: string; language: string; enabled: boolean } };
 const nativeAudio = () => (video as HTMLVideoElement & { audioTracks?: NativeAudio }).audioTracks;
-const textTracks = () => Array.from(video.textTracks).filter((t) => t.kind === 'subtitles' || t.kind === 'captions');
+const textTracks = () => (dash ? [] : Array.from(video.textTracks)).filter((t) => t.kind === 'subtitles' || t.kind === 'captions');
 
 function trackList(): unknown[] {
   const out: unknown[] = [];
   if (video.videoWidth) out.push({ id: 1, type: 'video', selected: true, 'demux-w': video.videoWidth, 'demux-h': video.videoHeight });
-  if (film) film.tracks.forEach((t, i) => out.push({ id: i + 1, type: 'audio', title: [t.label, t.detail].filter(Boolean).join(' · '), lang: t.lang, selected: film!.current === i }));
+  if (dash) dash.audio().forEach((t, i) => out.push({ id: i + 1, type: 'audio', title: t.label, selected: t.active }));
+  else if (film) film.tracks.forEach((t, i) => out.push({ id: i + 1, type: 'audio', title: [t.label, t.detail].filter(Boolean).join(' · '), lang: t.lang, selected: film!.current === i }));
   else if (hls?.audioTracks.length) hls.audioTracks.forEach((t, i) => out.push({ id: i + 1, type: 'audio', title: t.name, lang: t.lang, selected: hls!.audioTrack === i }));
   else {
     const list = nativeAudio();
     if (list?.length) for (let i = 0; i < list.length; i++) out.push({ id: i + 1, type: 'audio', title: list[i].label, lang: list[i].language, selected: list[i].enabled });
     else if (loaded) out.push({ id: 1, type: 'audio', title: '', selected: true });
   }
+  if (dash) dash.text().slice(1).forEach((t, i) => out.push({ id: i + 1, type: 'sub', title: t.label, selected: t.active }));
   const files = [...subtitles].map(([path, el]) => [el.track, path] as const);
   textTracks().forEach((t, i) => {
     const file = files.find(([track]) => track === t)?.[1];
@@ -383,7 +431,9 @@ function trackList(): unknown[] {
 }
 
 function setAudio(id: number): void {
+  if (dash) return dash.audio()[id - 1]?.pick();
   if (film) {
+    if (!video.paused && film.current !== id - 1) keepPicture(video, still);
     film.pick(video, id - 1, (why) => report(`the other sound track failed: ${why}`));
     return;
   }
@@ -393,6 +443,7 @@ function setAudio(id: number): void {
 }
 
 function setSubtitle(id: number): void {
+  if (dash) return dash.text()[id]?.pick();
   textTracks().forEach((t, i) => (t.mode = i === id - 1 ? 'showing' : 'disabled'));
 }
 
@@ -420,6 +471,7 @@ const facts = (): Facts | null => {
     const from = converting.kind ? ` from ${{ mp2: 'MP2', ac3: 'AC3', eac3: 'E-AC3' }[converting.kind] ?? converting.kind}` : '';
     return { video, live, player: 'MPEG-TS stream', picture: m.videoCodec, sound: m.audioCodec ? `${m.audioCodec}${from}` : undefined, fps: m.fps, speed: s.speed ? s.speed * 1024 : undefined };
   }
+  if (dash) return { video, live, player: 'DASH stream' };
   if (hls) {
     const level = hls.levels[Math.max(0, hls.currentLevel)];
     return { video, live, player: 'HLS stream', picture: level?.videoCodec, sound: level?.audioCodec, fps: level?.frameRate, tracks: hls.levels.length > 1 ? `${hls.levels.length} qualities` : undefined, speed: hls.bandwidthEstimate / 8 };
@@ -478,7 +530,7 @@ export const playerCommands: Record<string, (a: any) => unknown> = {
   mpv_play: () => ((wantPaused = false), playVideo(video)),
   mpv_resume: () => ((wantPaused = false), playVideo(video)),
   mpv_pause: () => ((wantPaused = true), video.pause()),
-  mpv_stop: stop,
+  mpv_stop: () => (dropPicture(still), (current = ''), stop()),
   mpv_seek: ({ seconds }) => seek(seconds),
   mpv_set_volume: ({ volume }) => setProperty('volume', volume),
   mpv_toggle_mute: () => void (video.muted = !video.muted),

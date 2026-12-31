@@ -60,7 +60,7 @@ export const PosterTile = forwardRef<HTMLButtonElement, TileProps & { image?: st
           style={{
             position: 'relative',
             width: '100%',
-            aspectRatio: '2 / 3',
+            height: 156,
             borderRadius: 8,
             overflow: 'hidden',
             background: 'var(--raised)',

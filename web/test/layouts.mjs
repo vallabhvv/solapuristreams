@@ -1,7 +1,7 @@
 // Opens the built app in a real browser at TV, PC and phone sizes, adds a playlist from the fake provider and uses it.
 //   node test/layouts.mjs [tv] [oldtv] [pc] [tablet] [mobile] [pcsecure] [tvblocked] [pcblocked] [mobileblocked]
 //                         [tvmoved] [pcmoved] [mobilemoved] [pcslow] [mobileslow] [pchttps] [mobilehttps] [mobilemore] [mobileplain] [tvmore]
-//                         [tvreal] [pcreal] [mobilereal]   another build: APP=<folder>
+//                         [tvreal] [pcreal] [mobilereal] [tvpointer] [tvnew] [pcnew] [mobilenew]   another build: APP=<folder>
 // The page and the provider are two different http websites, as they are online. "blocked": the provider does not allow
 // websites (no CORS). "moved": it does, but the server it hands the streams to does not. "pcsecure": as on https.
 // "https": website and provider answer over https only, as set up in deploy/nginx.conf (OPENSSL=<program> makes a certificate for
@@ -37,8 +37,13 @@ for (const name of ['tv', 'pc', 'mobile']) {
 for (const name of ['pc', 'mobile']) DEVICES[`${name}https`] = { ...DEVICES[name], secure: true };
 DEVICES.mobilemore = { ...DEVICES.mobile, secure: true };
 DEVICES.mobileplain = DEVICES.mobile;
+// What came with 1.0.2 (new.mjs).
+for (const name of ['tv', 'pc', 'mobile']) DEVICES[`${name}new`] = DEVICES[name];
 for (const name of ['tv', 'pc', 'mobile']) DEVICES[`${name}real`] = DEVICES[name];
 DEVICES.tvmore = { ...DEVICES.tv, secure: true, ua: 'Mozilla/5.0 (Linux; Android 12; Android TV; BRAVIA 4K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' };
+
+// A TV browser's own bar takes height.
+DEVICES.tvpointer = { ...DEVICES.tv, height: 960 };
 
 let certificate;
 function testCertificate() {

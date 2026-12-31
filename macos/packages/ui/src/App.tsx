@@ -1,3 +1,4 @@
+import './styles/order';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 
 // Auto-sync check interval: 10 minutes
@@ -10,9 +11,9 @@ import { checkForUpdates, checkForUpdatesSilent } from './services/updater';
 import { getCachedSettings } from './services/settings-cache';
 import { startAutoBackupScheduler, stopAutoBackupScheduler } from './services/autoBackup';
 import { pruneLogoCache } from './services/logoCache';
-import { Settings } from './components/Settings';
 import type { SettingsTabId } from './components/settings/SettingsSidebar';
 import { useModal } from './components/Modal';
+import { later } from './components/later';
 
 import { NowPlayingBar } from './components/NowPlayingBar';
 import { PiPMediaBar } from './components/PiPMediaBar';
@@ -24,10 +25,6 @@ import { SubtitleControlModal } from './components/SubtitleControlModal';
 import { StalkerSubtitleModal } from './components/StalkerSubtitleModal';
 import { CategoryStrip } from './components/CategoryStrip';
 import { ChannelPanel } from './components/ChannelPanel';
-import { MoviesPage } from './components/MoviesPage';
-import { SeriesPage } from './components/SeriesPage';
-import { DownloadsPage } from './components/DownloadsPage';
-import { TVCalendarPage } from './components/TVCalendarPage';
 import { RecentChannelsWidget } from './components/RecentChannelsWidget';
 import { FavoritesWidget } from './components/FavoritesWidget';
 import { WidgetBar } from './components/WidgetBar';
@@ -36,7 +33,7 @@ import { CustomGroupWidget } from './components/CustomGroupWidget';
 import { WhatsNextWidget } from './components/WhatsNextWidget';
 import { GroupPickerModal } from './components/GroupPickerModal';
 import { HeroWidgetsPanel } from './components/HeroWidgetsPanel';
-import { useSearchHistory } from './hooks/useSearchHistory';
+import { MasterSearch, type SearchSection } from './components/MasterSearch';
 import { DownloadIndicator } from './components/DownloadIndicator';
 import { Logo } from './components/Logo';
 import { useSelectedCategory, useChannelSearch, useProgramSearch, useChannels, useCategories, useCurrentProgram, useSourceNameMap, parseCategoryIds } from './hooks/useChannels';
@@ -76,7 +73,7 @@ import { useVodPlaylistStore } from './stores/vodPlaylistStore';
 import { useActivePlaylistStore, isActivePlaylistItem } from './stores/activePlaylistStore';
 import { PlaylistQueueModal } from './components/vod/PlaylistQueueModal';
 import { playlistItemToVodInfo, recordPlaylistItemWatch, snapshotPlaylistProgress } from './utils/playlistPlayback';
-import type { StoredChannel } from './db';
+import type { StoredChannel, StoredProgram } from './db';
 import { db } from './db';
 import { VideoErrorOverlay } from './components/VideoErrorOverlay';
 import { AudioVisualizer, type VisualizerMode } from './components/AudioVisualizer';
@@ -96,7 +93,6 @@ import { WatchlistNotificationContainer } from './components/WatchlistNotificati
 import { ToastContainer } from './components/Toast';
 import { SyncStatusToast } from './components/SyncStatusToast';
 import { useToastStore } from './stores/toastStore';
-import { MultiviewLayout } from './components/MultiviewLayout/MultiviewLayout';
 import { LayoutPicker } from './components/LayoutPicker/LayoutPicker';
 import './styles/themes.css';
 import './styles/ModernThemeBase.css'; // Modern UI shared base (fonts, keyframes, unscoped rules)
@@ -105,23 +101,19 @@ import './styles/ModernThemeBase.css'; // Modern UI shared base (fonts, keyframe
 import { useTimeshift } from './hooks/useTimeshift';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
-import { UpdateModal } from './components/UpdateModal';
 import { registerUpdateModal } from './services/updater';
 import { isMacOS } from './utils/platform';
-import { WhatsNewModal } from './components/WhatsNewModal/WhatsNewModal';
 import { getVersion } from '@tauri-apps/api/app';
 import changelogContent from '@root/CHANGELOG.md?raw';
 import { LAST_SEEN_VERSION_KEY, LEGACY_LAST_SEEN_VERSION_KEY, shouldShowWhatsNew } from './utils/changelog';
 import { useLayoutPersistence, type LayoutMode } from './hooks/useLayoutPersistence';
 import { useMpvListeners } from './hooks/useMpvListeners';
-import { AdvancedSearchModal, type AdvancedSearchConfig } from './components/AdvancedSearchModal';
-import { ChannelProbeModal } from './components/ChannelProbeModal';
+import { type AdvancedSearchConfig } from './components/AdvancedSearchModal';
 import { useUIStore } from './stores/uiStore';
 import { toSubSourceLang, fromSubSourceLang } from './services/subsource';
 import { SkipIntroButton } from './components/SkipIntroButton';
 import { useSkipIntro } from './hooks/useSkipIntro';
 import { BackButtonOverlay } from './components/BackButtonOverlay';
-import { PlaybackDetailsModal } from './components/PlaybackDetailsModal';
 import type { RecommendationItem } from './hooks/useLazyTmdbRecommendations';
 import { initUiDesign } from './utils/uiDesign';
 
@@ -133,11 +125,29 @@ initUiDesign();
 // NEW: Extracted hooks
 import { useSettingsStore } from './stores/settingsStore';
 import { usePlayback } from './hooks/usePlayback';
-import { useNavigation } from './hooks/useNavigation';
+import { useNavigation, type SourceView, type View } from './hooks/useNavigation';
+import { gridOf, type SlotId } from './hooks/useMultiview';
+import { takeSound, useOtherSound } from './components/MultiviewCell/multiviewSound';
+import { parseStreamAddress } from '@solapuri/local-adapter';
 import { useWatchlist } from './hooks/useWatchlist';
 import { useWindowManager } from './hooks/useWindowManager';
 import { usePopoutPlayer } from './hooks/usePopoutPlayer';
 import { usePipMode } from './hooks/usePipMode';
+const Settings = later(() => import('./components/Settings').then((m) => m.Settings));
+const MoviesPage = later(() => import('./components/MoviesPage').then((m) => m.MoviesPage));
+const SeriesPage = later(() => import('./components/SeriesPage').then((m) => m.SeriesPage));
+const DownloadsPage = later(() => import('./components/DownloadsPage').then((m) => m.DownloadsPage));
+const CatchupPage = later(() => import('./components/CatchupPage').then((m) => m.CatchupPage));
+const TVCalendarPage = later(() => import('./components/TVCalendarPage').then((m) => m.TVCalendarPage));
+const SingleStreamPage = later(() => import('./components/SingleStreamPage').then((m) => m.SingleStreamPage));
+const MultiviewLayout = later(() => import('./components/MultiviewLayout/MultiviewLayout').then((m) => m.MultiviewLayout));
+const ChannelSelectorModal = later(() => import('./components/ChannelSelectorModal').then((m) => m.ChannelSelectorModal));
+const AdvancedSearchModal = later(() => import('./components/AdvancedSearchModal').then((m) => m.AdvancedSearchModal), (p) => p.isOpen);
+const ChannelProbeModal = later(() => import('./components/ChannelProbeModal').then((m) => m.ChannelProbeModal), (p) => p.isOpen);
+const PlaybackDetailsModal = later(() => import('./components/PlaybackDetailsModal').then((m) => m.PlaybackDetailsModal), (p) => p.open);
+const UpdateModal = later(() => import('./components/UpdateModal').then((m) => m.UpdateModal), (p) => p.isOpen);
+const WhatsNewModal = later(() => import('./components/WhatsNewModal/WhatsNewModal').then((m) => m.WhatsNewModal), (p) => p.isOpen);
+
 
 // ============================================================================
 // Channel navigation helpers
@@ -780,7 +790,7 @@ function App() {
   }, []);
 
   // Playback source view state to know where to go back when stopped
-  const [playbackSourceView, setPlaybackSourceView] = useState<'movies' | 'series' | 'downloads' | null>(null);
+  const [playbackSourceView, setPlaybackSourceView] = useState<SourceView | null>(null);
   const [showPlaybackDetailsModal, setShowPlaybackDetailsModal] = useState(false);
   const isPopoutModeLoadedRef = useRef(false);
 
@@ -1021,6 +1031,7 @@ function App() {
     searchQuery,
     debouncedSearchQuery,
     isSearchMode,
+    masterSearchOpen,
     isWatchlistMode,
     showControls,
     cursorHidden,
@@ -1034,6 +1045,7 @@ function App() {
     setShowSettingsPopup: rawSetShowSettingsPopup,
     setCategoriesOpen,
     setSearchQuery,
+    setMasterSearchOpen,
     setIsWatchlistMode,
     setShowControls,
     handleSelectCategory,
@@ -1196,13 +1208,13 @@ function cleanEpisodeName(
   const connInfoShortcutKey = formatShortcutKey(rawConnShortcut);
 
   // Wrap handleStop to restore the source page if stopped from a media context.
-  const handleStop = useCallback(async (returnView?: 'movies' | 'series' | 'downloads') => {
+  const handleStop = useCallback(async (returnView?: SourceView) => {
     // Prop wired via onBack/onStop/onClick hands React the click event as the
     // first argument. Only a known view name may be a destination: a stray
     // event used to become the activeView (`active-view-[object MouseEvent]`),
     // which matched no view and left the app on a black screen after stop.
     const dest =
-      returnView === 'movies' || returnView === 'series' || returnView === 'downloads'
+      returnView === 'movies' || returnView === 'series' || returnView === 'downloads' || returnView === 'catchup' || returnView === 'stream'
         ? returnView
         : undefined;
 
@@ -1240,7 +1252,7 @@ function cleanEpisodeName(
     }
 
     // 3. Handle other active views that have onClose / exit logic
-    if (activeView === 'downloads' || activeView === 'calendar') {
+    if (activeView === 'downloads' || activeView === 'catchup' || activeView === 'stream' || activeView === 'calendar') {
       setActiveView('none');
       return;
     }
@@ -1368,10 +1380,10 @@ function cleanEpisodeName(
 
   // Re-apply aspect ratio when a new video is loaded while on hero screen
   useEffect(() => {
-    if (mpvReady && currentChannel && activeView === 'none') {
+    if (mpvReady && currentChannel && activeView === 'none' && multiviewLayout === 'main') {
       applyAspectRatio(heroAspectRatio).catch(() => {});
     }
-  }, [currentChannel, mpvReady, heroAspectRatio, activeView]);
+  }, [currentChannel, mpvReady, heroAspectRatio, activeView, multiviewLayout]);
 
   // Switch to fit when leaving hero screen, restore hero ratio when returning
   useEffect(() => {
@@ -1513,9 +1525,17 @@ function cleanEpisodeName(
   const epgView = useEpgView();
   const [randomScheme, setRandomScheme] = useState<string>('scheme-apple');
   const [previewVideoRect, setPreviewVideoRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  // The guide reports this every second while the window is unfocused: redraw only if it moved.
+  const updatePreviewVideoRect = useCallback((rect: typeof previewVideoRect) => {
+    setPreviewVideoRect((prev) =>
+      prev && rect && prev.left === rect.left && prev.top === rect.top && prev.width === rect.width && prev.height === rect.height
+        ? prev
+        : rect
+    );
+  }, []);
 
   useEffect(() => {
-    if (activeView === 'guide' || activeView === 'movies' || activeView === 'series' || activeView === 'downloads' || activeView === 'calendar') {
+    if (activeView === 'guide' || activeView === 'movies' || activeView === 'series' || activeView === 'downloads' || activeView === 'catchup' || activeView === 'stream' || activeView === 'calendar') {
       const schemes = ['scheme-apple', 'scheme-sunset', 'scheme-aurora', 'scheme-forest'];
       const chosen = schemes[Math.floor(Math.random() * schemes.length)];
       setRandomScheme(chosen);
@@ -1533,8 +1553,6 @@ function cleanEpisodeName(
           'video-zoom': 0,
           'video-align-x': 0,
           'video-align-y': 0,
-          'video-aspect-override': -1,
-          'keepaspect': true,
         }).catch(() => { });
         invoke('mpv_set_geometry', { x: 0, y: 0, width: 0, height: 0 }).catch(() => { });
       } else {
@@ -1904,11 +1922,6 @@ function cleanEpisodeName(
     };
   }, [handleOpenChannelProbe]);
 
-  // Search history for titlebar
-  const titlebarSearchHistory = useSearchHistory('titlebar');
-  const [showTitlebarHistory, setShowTitlebarHistory] = useState(false);
-  const titlebarHistoryRef = useRef<HTMLDivElement | null>(null);
-
   // Determine active filters for search
   const activeSearchSourceIds = useMemo(() => {
     if (!useAdvancedSearchForRegular && !forceAdvancedFilters) return undefined;
@@ -1938,19 +1951,6 @@ function cleanEpisodeName(
     activeSearchSourceIds,
     activeSearchCategoryIds
   );
-
-  // Click outside to close titlebar search history
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (titlebarHistoryRef.current && !titlebarHistoryRef.current.contains(e.target as Node)) {
-        setShowTitlebarHistory(false);
-      }
-    };
-    if (showTitlebarHistory) {
-      document.addEventListener('mousedown', handleClick);
-    }
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [showTitlebarHistory]);
 
   // ==========================================================================
   // Track Selection Modal State
@@ -1991,7 +1991,7 @@ function cleanEpisodeName(
         return;
       }
       playerPath = playerPath.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
-      const url = resolved.url;
+      const url = parseStreamAddress(resolved.url).url; // other players do not know the part after "|"
 
       if (playerReuse) {
         await invoke('spawn_external_player_reuse', { playerPath, url });
@@ -2012,6 +2012,8 @@ function cleanEpisodeName(
     }
   }, []);
 
+  // The search result that was opened (see `backToSearch`).
+  const searchReturnRef = useRef<{ from: View; to: View } | null>(null);
   const handlePlayChannelWrapper = useCallback(async (
     channel: StoredChannel,
     autoSwitched?: boolean,
@@ -2019,6 +2021,7 @@ function cleanEpisodeName(
     directPlay?: boolean
   ) => {
     setPlaybackSourceView(null);
+    searchReturnRef.current = null;
     // Same monotonic guard as handlePlayChannel: the failover-primary lookup
     // is async, so rapid channel picks must not resolve out of order.
     const playSeq = ++playChannelSeqRef.current;
@@ -2067,6 +2070,125 @@ function cleanEpisodeName(
     handlePlayChannelWrapperRef.current = handlePlayChannelWrapper;
   }, [handlePlayChannelWrapper]);
 
+  // ==========================================================================
+  // Master search and Catch-up actions
+  // ==========================================================================
+  // Where the viewer was when they picked a search result: Back brings them there, with the results open again.
+  const pickedFromSearch = (to: View) => { searchReturnRef.current = { from: activeViewRef.current, to }; };
+  useEffect(() => {
+    // Gone somewhere else meanwhile: Back has nothing to do with the search any more.
+    if (searchReturnRef.current && activeView !== 'none' && activeView !== searchReturnRef.current.to) searchReturnRef.current = null;
+  }, [activeView]);
+  const backToSearch = useCallback((): boolean => {
+    const picked = searchReturnRef.current;
+    if (picked === null) return false;
+    searchReturnRef.current = null;
+    setActiveView(picked.from);
+    setShowControls(true);
+    setMasterSearchOpen(true);
+    titleBarSearchRef.current?.focus();
+    return true;
+  }, [setActiveView, setShowControls, setMasterSearchOpen, titleBarSearchRef]);
+  // A film or show opened from the search was closed again.
+  const openedMovie = useUIStore((s) => s.moviesSelectedItem);
+  const openedSeries = useUIStore((s) => s.seriesSelectedItem);
+  const hadDetail = useRef(false);
+  useEffect(() => {
+    const has = activeView === 'movies' ? openedMovie !== null : activeView === 'series' ? openedSeries !== null : hadDetail.current;
+    if (hadDetail.current && !has && (activeView === 'movies' || activeView === 'series')) backToSearch();
+    hadDetail.current = has;
+  }, [openedMovie, openedSeries, activeView, backToSearch]);
+
+  // Multiview: an empty window asks for a channel; the main window gives up the sound when another one takes it.
+  const [choosingSlot, setChoosingSlot] = useState<SlotId | null>(null);
+  useOtherSound(1, () => { if (multiviewLayout !== 'main' && !muted) handleToggleMute(); });
+  const sendToWindow = async (slotId: SlotId, name: string, url: string, sourceName?: string | null) => {
+    await sendToSlot(slotId, name, url, sourceName);
+    // The provider allows fewer streams at a time than there are windows now: say why one stays black.
+    const source = ((await window.storage?.getSources())?.data ?? []).find((s: { id: string; name: string }) => s.name === sourceName);
+    const limit = Number(source && (await db.sourcesMeta.get(source.id))?.max_connections);
+    const open = multiviewSlots.filter((s) => s.active && s.id !== slotId && s.sourceName === sourceName).length + (currentChannel?.source_id === source?.id ? 2 : 1);
+    if (limit > 0 && open > limit) useToastStore.getState().addToast(i18n.t('player:connectionLimit', { count: limit }), 'error');
+  };
+  const openInWindow = async (slotId: SlotId, channel: StoredChannel) => {
+    try {
+      const resolved = await resolvePlayUrl(channel.source_id, channel.direct_url);
+      await sendToWindow(slotId, channel.name, resolved.url, resolved.sourceName);
+    } catch (err) {
+      console.error('[Multiview] Channel could not be opened:', err);
+      useToastStore.getState().addToast(i18n.t('player:failedToLoadStream'), 'error');
+    }
+  };
+
+  /**
+   * Back while a video fills the window: the player closes and the page it came from is there again. Live TV goes to
+   * the guide, where the channel is marked. False when nothing plays.
+   */
+  const leavePlayer = (): boolean => {
+    if (activeView === 'none' && multiviewLayout !== 'main') {
+      void switchLayout('main'); // the channel of window 1 goes on
+      return true;
+    }
+    if (activeView !== 'none' || !currentChannel) return false;
+    if (playbackSourceView) {
+      void handleStop();
+      return true;
+    }
+    if (backToSearch()) return true;
+    if (vodInfo) {
+      void handleStop();
+      return true;
+    }
+    setActiveView('guide');
+    setCategoriesOpen(!categoriesHidden);
+    return true;
+  };
+
+  const openInLiveTv = (channel: StoredChannel) => {
+    setSearchQuery('');
+    setIsWatchlistMode(false);
+    setActiveView('guide');
+    setCategoriesOpen(!categoriesHidden);
+    handlePlayChannelWrapper(channel, false, parseCategoryIds(channel.category_ids)[0]);
+  };
+
+  const playPastProgram = (channel: StoredChannel, program: StoredProgram) => {
+    const start = epgTimeMs(program.start);
+    // raw_start: the provider's own clock, before any guide time shift.
+    const providerStart = program.raw_start ? epgTimeMs(program.raw_start) : start;
+    const minutes = Math.max(1, Math.round((epgTimeMs(program.end) - start) / 60000));
+    setCategoriesOpen(false);
+    setPlaybackSourceView('catchup');
+    setActiveView('none');
+    handlePlayCatchup(channel, program.title || channel.name, providerStart, minutes, program.description);
+  };
+
+  const showAllResults = (section: SearchSection, query: string) => {
+    const store = useUIStore.getState();
+    if (section === 'channels' || section === 'guide') {
+      setForceAdvancedFilters(false);
+      setSearchQuery(query);
+      revealCategoriesForSearch();
+      setActiveView('guide');
+      return;
+    }
+    if (section === 'movies') {
+      store.setMoviesSelectedItem(null);
+      store.setMoviesSelectedCategory(null);
+      store.setMoviesSearchQuery(query);
+    } else if (section === 'series') {
+      store.setSeriesSelectedItem(null);
+      store.setSeriesSelectedCategory(null);
+      store.setSeriesSearchQuery(query);
+    } else if (section === 'catchup') {
+      store.setCatchupSearchQuery(query);
+    } else {
+      store.setDownloadsSearchQuery(query);
+    }
+    setCategoriesOpen(false);
+    setActiveView(section);
+  };
+
   const handlePlayVodInExternal = useCallback(async (info: import('./types/media').VodPlayInfo) => {
     try {
       const resolved = await resolvePlayUrl(info.source_id, info.url);
@@ -2085,7 +2207,7 @@ function cleanEpisodeName(
         return;
       }
       playerPath = playerPath.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
-      const url = resolved.url;
+      const url = parseStreamAddress(resolved.url).url; // other players do not know the part after "|"
 
       if (playerReuse) {
         await invoke('spawn_external_player_reuse', { playerPath, url });
@@ -2764,6 +2886,8 @@ function cleanEpisodeName(
     categoriesHiddenTransparent,
     position,
     currentChannels,
+    handleChannelUp,
+    handleChannelDown,
     currentChannel,
     categoryId,
     setCategoryId,
@@ -2788,7 +2912,9 @@ function cleanEpisodeName(
     isTransparentGuideZapActive,
     onChannelChangeFlash: triggerChannelChangeFlash,
     onTransparentGuideZapFlash: triggerTransparentGuideZapFlash,
-    handleMouseBackNavigation,
+    handleMouseBackNavigation: () => { if (showSettingsPopup || !leavePlayer()) handleMouseBackNavigation(); },
+    leavePlayer,
+    backToSearch,
   });
 
   // ==========================================================================
@@ -3160,7 +3286,7 @@ function cleanEpisodeName(
         }
         quality={null}
         sourceName={headerSourceName}
-        onOpenDetails={() => setShowPlaybackDetailsModal(true)}
+        onOpenDetails={playbackSourceView === 'catchup' || playbackSourceView === 'stream' ? undefined : () => setShowPlaybackDetailsModal(true)}
       />
       <PlaybackDetailsModal
         open={showPlaybackDetailsModal}
@@ -3356,121 +3482,80 @@ function cleanEpisodeName(
                   <span>{i18n.t('nav:items.downloads')}</span>
                 </button>
               )}
+
+              {!navHiddenTabs.includes('catchup') && (
+                <button
+                  className={`segmented-btn ${activeView === 'catchup' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCategoriesOpen(false);
+                    setActiveView(activeView === 'catchup' ? 'none' : 'catchup');
+                  }}
+                  title={i18n.t('nav:items.catchup')}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                    <polyline points="3 3 3 8 8 8" />
+                    <polyline points="12 7 12 12 15.5 14" />
+                  </svg>
+                  <span>{i18n.t('nav:items.catchup')}</span>
+                </button>
+              )}
+
+              {!navHiddenTabs.includes('stream') && (
+                <button
+                  className={`segmented-btn ${activeView === 'stream' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCategoriesOpen(false);
+                    setActiveView(activeView === 'stream' ? 'none' : 'stream');
+                  }}
+                  title={i18n.t('nav:items.stream')}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+                    <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                  </svg>
+                  <span>{i18n.t('nav:items.stream')}</span>
+                </button>
+              )}
             </div>
 
             <div className="unified-divider"></div>
 
             {/* Integrated Search */}
-            <div className="title-bar-search-integrated">
-              <svg className="title-bar-search-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8"></circle>
-                <path d="m21 21-4.3-4.3"></path>
-              </svg>
-              <input
-                ref={titleBarSearchRef}
-                type="text"
-                className="title-bar-search-input"
-                placeholder={i18n.t('common:searchPlaceholder')}
-                value={searchQuery}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setSearchQuery(value);
-                  // If user manually changes the query (not from the modal), clear forced filters
-                  if (value !== advancedSearchConfig.query) {
-                    setForceAdvancedFilters(false);
-                  }
-                  if (value.length >= 1) {
-                    revealCategoriesForSearch();
-                    if (activeView !== 'guide') {
-                      setActiveView('guide');
-                    }
-                  }
-                }}
-                onFocus={() => {
-                  setShowTitlebarHistory(true);
-                  if (!isSearchMode && activeView !== 'guide') {
-                    revealCategoriesForSearch();
-                    setActiveView('guide');
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const val = searchQuery.trim();
-                    if (val) {
-                      titlebarSearchHistory.addToHistory(val);
-                    }
-                    setShowTitlebarHistory(false);
-                  }
-                }}
-              />
-              {searchQuery && (
-                <button
-                  className="title-bar-search-clear"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setForceAdvancedFilters(false);
-                  }}
-                  title={i18n.t('common:clearSearch')}
-                >
-                  ✕
-                </button>
-              )}
-              <button
-                className="title-bar-advanced-search-btn"
-                onClick={() => setShowAdvancedSearch(true)}
-                title={i18n.t('epg:advancedSearch')}
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <path d="m21 21-4.3-4.3"></path>
-                  <line x1="21" y1="3" x2="21" y2="7"></line>
-                  <line x1="19" y1="5" x2="23" y2="5"></line>
-                </svg>
-              </button>
-              {showTitlebarHistory && titlebarSearchHistory.history.length > 0 && (
-                <div className="title-bar-search-history" ref={titlebarHistoryRef}>
-                  {titlebarSearchHistory.history.map((item) => (
-                    <div
-                      key={item}
-                      className="title-bar-search-history-item"
-                      onMouseDown={() => {
-                        setSearchQuery(item);
-                        setShowTitlebarHistory(false);
-                        revealCategoriesForSearch();
-                        if (activeView !== 'guide') {
-                          setActiveView('guide');
-                        }
-                      }}
-                    >
-                      <svg className="title-bar-search-history-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <circle cx="12" cy="12" r="10" />
-                        <polyline points="12 6 12 12 16 14" />
-                      </svg>
-                      <span className="title-bar-search-history-text">{item}</span>
-                      <button
-                        className="title-bar-search-history-remove"
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          titlebarSearchHistory.removeFromHistory(item);
-                        }}
-                        title={i18n.t('common:remove')}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ))}
-                  <div
-                    className="title-bar-search-history-clear-all"
-                    onMouseDown={() => {
-                      titlebarSearchHistory.clearHistory();
-                      setShowTitlebarHistory(false);
-                    }}
-                  >
-                    Clear search history
-                  </div>
-                </div>
-              )}
-            </div>
+            <MasterSearch
+              inputRef={titleBarSearchRef}
+              guideQuery={searchQuery}
+              onClearGuideQuery={() => {
+                setSearchQuery('');
+                setForceAdvancedFilters(false);
+              }}
+              open={masterSearchOpen}
+              onOpenChange={setMasterSearchOpen}
+              onAdvancedSearch={() => setShowAdvancedSearch(true)}
+              onSeeAll={showAllResults}
+              onOpenChannel={(channel) => {
+                openInLiveTv(channel);
+                pickedFromSearch('guide');
+              }}
+              onOpenMovie={(movie) => {
+                pickedFromSearch('movies');
+                useUIStore.getState().setMoviesSelectedItem(movie);
+                setCategoriesOpen(false);
+                setActiveView('movies');
+              }}
+              onOpenSeries={(series) => {
+                pickedFromSearch('series');
+                useUIStore.getState().setSeriesSelectedItem(series);
+                setCategoriesOpen(false);
+                setActiveView('series');
+              }}
+              onPlayCatchup={(hit) => playPastProgram(hit.channel, hit)}
+              onPlayDownload={(file) => {
+                setCategoriesOpen(false);
+                setPlaybackSourceView('downloads');
+                handlePlayDownload(file, () => setActiveView('none'));
+              }}
+            />
           </div>
         </div>
 
@@ -3666,7 +3751,7 @@ function cleanEpisodeName(
         !(currentChannel?.stream_id === 'vod' || currentChannel?.stream_id === 'download') &&
         multiviewLayout !== 'sbs' &&
         multiviewLayout !== 'bigbottom' &&
-        multiviewLayout !== '2x2' && (
+        gridOf(multiviewLayout) === null && (
         <WidgetBar cioEnabled={channelInfoOverlayEnabled} playerControlDesign={playerControlDesign}>
           {(() => {
             const activeWidgets: string[] = [];
@@ -3774,7 +3859,7 @@ function cleanEpisodeName(
       )}
 
       {/* Hero Screen Widgets Sidebar Panel */}
-      {activeView === 'none' && !currentChannel && !error && !isRestoring && multiviewLayout !== 'sbs' && multiviewLayout !== 'bigbottom' && multiviewLayout !== '2x2' && (
+      {activeView === 'none' && !currentChannel && !error && !isRestoring && multiviewLayout !== 'sbs' && multiviewLayout !== 'bigbottom' && gridOf(multiviewLayout) === null && (
         <HeroWidgetsPanel
           recentWidget={recentOverlayWidget}
           favoritesWidget={favoritesOverlayWidget}
@@ -3826,7 +3911,7 @@ function cleanEpisodeName(
           !pipMode &&
           activeView === 'none' &&
           !categoriesOpen &&
-          multiviewLayout !== '2x2' &&
+          gridOf(multiviewLayout) === null &&
           multiviewLayout !== 'bigbottom'
         }
         channel={guideHighlightChannel}
@@ -3969,17 +4054,33 @@ function cleanEpisodeName(
           mainAspectRatio={heroAspectRatio}
           onMainSetAspectRatio={handleSetAspectRatio}
           onMainTogglePlayPause={handleTogglePlay}
-          onMainToggleMute={handleToggleMute}
+          onMainToggleMute={() => {
+            if (muted) takeSound(1);
+            handleToggleMute();
+          }}
           onMainSetVolume={(vol) => handleVolumeChange({ target: { value: vol.toString() } } as any)}
           onSwapWithMain={(slotId) => swapWithMain(slotId, multiviewSlots)}
           onMainStop={handleStop}
           onMainReload={currentChannel ? () => handlePlayChannelWrapper(currentChannel) : () => {}}
           onStop={stopSlot}
           onReload={reloadSlot}
+          onChoose={setChoosingSlot}
           onSetProperty={setSlotProperty}
           onSwitchLayout={switchLayout}
           activeView={activeView}
           syncMpvGeometry={syncMpvGeometry}
+        />
+      )}
+
+      {choosingSlot !== null && (
+        <ChannelSelectorModal
+          currentChannelName={null}
+          networkName={null}
+          onClose={() => setChoosingSlot(null)}
+          onSelect={(channel) => {
+            setChoosingSlot(null);
+            if (channel) void openInWindow(choosingSlot, channel);
+          }}
         />
       )}
 
@@ -4058,12 +4159,6 @@ function cleanEpisodeName(
             setActiveView('guide');
           }
           setShowAdvancedSearch(false);
-          // Focus the search input
-          setTimeout(() => {
-            if (titleBarSearchRef.current) {
-              titleBarSearchRef.current.focus();
-            }
-          }, 50);
         }}
         onClose={() => setShowAdvancedSearch(false)}
       />
@@ -4104,7 +4199,7 @@ function cleanEpisodeName(
         // main-preview hole, so the primary native video still shows) to close
         // that gap. Split layouts still render .guide-info-pane, so they stay
         // covered by the existing CSS rule and don't need this.
-        const isGridMultiview = multiviewLayout === '2x2' || multiviewLayout === 'bigbottom';
+        const isGridMultiview = gridOf(multiviewLayout) !== null || multiviewLayout === 'bigbottom';
         // The 3-column/alternate layout centers a 16:9 preview pane with space
         // around it. v1/v2 have no liquid-glass backdrop, so without a cover
         // that surrounding area is transparent and the desktop bleeds through.
@@ -4201,7 +4296,7 @@ function cleanEpisodeName(
         onPlayInExternal={handlePlayInExternal}
         popoutIsOpen={popoutIsOpen}
         onPlayCatchup={handlePlayCatchup}
-        onPreviewVideoRectChange={setPreviewVideoRect}
+        onPreviewVideoRectChange={updatePreviewVideoRect}
         onClose={() => {
           setActiveView('none');
           setCategoriesOpen(false);
@@ -4217,7 +4312,7 @@ function cleanEpisodeName(
         onWatchlistRefresh={refreshWatchlist}
         currentLayout={multiviewLayout}
         multiviewEngineMode={multiviewEngineMode}
-        onSendToSlot={sendToSlot}
+        onSendToSlot={sendToWindow}
         multiviewSlots={multiviewSlots}
         onSwapWithMain={(slotId) => swapWithMain(slotId, multiviewSlots)}
         onStopSlot={stopSlot}
@@ -4286,6 +4381,7 @@ function cleanEpisodeName(
       {/* Settings Panel - as popup overlay */}
       {showSettingsPopup && (
         <Settings
+          besideVideo={activeView === 'none' && currentChannel !== null}
           language={language}
           onLanguageChange={setLanguage}
           castEnabled={castEnabled}
@@ -4417,6 +4513,22 @@ function cleanEpisodeName(
             handlePlayDownload(file, () => setActiveView('none'));
           }}
           onClose={() => setActiveView('none')}
+        />
+      </TransitionView>
+
+      {/* Catch-up */}
+      <TransitionView visible={activeView === 'catchup'}>
+        <CatchupPage onPlay={playPastProgram} onClose={() => setActiveView('none')} />
+      </TransitionView>
+
+      {/* Single stream */}
+      <TransitionView visible={activeView === 'stream'}>
+        <SingleStreamPage
+          onPlay={(title, address) => {
+            setPlaybackSourceView('stream');
+            // Like a trailer it belongs to no playlist and leaves nothing in the watch history.
+            void handlePlayVod({ url: address, title, type: 'movie', source_id: 'stream' }, () => setActiveView('none'));
+          }}
         />
       </TransitionView>
 

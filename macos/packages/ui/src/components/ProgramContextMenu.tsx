@@ -92,6 +92,7 @@ export function ProgramContextMenu({
             if (showWatchlistModal) return; // Don't close if watchlist modal is open
             if (showTVMazeModal) return; // Don't close if TVMaze modal is open
             if (e.key === 'Escape') {
+                e.preventDefault();
                 onClose();
             }
         }

@@ -54,7 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
@@ -87,10 +89,10 @@ import solapuri.streams.feature.catalog.SeriesViewModel
 import solapuri.streams.feature.catalog.Texts
 import solapuri.streams.feature.catalog.graphViewModel
 
-/** Sections of the left menu, top to bottom (Settings sits at the bottom). Multi-screen opens from the player only. */
-enum class TvSection(val label: String, val inMenu: Boolean = true) {
-    SEARCH("Search"), LIVE("TV"), MOVIES("Movies"), SERIES("Shows"), DOWNLOADS("Recordings"), MYLIST("My list"),
-    MULTI("Multi-screen", inMenu = false), SETTINGS("Settings"),
+/** Sections of the left menu, top to bottom (Settings sits at the bottom). */
+enum class TvSection(val label: String) {
+    SEARCH("Search"), LIVE("TV"), MOVIES("Movies"), SERIES("Shows"), DOWNLOADS("Recordings"), MYLIST("My list"), STREAM("Single stream"),
+    MULTI("Multiview"), SETTINGS("Settings"),
 }
 
 /**
@@ -129,16 +131,6 @@ fun TvHomeScreen(
     }
     val movies = graphViewModel { MoviesViewModel(it) }
     val series = graphViewModel { SeriesViewModel(it) }
-    // "Downloading…", "Recording…" and errors from the long-press menus, as a short message.
-    val media = graphViewModel(key = "media") { solapuri.streams.feature.catalog.MediaViewModel(it) }
-    val mediaMessage by media.message.collectAsStateWithLifecycle()
-    val toastContext = LocalContext.current
-    LaunchedEffect(mediaMessage) {
-        mediaMessage?.let {
-            android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_SHORT).show()
-            media.clearMessage()
-        }
-    }
 
     val guide = shown == TvSection.LIVE && !state.needsFirstSync
     val context = LocalContext.current
@@ -169,9 +161,9 @@ fun TvHomeScreen(
     }
     androidx.activity.compose.BackHandler(enabled = !guide && !settingsOpen) {
         when {
-            // Multiview is not in the menu (nothing there to focus): back to the guide.
-            !section.inMenu -> selectSection(TvSection.LIVE)
             railHasFocus -> backAtMenu()
+            // From Multiview back to the guide, which goes on with the channel that had the sound.
+            section == TvSection.MULTI -> selectSection(TvSection.LIVE)
             else -> runCatching { railFocus.requestFocus() }
         }
     }
@@ -210,6 +202,7 @@ fun TvHomeScreen(
                             TvSection.SERIES -> TvSeriesBrowse(series, onOpenSeries)
                             TvSection.DOWNLOADS -> Box(Modifier.padding(20.dp)) { TvDownloadsScreen() }
                             TvSection.MULTI -> Box(Modifier.padding(20.dp)) { TvMultiScreen() }
+                            TvSection.STREAM -> Box(Modifier.padding(20.dp)) { TvSingleStreamScreen() }
                             TvSection.SEARCH -> Box(Modifier.padding(20.dp)) { TvSearchScreen(onOpenMovie, onOpenSeries) }
                         }
                     }
@@ -278,6 +271,13 @@ internal fun TvRail(
             }
             .fillMaxHeight()
             .background(extras.surfaces.container)
+            // Left from a page lands on that page's own menu item, not on the one that happens to be level with it.
+            .focusProperties {
+                onEnter = { runCatching { focus?.requestFocus() } }
+                // Up on the first item and Down on the last stay in the menu.
+                onExit = { if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Up || requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Down) cancelFocusChange() }
+            }
+            .focusGroup()
             .onFocusChanged { hasFocus = it.hasFocus }
             .onKeyEvent { e ->
                 // Right from the menu goes to the groups (in the guide).
@@ -288,8 +288,8 @@ internal fun TvRail(
                     false
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(Modifier.height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(Brand.logoRes), contentDescription = Brand.DISPLAY_NAME, modifier = Modifier.size(36.dp).clip(CircleShape))
@@ -298,8 +298,8 @@ internal fun TvRail(
                 Text(Brand.DISPLAY_NAME, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Clip)
             }
         }
-        Spacer(Modifier.height(18.dp))
-        TvSection.entries.filter { it.inMenu && it != TvSection.SETTINGS }.forEach { item ->
+        Spacer(Modifier.height(10.dp))
+        TvSection.entries.filter { it != TvSection.SETTINGS }.forEach { item ->
             TvRailItem(item, item == selected, focused, if (item == selected) focus else null) { onSelect(item) }
         }
         Spacer(Modifier.weight(1f))
@@ -320,13 +320,14 @@ private fun TvRailItem(item: TvSection, selected: Boolean, expanded: Boolean, fo
         TvSection.SERIES -> solapuri.streams.core.designsystem.StreamsLineIcons.Library
         TvSection.DOWNLOADS -> solapuri.streams.core.designsystem.StreamsLineIcons.Download
         TvSection.MYLIST -> solapuri.streams.core.designsystem.StreamsLineIcons.Heart
+        TvSection.STREAM -> solapuri.streams.core.designsystem.StreamsLineIcons.Link
         TvSection.MULTI -> solapuri.streams.core.designsystem.StreamsLineIcons.Grid
         TvSection.SETTINGS -> solapuri.streams.core.designsystem.StreamsLineIcons.Settings
     }
     // Selected section: 14 % tint with accent text; focused: primary fill, focus outline, slight scale.
     TvRowSurface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(44.dp).then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+        modifier = Modifier.fillMaxWidth().height(42.dp).then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
         colors = tvRowColors(selected = selected, content = if (selected) extras.accentText else extras.textSecondary),
     ) {
         Row(Modifier.fillMaxSize().padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {

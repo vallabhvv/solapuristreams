@@ -1,7 +1,11 @@
 import { beginLoading, endLoading, guideLoading, loadingBytes, loadingPart, megabytes, type PartId } from '../../loading';
+import { catchupOf, catchupTags, guideLinks, type CatchupTags } from '../../catchupAddress';
+import { guideKey } from '../../guideNames';
 import { isTv, openDirect } from '../../net';
-import { archiveProgrammes, catchupZone, type ArchiveEntry } from './catchup';
-import { parseStreamAddress, type PropLine } from './streamAddress';
+import { readGuide } from '../../pc/bridge/epg';
+import { readXmltv } from '../../xmltv';
+import { archiveProgrammes, catchupZone, guideArchive, type ArchiveEntry } from './catchup';
+import { isSingleStream, manifestType, ONE_STREAM, parseStreamAddress, type PropLine } from './streamAddress';
 import type {
   Channel,
   Episode,
@@ -51,7 +55,6 @@ const MAX_PROGRAMMES = isTv() ? 25_000 : 150_000;
 
 const REQUEST_TIMEOUT_MS = 22_000;
 
-/** XMLTV guides are often gzip files. */
 async function readText(res: Response, came: (bytes: number) => void): Promise<string> {
   const reader = res.body?.getReader();
   const parts: BlobPart[] = [];
@@ -59,26 +62,27 @@ async function readText(res: Response, came: (bytes: number) => void): Promise<s
   while (reader) {
     const { done, value } = await reader.read();
     if (done) break;
+    // A channel instead of a list: it would never end.
+    if (size === 0 && ((value[0] === 0x47 && value[188] === 0x47) || String.fromCharCode(...value.subarray(4, 8)) === 'ftyp')) throw new Error(ONE_STREAM);
     parts.push(value as BlobPart);
     came((size += value.length));
   }
   const bytes = new Uint8Array(await (reader ? new Response(new Blob(parts)) : res).arrayBuffer());
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
-  if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot open compressed (.gz) TV guides.');
-  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  let text = '';
+  for await (const part of readGuide(new Response(bytes).body!, () => {})) text += part;
+  return text;
 }
 
 /** `timeoutMs` without anything coming, not for all of it: a big list needs minutes on a slow connection. */
-async function fetchText(url: string, timeoutMs = REQUEST_TIMEOUT_MS, came: (bytes: number) => void = () => {}): Promise<string> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error('No network connection. Please check your internet connection and try again.');
-  }
+async function ask<T>(url: string, timeoutMs: number, came: (bytes: number) => void, use: (res: Response, came: (bytes: number) => void) => Promise<T>): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('No internet connection');
   const controller = new AbortController();
   let timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await openDirect(url, { signal: controller.signal });
     if (!res.ok) throw new Error(`Server returned HTTP ${res.status}`);
-    return await readText(res, (bytes) => {
+    return await use(res, (bytes) => {
       clearTimeout(timer);
       timer = setTimeout(() => controller.abort(), timeoutMs);
       came(bytes);
@@ -87,11 +91,14 @@ async function fetchText(url: string, timeoutMs = REQUEST_TIMEOUT_MS, came: (byt
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error('Timed out waiting for the playlist server.');
     }
+    controller.abort();
     throw err;
   } finally {
     clearTimeout(timer);
   }
 }
+
+const fetchText = (url: string, timeoutMs = REQUEST_TIMEOUT_MS, came: (bytes: number) => void = () => {}): Promise<string> => ask(url, timeoutMs, came, readText);
 
 async function fetchJson<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS, came?: (bytes: number) => void): Promise<T> {
   const text = await fetchText(url, timeoutMs, came);
@@ -117,7 +124,7 @@ export async function syncPlaylist(input: AddPlaylistInput): Promise<SyncResult>
   beginLoading(input.name.trim(), Boolean(input.id), [...wanted, 'saving', 'opening']);
   try {
     if (input.kind === 'xtream') return await syncXtream({ ...input, id });
-    if (input.kind === 'm3u') return await syncM3u({ ...input, id });
+    if (input.kind === 'm3u') return await syncM3u({ ...input, id }, !input.id);
     throw new Error('Unsupported playlist type. Please use Xtream Codes or an M3U playlist URL.');
   } catch (err) {
     endLoading();
@@ -192,6 +199,17 @@ function buildCategoryGroups(
     });
   }
   return { groups, validIds };
+}
+
+/** The same as forEach, but the page gets a moment to draw every now and then. */
+async function inTurns<T>(list: T[], each: (item: T, index: number) => void): Promise<void> {
+  let since = performance.now();
+  for (let i = 0; i < list.length; i++) {
+    each(list[i], i);
+    if (i % 200 || performance.now() - since < 24) continue;
+    await new Promise((r) => setTimeout(r));
+    since = performance.now();
+  }
 }
 
 async function syncXtream(input: AddPlaylistInput & { id: string }): Promise<SyncResult> {
@@ -271,7 +289,7 @@ async function syncXtream(input: AddPlaylistInput & { id: string }): Promise<Syn
   const channels: Channel[] = [];
 
   if (Array.isArray(rawStreams)) {
-    rawStreams.forEach((s, index) => {
+    await inTurns(rawStreams, (s, index) => {
       const sid = String(s.stream_id ?? '').trim();
       if (!sid) return;
       const rawCat = String(s.category_id ?? '').trim();
@@ -287,7 +305,7 @@ async function syncXtream(input: AddPlaylistInput & { id: string }): Promise<Syn
         name: (s.name ?? `Channel ${index + 1}`).trim(),
         logo: cleanStr(s.stream_icon),
         streamUrl: `${base}/live/${user}/${pass}/${sid}.${streamExt}`,
-        epgId: cleanStr(s.epg_channel_id),
+        epgId: guideKey(cleanStr(s.epg_channel_id), s.name ?? ''),
         catchupDays: Number(s.tv_archive) === 1 ? Number(s.tv_archive_duration) || undefined : undefined,
       });
     });
@@ -305,7 +323,7 @@ async function syncXtream(input: AddPlaylistInput & { id: string }): Promise<Syn
   const movies: Movie[] = [];
 
   if (Array.isArray(rawVod)) {
-    rawVod.forEach((m) => {
+    await inTurns(rawVod, (m) => {
       const sid = String(m.stream_id ?? '').trim();
       if (!sid) return;
       const rawCat = String(m.category_id ?? '').trim();
@@ -343,7 +361,7 @@ async function syncXtream(input: AddPlaylistInput & { id: string }): Promise<Syn
   const series: Series[] = [];
 
   if (Array.isArray(rawSeries)) {
-    rawSeries.forEach((sr) => {
+    await inTurns(rawSeries, (sr) => {
       const sid = String(sr.series_id ?? '').trim();
       if (!sid) return;
       const rawCat = String(sr.category_id ?? '').trim();
@@ -410,6 +428,7 @@ export interface Account {
   status?: string;
   /** Missing: it never ends. */
   expires?: string;
+  expiresMs?: number;
   active?: string;
   max?: string;
   created?: string;
@@ -424,13 +443,14 @@ export async function fetchAccount(playlist: Playlist): Promise<Account | null> 
   const { user_info: u, server_info: s } = await fetchJson<{ user_info?: Record<string, unknown>; server_info?: { timezone?: string } }>(xtreamApiBase(playlist.serverUrl, playlist.username ?? '', playlist.password ?? ''));
   if (!u) return null;
   return {
-    status: text(u.status), expires: day(u.exp_date), active: text(u.active_cons), max: text(u.max_connections), created: day(u.created_at),
+    status: text(u.status), expires: day(u.exp_date), expiresMs: Number(u.exp_date) * 1000 || undefined, active: text(u.active_cons), max: text(u.max_connections), created: day(u.created_at),
     formats: Array.isArray(u.allowed_output_formats) ? u.allowed_output_formats.map(String) : undefined, zone: cleanStr(s?.timezone),
   };
 }
 
-/** The channel's recordings, oldest first. When the server lists none, the archive is offered hour by hour. */
-export async function fetchCatchup(playlist: Playlist, channel: Channel): Promise<Programme[]> {
+/** The channel's recordings, oldest first. When the server lists none, the archive is offered hour by hour. `guide`: for M3U playlists. */
+export async function fetchCatchup(playlist: Playlist, channel: Channel, guide: Programme[]): Promise<Programme[]> {
+  if (playlist.kind !== 'xtream') return guideArchive(guide, channel, Date.now());
   const api = xtreamApiBase(playlist.serverUrl, playlist.username ?? '', playlist.password ?? '');
   const sid = channel.id.slice(channel.id.lastIndexOf(':') + 1);
   const raw = await fetchJson<{ epg_listings?: ArchiveEntry[] }>(`${api}&action=get_simple_data_table&stream_id=${sid}`).catch(() => null);
@@ -570,83 +590,41 @@ export async function fetchSeriesDetails(playlist: Playlist, sr: Series): Promis
   };
 }
 
-function parseXmltvTime(raw: string): number {
-  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-]\d{2})(\d{2}))?/.exec(raw.trim());
-  if (!m) return 0;
-  const [, y, mo, d, h, mi, s, tzH, tzM] = m;
-  const utc = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
-  if (!tzH) return utc;
-  const sign = tzH.startsWith('-') ? -1 : 1;
-  const offsetMin = sign * (Math.abs(Number(tzH)) * 60 + Number(tzM ?? '0'));
-  return utc - offsetMin * 60_000;
+/** Where the TV guide of a playlist comes from: the viewer's own link, the links in the file, or the provider. */
+export function guideSources(playlist: Playlist): string[] {
+  const own = playlist.customEpgUrl?.trim();
+  if (own) return [own];
+  if (playlist.kind !== 'xtream' || !playlist.username || !playlist.password) return playlist.guideUrls ?? [];
+  return [`${playlist.serverUrl}/xmltv.php?username=${encodeURIComponent(playlist.username.trim())}&password=${encodeURIComponent(playlist.password.trim())}`];
 }
 
-function decodeXmlEntities(s: string): string {
-  return s
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-}
-
-export async function syncXmltvEpg(playlist: Playlist, activeEpgIds: Set<string>): Promise<Programme[]> {
-  if (activeEpgIds.size === 0) return [];
-  const customUrl = playlist.customEpgUrl?.trim();
-  let url = customUrl;
-  if (!url) {
-    if (playlist.kind !== 'xtream' || !playlist.username || !playlist.password) return [];
-    const user = encodeURIComponent(playlist.username.trim());
-    const pass = encodeURIComponent(playlist.password.trim());
-    url = `${playlist.serverUrl}/xmltv.php?username=${user}&password=${pass}`;
-  }
+export async function syncXmltvEpg(playlist: Playlist, channels: Channel[]): Promise<Programme[]> {
+  const urls = guideSources(playlist);
+  if (urls.length === 0 || !channels.some((c) => c.epgId)) return [];
   guideLoading('');
-  const xml = await fetchText(url, 90_000, (bytes) => guideLoading(megabytes(bytes))).finally(() => guideLoading(null));
-
-  const now = Date.now();
-  const minMs = now - 4 * 3600_000;
-  const maxMs = now + 24 * 3600_000;
-  const programmes: Programme[] = [];
-
-  const progRe = /<programme\s+([^>]+)>([\s\S]*?)<\/programme>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = progRe.exec(xml)) !== null) {
-    const attrs = match[1];
-    const body = match[2];
-    const chMatch = /channel="([^"]+)"/i.exec(attrs);
-    const channelEpgId = chMatch?.[1]?.trim();
-    if (!channelEpgId || !activeEpgIds.has(channelEpgId)) continue;
-
-    const startMatch = /start="([^"]+)"/i.exec(attrs);
-    const stopMatch = /stop="([^"]+)"/i.exec(attrs);
-    if (!startMatch || !stopMatch) continue;
-
-    const startMs = parseXmltvTime(startMatch[1]);
-    const stopMs = parseXmltvTime(stopMatch[1]);
-    if (!startMs || !stopMs || stopMs < minMs || startMs > maxMs) continue;
-
-    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body);
-    const title = titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : '';
-    if (!title) continue;
-
-    const descMatch = /<desc[^>]*>([\s\S]*?)<\/desc>/i.exec(body);
-    const description = descMatch ? decodeXmlEntities(descMatch[1].trim()) : undefined;
-
-    programmes.push({
-      id: `${playlist.id}:epg:${channelEpgId}:${startMs}`,
-      playlistId: playlist.id,
-      channelEpgId,
-      startMs,
-      stopMs,
-      title,
-      description,
-    });
-    if (programmes.length >= MAX_PROGRAMMES) break;
+  let out: Programme[] = [];
+  let failure: unknown = null;
+  let before = 0;
+  try {
+    for (const url of urls) {
+      let read = 0;
+      try {
+        out = out.concat(await ask(url, 90_000, (bytes) => guideLoading(megabytes(before + (read = bytes))), (res, came) => {
+          if (!res.body) throw new Error('The TV guide is empty');
+          return readXmltv(res.body, { playlist, channels, max: MAX_PROGRAMMES - out.length, came });
+        }));
+      } catch (err) {
+        failure = err;
+      }
+      before += read;
+    }
+  } finally {
+    guideLoading(null);
   }
-
-  return programmes;
+  // One guide of several may be gone; only when none could be read the old one stays.
+  if (failure && out.length === 0) throw failure;
+  return out;
 }
-
 function parseAttr(line: string, key: string): string | undefined {
   const re = new RegExp(`${key}="([^"]*)"`, 'i');
   const m = re.exec(line);
@@ -667,16 +645,21 @@ function extinfDisplayName(meta: string): string {
   return '';
 }
 
-async function syncM3u(input: AddPlaylistInput & { id: string }): Promise<SyncResult> {
+async function syncM3u(input: AddPlaylistInput & { id: string }, isNew: boolean): Promise<SyncResult> {
   if (isFilePlaylist(input) && input.m3uText === undefined) {
     throw new Error('This playlist came from a file. Add it again with the newer file to update it.');
   }
   const url = input.m3uText === undefined ? normaliseBaseUrl(input.serverUrl) : input.serverUrl;
+  // Only for a new playlist: one that was added before stays as it is.
+  if (isNew && isSingleStream(input.serverUrl.trim())) throw new Error(ONE_STREAM);
   loadingPart('channels', { state: 'running' });
   const body = input.m3uText ?? (await fetchText(url, 60_000, (bytes) => loadingBytes('channels', bytes)));
+  const head = body.slice(0, 4000);
+  if (isNew && (/#EXT-X-(TARGETDURATION|STREAM-INF)/.test(head) || /mpd|ism/.test(manifestType(head) ?? ''))) throw new Error(ONE_STREAM);
   const lines = body.split(/\r?\n/);
-  // The playlist may name its own TV guide in the first line.
-  const ownGuide = /^\uFEFF?#EXTM3U.*?(?:url-tvg|x-tvg-url)="([^",]+)/i.exec(lines[0])?.[1];
+  // Files joined from several playlists have several first lines: each may name a TV guide and how catch-up is played.
+  const guides = new Set<string>();
+  let headerTags: CatchupTags = {};
 
   const liveGroupMap = new Map<string, Group>();
   const movieGroupMap = new Map<string, VodGroup>();
@@ -695,6 +678,11 @@ async function syncM3u(input: AddPlaylistInput & { id: string }): Promise<SyncRe
     }
     const line = lines[n].trim();
     if (!line) continue;
+    if (/^\uFEFF?#EXTM3U/.test(line)) {
+      guideLinks(line).forEach((g) => guides.add(g));
+      headerTags = catchupTags(line);
+      continue;
+    }
     if (line.startsWith('#EXTINF')) {
       pendingMeta = line;
       pendingProps = [];
@@ -771,7 +759,8 @@ async function syncM3u(input: AddPlaylistInput & { id: string }): Promise<SyncRe
         name,
         logo,
         streamUrl,
-        epgId,
+        epgId: guideKey(epgId, name),
+        ...catchupOf(headerTags, catchupTags(meta)),
         ...streamExtras,
       });
     }
@@ -791,7 +780,9 @@ async function syncM3u(input: AddPlaylistInput & { id: string }): Promise<SyncRe
       serverUrl: url,
       includeLive: input.includeLive !== false,
       includeVod: input.includeVod !== false,
-      customEpgUrl: input.customEpgUrl ?? ownGuide,
+      // Up to 1.0.1 the first link of the file was kept as if the viewer had typed it.
+      customEpgUrl: input.customEpgUrl && !guides.has(input.customEpgUrl) ? input.customEpgUrl : undefined,
+      guideUrls: guides.size ? [...guides] : undefined,
       updatedAt: Date.now(),
       channelCount: channels.length,
       movieCount: movies.length,

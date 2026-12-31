@@ -540,7 +540,8 @@ export function useWindowedMovies(
   categoryId: string | null,
   search?: string,
   sortBy: 'name' | 'added' | 'popularity' = 'name',
-  refreshTrigger?: boolean
+  refreshTrigger?: boolean,
+  skip = false
 ): WindowedResult<StoredMovie> {
   const [allItems, setAllItems] = useState<StoredMovie[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -581,6 +582,7 @@ export function useWindowedMovies(
   // so React 18 batches them into a single render—preventing the "No results found"
   // flash that occurred when a separate reset effect ran with loading still false.
   useEffect(() => {
+    if (skip) return;
     const loadAll = async () => {
       // Reset items AND set loading in the same async call so React batches the
       // state updates together, avoiding the empty-state flash.
@@ -722,7 +724,7 @@ export function useWindowedMovies(
     };
 
     loadAll();
-  }, [categoryId, search, sortBy, reloadToken, shouldRefresh, enabledSourceKey]);
+  }, [categoryId, search, sortBy, reloadToken, shouldRefresh, enabledSourceKey, skip]);
 
   const reset = useCallback(() => {
     setAllItems([]);
@@ -749,7 +751,8 @@ export function useWindowedSeries(
   categoryId: string | null,
   search?: string,
   sortBy: 'name' | 'added' | 'popularity' = 'name',
-  refreshTrigger?: boolean
+  refreshTrigger?: boolean,
+  skip = false
 ): WindowedResult<StoredSeries> {
   const [allItems, setAllItems] = useState<StoredSeries[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -778,6 +781,7 @@ export function useWindowedSeries(
   // so React 18 batches them into a single render—preventing the "No results found"
   // flash that occurred when a separate reset effect ran with loading still false.
   useEffect(() => {
+    if (skip) return;
     const loadAll = async () => {
       // Reset items AND set loading in the same async call so React batches the
       // state updates together, avoiding the empty-state flash.
@@ -919,7 +923,7 @@ export function useWindowedSeries(
     };
 
     loadAll();
-  }, [categoryId, search, sortBy, shouldRefreshSeries, enabledSourceKey]);
+  }, [categoryId, search, sortBy, shouldRefreshSeries, enabledSourceKey, skip]);
 
   const reset = useCallback(() => {
     setAllItems([]);
@@ -948,10 +952,11 @@ export function usePaginatedMovies(
   categoryId: string | null,
   search?: string,
   sortBy: 'name' | 'added' = 'name',
-  refreshTrigger?: boolean
+  refreshTrigger?: boolean,
+  skip?: boolean
 ) {
   // Use windowed query for proper infinite scroll
-  return useWindowedMovies(categoryId, search, sortBy, refreshTrigger);
+  return useWindowedMovies(categoryId, search, sortBy, refreshTrigger, skip);
 }
 
 /**
@@ -966,10 +971,11 @@ export function usePaginatedSeries(
   categoryId: string | null,
   search?: string,
   sortBy: 'name' | 'added' = 'name',
-  refreshTrigger?: boolean
+  refreshTrigger?: boolean,
+  skip?: boolean
 ) {
   // Use windowed query for proper infinite scroll
-  return useWindowedSeries(categoryId, search, sortBy, refreshTrigger);
+  return useWindowedSeries(categoryId, search, sortBy, refreshTrigger, skip);
 }
 
 /**
@@ -1215,6 +1221,9 @@ export interface RecentlyWatchedItem<T> {
   episode_num?: number;
   episode_title?: string;
 }
+
+/** Started and not finished: the credits count as finished. */
+export const isUnfinished = (w: { progress_percent: number; progress_seconds: number }) => w.progress_seconds > 0 && w.progress_percent < 95;
 
 /**
  * Get recently watched movies with full movie data and progress

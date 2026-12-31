@@ -4,6 +4,7 @@ import * as dialog from '@tauri-apps/plugin-dialog';
 import * as fs from '@tauri-apps/plugin-fs';
 import { Store } from '@tauri-apps/plugin-store';
 import { attachConsole } from '@tauri-apps/plugin-log';
+import { parseStreamAddress, streamProblem } from '@solapuri/local-adapter';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { appLogDir, join } from '@tauri-apps/api/path';
 import { debug as logDebug, info as logInfo, warn as logWarn, error as logError } from '@tauri-apps/plugin-log';
@@ -365,6 +366,10 @@ export const Bridge = {
     },
 
     async loadVideo(url: string, userAgent?: string) {
+        // Web: SmoothStreaming plays (dash.ts), protected streams do not, with or without published keys.
+        if (streamProblem(url) === 'drm' || parseStreamAddress(url).props.license_key) {
+            return { success: false, error: i18n.t('player:protectedStream') };
+        }
         if (REDIRECT_CONTROLS_TO_CAST && isCasting) {
             const isLocal = url.startsWith('file://') || (!url.startsWith('http://') && !url.startsWith('https://'));
             if (isLocal) {

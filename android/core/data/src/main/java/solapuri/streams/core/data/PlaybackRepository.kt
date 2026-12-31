@@ -2,6 +2,7 @@ package solapuri.streams.core.data
 
 import solapuri.streams.core.database.ProgressEntity
 import solapuri.streams.core.database.StreamsDatabase
+import solapuri.streams.core.model.CatchupAddress
 import solapuri.streams.core.model.CategoryIds
 import solapuri.streams.core.model.ContentKind
 import solapuri.streams.core.model.PlayableItem
@@ -16,6 +17,7 @@ class PlaybackRepository(
     private val playlists: PlaylistRepository,
     private val options: OptionsRepository,
     private val stalker: solapuri.streams.core.data.stalker.StalkerClient? = null,
+    private val http: okhttp3.OkHttpClient? = null,
 ) {
     /**
      * Stalker portal items store the portal's command; the portal turns it into a fresh stream address for each play.
@@ -92,11 +94,37 @@ class PlaybackRepository(
             url = parsed.url,
             headers = parsed.headers,
             drm = parsed.drm,
-            mimeTypeHint = parsed.mimeType ?: item.mimeTypeHint,
+            mimeTypeHint = parsed.mimeType ?: item.mimeTypeHint ?: learnedTypes[learnKey(item.request)],
         )
     }
 
+    /** Stream types found out by [learnType] (addresses that do not say what they are), for this run of the app. */
+    private val learnedTypes = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** By channel or title, not by address: portals give a new address for every play. */
+    private fun learnKey(request: PlaybackRequest) = "${request.playlistId}|${request.kind}|${request.itemId}"
+
+    /**
+     * The player did not recognise [item]'s data and its address does not say what it is: looks at the start of the
+     * answer. True when it is a DASH, HLS or SmoothStreaming manifest: playing the same request again then works.
+     */
+    suspend fun learnType(item: PlayableItem): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (http == null || item.mimeTypeHint != null || !item.url.startsWith("http", ignoreCase = true)) return@withContext false
+        val type = runCatching {
+            val request = okhttp3.Request.Builder().url(item.url).apply { item.headers.forEach { (k, v) -> header(k, v) } }.build()
+            http.newCall(request).execute().use { r ->
+                r.body.source().apply { request(HEAD_BYTES) }.buffer.snapshot().let { it.substring(0, minOf(it.size, HEAD_BYTES.toInt())) }.utf8()
+            }
+        }.getOrNull()?.let(StreamAddress::manifestType) ?: return@withContext false
+        learnedTypes[learnKey(item.request)] = type
+        true
+    }
+
     private suspend fun resolveAddress(request: PlaybackRequest): PlayableItem {
+        if (request.kind == ContentKind.STREAM) {
+            val title = request.titleHint ?: "Single stream"
+            return PlayableItem(request, request.itemId, title, subtitle = null, image = null, isLive = false, mimeTypeHint = null, resumePositionMs = 0)
+        }
         val pid = request.playlistId
         val source = playlists.source(pid)
         val xtream = (source as? PlaylistSource.Xtream)?.credentials
@@ -149,7 +177,7 @@ class PlaybackRepository(
             ContentKind.CATCHUP -> {
                 val channel = db.channels().get(pid, request.itemId) ?: throw UserFacingException("Channel not found. Refresh the playlist.")
                 if (source is PlaylistSource.Stalker) return stalkerCatchUp(request, channel, source.account)
-                val credentials = xtream ?: throw UserFacingException("Catch-up is not available for this playlist yet.")
+                if (xtream == null) return m3uCatchUp(request, channel)
                 // Settings › Playlists › Catch-up › Start time offset: shifts the archive request (guide times off).
                 val offset = options.options.value.catchupOffsetSec(pid) * 1_000L
                 val start = (request.startMs ?: throw UserFacingException("Missing programme time.")) + offset
@@ -158,17 +186,17 @@ class PlaybackRepository(
                 val timezone = playlists.get(pid)?.serverTimezone
                 PlayableItem(
                     request = request,
-                    url = XtreamUrls.timeshift(credentials, channel.id, start, minutes, timezone),
+                    url = XtreamUrls.timeshift(xtream, channel.id, start, minutes, timezone),
                     title = request.titleHint ?: channel.name,
                     subtitle = "Catch-up · ${channel.name}",
                     image = channel.logo,
                     isLive = false,
                     mimeTypeHint = null,
                     resumePositionMs = 0,
-                    fallbackUrl = XtreamUrls.timeshiftPhp(credentials, channel.id, start, minutes, timezone),
+                    fallbackUrl = XtreamUrls.timeshiftPhp(xtream, channel.id, start, minutes, timezone),
                 )
             }
-            ContentKind.SERIES -> throw UserFacingException("Choose an episode to play.")
+            ContentKind.SERIES, ContentKind.STREAM -> throw UserFacingException("Choose an episode to play.")
             ContentKind.LOCAL -> PlayableItem(
                 request = request,
                 url = request.itemId,
@@ -180,6 +208,25 @@ class PlaybackRepository(
                 resumePositionMs = 0,
             )
         }
+    }
+
+    /** M3U catch-up: the playlist says how the channel's archive is played (see [CatchupAddress]). */
+    private fun m3uCatchUp(request: PlaybackRequest, channel: solapuri.streams.core.database.ChannelEntity): PlayableItem {
+        val offset = options.options.value.catchupOffsetSec(request.playlistId) * 1_000L
+        val start = (request.startMs ?: throw UserFacingException("Missing programme time.")) + offset
+        val end = request.endMs?.plus(offset) ?: (start + 60 * 60_000L)
+        val url = channel.directUrl?.let { CatchupAddress.of(it, start, end, System.currentTimeMillis()) }
+            ?: throw UserFacingException("The playlist does not say how to play this channel's archive.")
+        return PlayableItem(
+            request = request,
+            url = url,
+            title = request.titleHint ?: channel.name,
+            subtitle = "Catch-up · ${channel.name}",
+            image = channel.logo,
+            isLive = false,
+            mimeTypeHint = null,
+            resumePositionMs = 0,
+        )
     }
 
     /** Stalker catch-up: the portal plays its archive by programme (the one on at the chosen time). */
@@ -206,27 +253,28 @@ class PlaybackRepository(
     }
 
     /**
-     * Stream address for saving to a file. Live channels of Xtream playlists use MPEG-TS even when the playlist
-     * plays HLS, so the recording is one continuous file.
+     * What to fetch for saving to a file: the address, the headers the playlist asks for and (catch-up) the other
+     * address format. Live channels of Xtream playlists use MPEG-TS even when the playlist plays HLS, so the recording
+     * is one continuous file.
      */
-    suspend fun downloadUrl(request: PlaybackRequest): String {
-        if (request.kind == ContentKind.LIVE) {
-            val channel = db.channels().get(request.playlistId, request.itemId) ?: throw UserFacingException("Channel not found. Refresh the playlist.")
-            channel.directUrl?.let { return recordable(StreamAddress.decode(viaUdpProxy(stalkerUrl(request.playlistId, it, "itv")))) }
-            val xtream = (playlists.source(request.playlistId) as? PlaylistSource.Xtream)?.credentials ?: missingSource()
-            return XtreamUrls.live(xtream, channel.id, StreamFormat.TS.extension)
-        }
+    suspend fun saveItem(request: PlaybackRequest): PlayableItem {
         val item = resolve(request)
-        if (item.drm != null || item.mimeTypeHint == StreamAddress.DASH_MIME) throw UserFacingException(NOT_RECORDABLE)
-        return item.url
+        if (!StreamAddress.saveable(item.drm, item.mimeTypeHint)) throw UserFacingException(NOT_RECORDABLE)
+        if (request.kind != ContentKind.LIVE || db.channels().get(request.playlistId, request.itemId)?.directUrl != null) return item
+        val xtream = (playlists.source(request.playlistId) as? PlaylistSource.Xtream)?.credentials ?: missingSource()
+        return item.copy(url = XtreamUrls.live(xtream, request.itemId, StreamFormat.TS.extension), mimeTypeHint = null)
     }
 
-    /** DASH and DRM streams are made of separate protected pieces: they cannot be saved as one file. */
-    private fun recordable(parsed: StreamAddress.Parsed): String {
-        if (parsed.drm != null || parsed.mimeType == StreamAddress.DASH_MIME) throw UserFacingException(NOT_RECORDABLE)
-        return parsed.url
+    /**
+     * Whether a channel can be recorded ([kind] LIVE) or its past programmes downloaded (CATCHUP), as far as is known
+     * without asking the server (there is no button otherwise).
+     */
+    suspend fun canSave(playlistId: Long, channelId: String, kind: ContentKind = ContentKind.LIVE): Boolean {
+        val stored = db.channels().get(playlistId, channelId)?.directUrl ?: return true
+        val now = System.currentTimeMillis()
+        val address = if (kind == ContentKind.CATCHUP) CatchupAddress.of(stored, now - 2 * 3_600_000L, now - 3_600_000L, now) ?: stored else stored
+        return StreamAddress.decode(address).let { StreamAddress.saveable(it.drm, it.mimeType ?: learnedTypes[learnKey(PlaybackRequest(playlistId, kind, channelId))]) }
     }
-
     /** The last live channel watched in [playlistId], ready to play (zapping within its own group), or null. */
     suspend fun lastLiveRequest(playlistId: Long): PlaybackRequest? {
         val last = db.userData().lastLive(playlistId) ?: return null
@@ -269,7 +317,7 @@ class PlaybackRepository(
 
     suspend fun saveProgress(item: PlayableItem, positionMs: Long, durationMs: Long) {
         val request = item.request
-        if (request.kind == ContentKind.CATCHUP || request.kind == ContentKind.LOCAL) return // not tracked
+        if (request.kind == ContentKind.CATCHUP || request.kind == ContentKind.LOCAL || request.kind == ContentKind.STREAM) return // not tracked
         val position = if (request.kind == ContentKind.LIVE) 0L else positionMs.coerceAtLeast(0)
         db.userData().upsertProgress(
             ProgressEntity(
@@ -296,10 +344,13 @@ class PlaybackRepository(
 
     private fun missingSource(): Nothing = throw UserFacingException("Playlist login is missing. Add the playlist again.")
 
-    private companion object {
-        const val HLS_MIME = "application/x-mpegURL"
-        const val NOT_RECORDABLE = "This stream cannot be recorded or downloaded (DASH or protected stream)."
+    companion object {
+        /** DASH and DRM streams come in separate (locked) pieces. */
+        internal const val NOT_RECORDABLE = "This stream can't be recorded or downloaded: it is sent in separate, locked pieces."
+        private const val HLS_MIME = "application/x-mpegURL"
+        /** Enough of an answer to see a manifest's first tag. */
+        private const val HEAD_BYTES = 4_096L
         /** How long a link fetched ahead is used (portals' links stay valid longer; kept short to stay safe). */
-        const val LINK_TTL_MS = 45_000L
+        private const val LINK_TTL_MS = 45_000L
     }
 }

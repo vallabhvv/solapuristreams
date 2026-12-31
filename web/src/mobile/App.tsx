@@ -1,8 +1,7 @@
 // The phone layout: Home, the five tabs and the screens above them (Android MobileRoot, HomeScreen, TabsScreen).
-import { CalendarDays, Check, ChevronDown, ChevronRight, Download, Film, Heart, History, LayoutGrid, Library as LibraryIcon, ListVideo, Play, Plus, Search, Settings, Tv, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { CalendarDays, Check, ChevronDown, ChevronRight, Download, Film, Heart, History, LayoutGrid, Library as LibraryIcon, Link, ListVideo, Play, Plus, Search, Settings, Tv, type LucideIcon } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BrandIntro } from '../tv/components/BrandIntro';
-import { TvSettingsPanel } from '../tv/components/TvSettingsPanel';
 import { useDownloads } from '../downloads';
 import { loadingLine, percent, useGuideLoading, useLoading } from '../loading';
 import { LoadingCard } from '../LoadingCard';
@@ -13,14 +12,18 @@ import { CatchupScreen } from './Catchup';
 import { LibraryProvider, useLibrary } from './library';
 import { GuideScreen, LiveScreen } from './Live';
 import { DownloadsScreen } from './Downloads';
-import { MultiScreen } from './Multi';
-import { LayerActive, PHONE_MENU, PlayerProvider, usePlayer } from './Player';
+import { LayerActive, PlayerProvider, usePlayer } from './Player';
 import { ReminderHost } from './Popups';
 import { IconButton, navigate, plural, Poster, Sheet, useBack, useWide } from './ui';
+import { SingleStreamScreen } from './SingleStream';
 import { MovieScreen, MyListScreen, SearchScreen, SeriesScreen, TitleSheet, useContinue, VodScreen, type Title } from './Vod';
 
+// Fetched when they are opened for the first time.
+const MultiScreen = lazy(() => import('./Multi').then((m) => ({ default: m.MultiScreen })));
+const SettingsScreen = lazy(() => import('./Settings').then((m) => ({ default: m.SettingsScreen })));
+
 type Tab = 'live' | 'movies' | 'series' | 'search' | 'settings';
-type Screen = { name: 'home' } | { name: Tab } | { name: 'guide' | 'mylist' | 'add' | 'multi' | 'downloads' } | { name: 'catchup'; channel?: Channel } | { name: 'title'; title: Title };
+type Screen = { name: 'home' } | { name: Tab } | { name: 'guide' | 'mylist' | 'add' | 'multi' | 'downloads' | 'single' } | { name: 'catchup'; channel?: Channel } | { name: 'title'; title: Title };
 
 const TABS: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
   { id: 'live', label: 'Live TV', icon: Tv },
@@ -98,6 +101,7 @@ function Screens() {
       case 'settings': return <SettingsScreen onClose={home} onAdd={() => open({ name: 'add' })} />;
       case 'multi': return <MultiScreen onBack={back} />;
       case 'downloads': return <DownloadsScreen onBack={back} />;
+      case 'single': return <SingleStreamScreen onBack={back} />;
       case 'mylist': return <MyListScreen onBack={back} onOpen={openTitle} />;
       case 'catchup': return <CatchupScreen first={s.channel} onBack={back} />;
       case 'add': return <AddPlaylistScreen onDone={home} onCancel={back} />;
@@ -128,7 +132,7 @@ function Screens() {
         {/* Screens below the open one stay as they are, so Back returns to the same place in a list. */}
         {stack.map((s, i) => (
           <Layer key={`${i}-${s.name}`} active={s === top} onBack={i > 0 ? back : undefined}>
-            {show(s)}
+            <Suspense fallback={<div className="m-page m-loading"><div className="spinner" /></div>}>{show(s)}</Suspense>
           </Layer>
         ))}
         <SyncLine />
@@ -206,6 +210,7 @@ function HomeScreen({ wide, onOpen, onTab, onTitle }: { wide: boolean; onOpen: (
     ['Downloads', Download, () => onOpen({ name: 'downloads' }), running],
     ['My list', Heart, () => onOpen({ name: 'mylist' })],
     ['Playlists', ListVideo, () => setSheet(true)],
+    ['Single stream', Link, () => onOpen({ name: 'single' })],
     ['Search', Search, () => onTab('search')],
     ['Settings', Settings, () => onTab('settings')],
   ];
@@ -228,8 +233,8 @@ function HomeScreen({ wide, onOpen, onTab, onTitle }: { wide: boolean; onOpen: (
         </p>
         <div className="m-tiles">
           {tile('live', 'Live TV', plural(lib.channels.length, 'channel'), Tv, true)}
-          {tile('movies', 'Movies', plural(lib.movies.length, 'movie'), Film)}
-          {tile('series', 'Series', `${lib.series.length.toLocaleString()} series`, LibraryIcon)}
+          {tile('movies', 'Movies', plural(lib.vodLoading ? (lib.playlist?.movieCount ?? 0) : lib.movies.length, 'movie'), Film)}
+          {tile('series', 'Series', `${(lib.vodLoading ? (lib.playlist?.seriesCount ?? 0) : lib.series.length).toLocaleString()} series`, LibraryIcon)}
         </div>
         {!wide && <h2 className="m-section">Quick access</h2>}
         <div className="m-quick">
@@ -268,43 +273,3 @@ function HomeScreen({ wide, onOpen, onTab, onTitle }: { wide: boolean; onOpen: (
   );
 }
 
-function SettingsScreen({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
-  const lib = useLibrary();
-  // The panel handles its own Back key, page by page; the phone's Back button is passed on to it.
-  useBack(true, () => {
-    const panel = document.querySelector('[aria-label="Settings panel"]');
-    const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    if (panel) panel.dispatchEvent(e);
-    else onClose();
-  });
-  useEffect(() => void document.querySelector<HTMLElement>('[aria-label="Settings panel"]')?.focus(), []);
-  return (
-    <div className="m-page m-settings">
-      <TvSettingsPanel
-        open
-        phone
-        playlists={lib.playlists}
-        activePlaylist={lib.playlist}
-        settings={lib.settings}
-        programmeCount={lib.programmes.length}
-        syncingId={lib.syncingId}
-        epgSyncing={lib.epgSyncing}
-        onClose={onClose}
-        onAddPlaylist={onAdd}
-        onUsePlaylist={(id) => void lib.open(id)}
-        onRenamePlaylist={lib.renamePlaylist}
-        onUpdatePlaylistOptions={lib.changePlaylist}
-        onRefreshPlaylist={(p) => lib.refreshPlaylist(p)}
-        onRefreshAllPlaylists={lib.refreshAll}
-        onDeletePlaylist={lib.removePlaylist}
-        onUpdateSettings={lib.updateSettings}
-        onGroupCustomChanged={lib.groupsChanged}
-        onRefreshEpg={() => void lib.refreshGuide()}
-        onClearEpg={() => void lib.clearGuide()}
-        onNotify={lib.notify}
-        onRestored={() => void lib.restored()}
-        phoneMenu={PHONE_MENU}
-      />
-    </div>
-  );
-}

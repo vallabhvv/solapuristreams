@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
+import { guideKey, type GuideIndex, type NowNextLookup } from '../services/guide';
+import { heldStep } from '../services/heldKeys';
+import { isOkKey } from '../services/heldOk';
 import { isBackKey } from '../services/tizen';
-import { moveFocusInList } from '../services/spatialNav';
-import type { Channel, NowNextEpg, Programme, ScreenTab } from '../types';
+import type { Channel, Programme, ScreenTab } from '../types';
 import { ChannelLogo } from './ChannelLogo';
+import { DrawnList, GroupList } from './DrawnList';
 import type { GuideGroupItem } from './TvGuideScreen';
 import { TvRail } from './TvRail';
 
@@ -12,19 +15,22 @@ interface Props {
   channels: Channel[];
   groups: GuideGroupItem[];
   selectedGroupId: string;
-  programmes: Programme[];
-  epgMap: Map<string, NowNextEpg>;
+  guide: GuideIndex;
+  epgMap: NowNextLookup;
   showPrograms?: boolean;
   listAutoplay?: boolean;
   listStay?: boolean;
   onSelectGroup: (groupId: string) => void;
   onSelectChannel: (ch: Channel) => void;
+  /** A programme that is over, on a channel with an archive. */
+  onPlayPast: (ch: Channel, programme: Programme) => void;
   onSelectSection: (section: ScreenTab) => void;
   onClose: () => void;
   onInteraction: () => void;
 }
 
-const CHANNEL_WINDOW = 48;
+const ROW_HEIGHT = 55;
+const HOUR = 3_600_000;
 
 function formatProgTime(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -48,13 +54,14 @@ export function ChannelsSheet({
   channels,
   groups,
   selectedGroupId,
-  programmes,
+  guide,
   epgMap,
   showPrograms = true,
   listAutoplay = false,
   listStay = false,
   onSelectGroup,
   onSelectChannel,
+  onPlayPast,
   onSelectSection,
   onClose,
   onInteraction,
@@ -65,29 +72,30 @@ export function ChannelsSheet({
   );
   const [listLevel, setListLevel] = useState<0 | 1 | 2>(0);
   const [focusedChIdx, setFocusedChIdx] = useState(initialIdx);
-  const [highlightedChannel, setHighlightedChannel] = useState<Channel>(
-    () => channels[initialIdx] ?? playingChannel,
-  );
+  const highlightedChannel = channels[focusedChIdx] ?? playingChannel;
+  // The programmes on the right follow once the highlight rests.
+  const [shownChannel, setShownChannel] = useState<Channel>(highlightedChannel);
+  useEffect(() => {
+    const t = window.setTimeout(() => setShownChannel(highlightedChannel), 160);
+    return () => window.clearTimeout(t);
+  }, [highlightedChannel]);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const menuRailRef = useRef<HTMLElement | null>(null);
-  const groupRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const channelRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const groupsRef = useRef<HTMLDivElement | null>(null);
+  const rowsRef = useRef<HTMLDivElement | null>(null);
   const firstProgRef = useRef<HTMLButtonElement | null>(null);
   const airProgRef = useRef<HTMLButtonElement | null>(null);
-  const groupFocusTimerRef = useRef<number | null>(null);
 
   // Sync highlighted channel when active group or playing channel changes.
   useEffect(() => {
     const idx = channels.findIndex((c) => c.id === playingChannel.id);
-    const nextIdx = idx >= 0 ? idx : 0;
-    setFocusedChIdx(nextIdx);
-    setHighlightedChannel(channels[nextIdx] ?? playingChannel);
+    setFocusedChIdx(idx >= 0 ? idx : 0);
   }, [selectedGroupId, channels, playingChannel]);
 
   // Settings > Appearance > Player > Channels list > Autoplay channels (700ms settle).
   useEffect(() => {
-    if (!listAutoplay || !highlightedChannel || highlightedChannel.id === playingChannel.id) return;
+    if (!listAutoplay || highlightedChannel.id === playingChannel.id) return;
     const t = window.setTimeout(() => {
       onSelectChannel(highlightedChannel);
     }, 700);
@@ -100,43 +108,20 @@ export function ChannelsSheet({
       if (listLevel === 2) {
         menuRailRef.current?.querySelector<HTMLElement>('[data-nav-id="live"]')?.focus();
       } else if (listLevel === 1) {
-        groupRefs.current.get(selectedGroupId)?.focus();
+        groupsRef.current?.focus();
       } else {
-        const target = channelRefs.current.get(focusedChIdx) ?? channelRefs.current.get(0);
-        target?.focus();
-        target?.scrollIntoView({ block: 'center' });
+        rowsRef.current?.focus({ preventScroll: true });
       }
     }, 65);
     return () => window.clearTimeout(t);
   }, [listLevel, selectedGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-focus row cleanly when stepping through large windowed channel lists.
-  useEffect(() => {
-    if (listLevel !== 0) return;
-    const btn = channelRefs.current.get(focusedChIdx);
-    if (btn && document.activeElement !== btn) {
-      btn.focus();
-      btn.scrollIntoView({ block: 'nearest' });
-    }
-  }, [focusedChIdx, listLevel]);
-
   const activeGroupName = groups.find((g) => g.id === selectedGroupId)?.name ?? 'Channels';
-  const sliceStart = Math.max(0, Math.min(Math.max(0, channels.length - CHANNEL_WINDOW), focusedChIdx - 12));
-  const visibleChannels = useMemo(
-    () => channels.slice(sliceStart, sliceStart + CHANNEL_WINDOW),
-    [channels, sliceStart],
-  );
-
-  // Build sorted programmes + day headers for highlighted channel (last 24h .. next 24h).
-  const nowMs = Date.now();
+  // The channel's programmes with day headings (a day back, or as far as its archive goes; a day and a half ahead).
+  const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
   const channelProgrammes = useMemo(() => {
-    const key = highlightedChannel?.epgId;
-    if (!key) return [] as Array<{ type: 'day'; label: string } | { type: 'prog'; prog: Programme }>;
-    const minStart = nowMs - 24 * 3600_000;
-    const maxStart = nowMs + 36 * 3600_000;
-    const matched = programmes
-      .filter((p) => p.channelEpgId === key && p.stopMs >= minStart && p.startMs <= maxStart)
-      .sort((a, b) => a.startMs - b.startMs);
+    const back = shownChannel.catchup && shownChannel.catchupDays ? shownChannel.catchupDays * 24 : 24;
+    const matched = (guide.get(guideKey(shownChannel)) ?? []).filter((p) => p.stopMs >= nowMs - back * HOUR && p.startMs <= nowMs + 36 * HOUR);
 
     const rows: Array<{ type: 'day'; label: string } | { type: 'prog'; prog: Programme }> = [];
     let lastDay = '';
@@ -149,7 +134,7 @@ export function ChannelsSheet({
       rows.push({ type: 'prog', prog: p });
     }
     return rows;
-  }, [highlightedChannel?.epgId, nowMs, programmes]);
+  }, [guide, nowMs, shownChannel]);
 
   useEffect(() => {
     setStatusNote(null);
@@ -157,7 +142,12 @@ export function ChannelsSheet({
       airProgRef.current?.scrollIntoView({ block: 'center' });
     }, 40);
     return () => window.clearTimeout(t);
-  }, [highlightedChannel?.id]);
+  }, [shownChannel.id]);
+
+  const pick = (ch: Channel) => {
+    onSelectChannel(ch);
+    if (!listStay) onClose();
+  };
 
   const handleBackKey = () => {
     onInteraction();
@@ -172,7 +162,10 @@ export function ChannelsSheet({
     <div
       style={{
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
         zIndex: 42,
         display: 'flex',
         pointerEvents: 'auto',
@@ -183,7 +176,10 @@ export function ChannelsSheet({
         onClick={onClose}
         style={{
           position: 'absolute',
-          inset: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
           background:
             'linear-gradient(90deg, rgba(12,11,15,0.95) 0%, rgba(12,11,15,0.84) 46%, rgba(12,11,15,0.42) 78%, rgba(12,11,15,0.18) 100%)',
         }}
@@ -233,76 +229,18 @@ export function ChannelsSheet({
             }}
           >
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text2)', padding: '0 12px 12px' }}>Groups</div>
-            <div
-              className="no-scrollbar"
-              onKeyDown={(e) => {
-                if (e.keyCode === 40 || e.keyCode === 38) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  moveFocusInList(e.currentTarget, e.keyCode === 40 ? 'DOWN' : 'UP');
-                }
+            <GroupList
+              groups={groups}
+              selectedId={selectedGroupId}
+              listRef={groupsRef}
+              onInteraction={onInteraction}
+              onSettle={onSelectGroup}
+              onEnter={(id) => {
+                onSelectGroup(id);
+                setListLevel(0);
               }}
-              style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}
-            >
-              {groups.map((g) => {
-                const inUse = g.id === selectedGroupId;
-                return (
-                  <button
-                    key={g.id}
-                    ref={(el) => {
-                      if (el) groupRefs.current.set(g.id, el);
-                      else groupRefs.current.delete(g.id);
-                    }}
-                    type="button"
-                    onFocus={() => {
-                      onInteraction();
-                      if (groupFocusTimerRef.current !== null) window.clearTimeout(groupFocusTimerRef.current);
-                      groupFocusTimerRef.current = window.setTimeout(() => {
-                        if (g.id !== selectedGroupId) onSelectGroup(g.id);
-                      }, 180);
-                    }}
-                    onClick={() => {
-                      if (groupFocusTimerRef.current !== null) window.clearTimeout(groupFocusTimerRef.current);
-                      onSelectGroup(g.id);
-                      setListLevel(0);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.keyCode === 39) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onSelectGroup(g.id);
-                        setListLevel(0);
-                      } else if (e.keyCode === 37) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setListLevel(2);
-                      }
-                    }}
-                    className="tv-focusable tv-row-focus"
-                    style={{
-                      width: '100%',
-                      height: 38,
-                      padding: '0 12px',
-                      borderRadius: 10,
-                      border: 'none',
-                      background: inUse ? 'var(--selected-bg)' : 'transparent',
-                      color: inUse ? 'var(--accent-text)' : 'var(--text2)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      fontSize: 14,
-                      fontWeight: inUse ? 600 : 500,
-                      textAlign: 'left',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
-                    <span className="tv-row-dim" style={{ fontSize: 11, color: 'var(--text3)' }}>{g.count}</span>
-                  </button>
-                );
-              })}
-            </div>
+              onLeft={() => setListLevel(2)}
+            />
           </div>
         )}
 
@@ -336,61 +274,56 @@ export function ChannelsSheet({
             {channels.length === 0 ? (
               <div style={{ fontSize: 14, color: 'var(--text3)', padding: '8px 14px' }}>No channels in this group.</div>
             ) : (
-              <div className="no-scrollbar" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {visibleChannels.map((ch, localIdx) => {
-                  const realIdx = sliceStart + localIdx;
+              <DrawnList
+                label="Channels"
+                count={channels.length}
+                rowHeight={ROW_HEIGHT}
+                index={focusedChIdx}
+                listRef={rowsRef}
+                onFocus={onInteraction}
+                // Magic Remote wheel: one channel per notch.
+                onWheelStep={(d) => {
+                  onInteraction();
+                  setFocusedChIdx((i) => Math.max(0, Math.min(channels.length - 1, i + d)));
+                }}
+                onKeyDown={(e) => {
+                  const step = heldStep(channels.length);
+                  if (e.keyCode === 40) setFocusedChIdx((i) => Math.min(channels.length - 1, i + step));
+                  else if (e.keyCode === 38) setFocusedChIdx((i) => Math.max(0, i - step));
+                  else if (e.keyCode === 39) (airProgRef.current ?? firstProgRef.current)?.focus();
+                  else if (e.keyCode === 37) setListLevel(1);
+                  else if (isOkKey(e)) {
+                    if (!e.repeat) pick(highlightedChannel);
+                  } else return;
+                  onInteraction();
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                row={(i) => {
+                  const ch = channels[i];
                   const isPlaying = ch.id === playingChannel.id;
-                  const nowTitle = ch.epgId ? epgMap.get(ch.epgId)?.now?.title : undefined;
-
+                  const nowTitle = epgMap.get(guideKey(ch))?.now?.title;
                   return (
-                    <button
+                    <div
                       key={ch.id}
-                      ref={(el) => {
-                        if (el) channelRefs.current.set(realIdx, el);
-                        else channelRefs.current.delete(realIdx);
-                      }}
-                      type="button"
-                      onFocus={() => {
-                        onInteraction();
-                        setFocusedChIdx(realIdx);
-                        setHighlightedChannel(ch);
-                      }}
+                      role="option"
+                      aria-selected={isPlaying}
+                      data-row
+                      data-hl={i === focusedChIdx}
                       onClick={() => {
-                        onSelectChannel(ch);
-                        if (!listStay) onClose();
+                        setFocusedChIdx(i);
+                        pick(ch);
                       }}
-                      onKeyDown={(e) => {
-                        if (e.keyCode === 40) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setFocusedChIdx((i) => Math.min(channels.length - 1, i + 1));
-                        } else if (e.keyCode === 38) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setFocusedChIdx((i) => Math.max(0, i - 1));
-                        } else if (e.keyCode === 39) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          (airProgRef.current ?? firstProgRef.current)?.focus();
-                        } else if (e.keyCode === 37) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setListLevel(1);
-                        }
-                      }}
-                      className="tv-focusable tv-row-focus"
+                      className="tv-list-row"
                       style={{
-                        width: '100%',
-                        minHeight: 52,
+                        height: ROW_HEIGHT - 3,
+                        marginBottom: 3,
                         padding: '6px 12px',
                         borderRadius: 12,
-                        border: 'none',
                         background: isPlaying ? 'rgba(164, 143, 216, 0.14)' : 'transparent',
                         display: 'flex',
                         alignItems: 'center',
                         gap: 12,
-                        textAlign: 'left',
-                        flexShrink: 0,
                       }}
                     >
                       <span className="tv-row-dim" style={{ width: 38, fontSize: 13, color: 'var(--text3)', flexShrink: 0 }}>
@@ -427,16 +360,17 @@ export function ChannelsSheet({
                         )}
                       </div>
                       {isPlaying && <Volume2 size={17} style={{ color: 'var(--accent-text)', flexShrink: 0 }} />}
-                    </button>
+                    </div>
                   );
-                })}
-              </div>
+                }}
+                style={{ padding: 2 }}
+              />
             )}
           </div>
         )}
 
         {/* Programmes Schedule Column (beside Channels when listLevel === 0) */}
-        {listLevel === 0 && highlightedChannel && (
+        {listLevel === 0 && (
           <div
             style={{
               width: 340,
@@ -459,10 +393,10 @@ export function ChannelsSheet({
                   textOverflow: 'ellipsis',
                 }}
               >
-                {highlightedChannel.name}
+                {shownChannel.name}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 2 }}>
-                Channel {highlightedChannel.number} · Programmes
+                Channel {shownChannel.number} · Programmes
               </div>
             </div>
 
@@ -510,8 +444,10 @@ export function ChannelsSheet({
                       onFocus={onInteraction}
                       onClick={() => {
                         if (onAir) {
-                          onSelectChannel(highlightedChannel);
+                          onSelectChannel(shownChannel);
                           onClose();
+                        } else if (past && shownChannel.catchupDays) {
+                          onPlayPast(shownChannel, p);
                         } else if (past) {
                           setStatusNote('Programme already ended');
                         } else {
@@ -522,7 +458,7 @@ export function ChannelsSheet({
                         if (e.keyCode === 37) {
                           e.preventDefault();
                           e.stopPropagation();
-                          channelRefs.current.get(focusedChIdx)?.focus();
+                          rowsRef.current?.focus({ preventScroll: true });
                         }
                       }}
                       className="tv-focusable tv-row-focus"

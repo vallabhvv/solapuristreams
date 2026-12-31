@@ -65,8 +65,18 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
+import solapuri.streams.core.designsystem.PosterHandoff
 import solapuri.streams.core.designsystem.StreamsThemeExtras
 import solapuri.streams.core.model.Movie
 import solapuri.streams.core.model.MovieDetails
@@ -78,7 +88,7 @@ import solapuri.streams.feature.catalog.PinDialog
 import solapuri.streams.feature.catalog.SeriesViewModel
 import solapuri.streams.feature.catalog.Texts
 
-/** How long the details area waits for a held key to stop before following the focused poster. */
+/** The details area follows the focused poster this long after the last key press, and never while the posters scroll. */
 private const val VOD_DETAILS_SETTLE_MS = 150L
 
 /** What the details area shows for the focused poster. */
@@ -118,12 +128,13 @@ fun TvMovieBrowse(vm: MoviesViewModel, onOpen: (Movie) -> Unit) {
         )
     }
     var menu by remember { mutableStateOf<Pair<Movie, androidx.compose.ui.geometry.Rect?>?>(null) }
-    TvVodBrowse(vm, paged, info, posterUrl = { it.poster }) { index, focus, decodeSize ->
+    TvVodBrowse(vm, paged, info, posterUrl = { it.poster }) { index, focus, decodeSize, badges ->
         val m = paged[index]
         TvPosterTile(
             title = m?.name ?: "",
             image = m?.poster,
             badge = m?.rating?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.1f", it) },
+            badges = badges,
             decodeSize = decodeSize,
             modifier = focus,
             onFocus = { if (m != null) focusedMovie.value = m },
@@ -145,12 +156,13 @@ fun TvSeriesBrowse(vm: SeriesViewModel, onOpen: (Series) -> Unit) {
     val paged = vm.items.collectAsLazyPagingItems()
     val info = remember { mutableStateOf<VodInfo?>(null) }
     var menu by remember { mutableStateOf<Pair<Series, androidx.compose.ui.geometry.Rect?>?>(null) }
-    TvVodBrowse(vm, paged, info, posterUrl = { it.cover }) { index, focus, decodeSize ->
+    TvVodBrowse(vm, paged, info, posterUrl = { it.cover }) { index, focus, decodeSize, badges ->
         val s = paged[index]
         TvPosterTile(
             title = s?.name ?: "",
             image = s?.cover,
             badge = s?.rating?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.1f", it) },
+            badges = badges,
             decodeSize = decodeSize,
             modifier = focus,
             onFocus = {
@@ -253,13 +265,14 @@ internal fun VodOptionsMenu(
  * Shared Movies / Shows layout: the groups list (moving onto a group loads it); Right or OK moves into the poster
  * row and hides the list (Back brings it back). Above the row: backdrop and details of the focused poster.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun <T : Any> TvVodBrowse(
     vm: BrowseViewModel<T>,
     paged: LazyPagingItems<T>,
     info: MutableState<VodInfo?>,
     posterUrl: (T) -> String?,
-    tile: @Composable (index: Int, focus: Modifier, decodeSize: androidx.compose.ui.unit.IntSize) -> Unit,
+    tile: @Composable (index: Int, focus: Modifier, decodeSize: androidx.compose.ui.unit.IntSize, badges: TextMeasurer) -> Unit,
 ) {
     val categories by vm.categories.collectAsStateWithLifecycle()
     val selected by vm.selectedCategory.collectAsStateWithLifecycle()
@@ -277,28 +290,45 @@ private fun <T : Any> TvVodBrowse(
     val tileDecodeSize = posterDecodeSize()
     val extras = StreamsThemeExtras.current
 
-    // The details area follows the focused poster at once, or once a held key stops (no backdrop or plot layout on
-    // every step, which made fast scrolling stutter on slow TV sticks).
+    // One row above and below stays composed, so a row does not have to be built in the middle of the scroll to it.
+    val gridState = remember(selected) { LazyGridState(cacheWindow = LazyLayoutCacheWindow(ahead = 170.dp, behind = 170.dp)) }
+    // Laying out the plot and a new backdrop while the posters scroll made slow TV sticks stutter.
     val shown = remember { mutableStateOf(info.value) }
-    LaunchedEffect(info) {
-        var lastChange = 0L
+    LaunchedEffect(info, gridState) {
         androidx.compose.runtime.snapshotFlow { info.value }.collectLatest { value ->
-            val t = android.os.SystemClock.uptimeMillis()
-            val burst = t - lastChange < VOD_DETAILS_SETTLE_MS
-            lastChange = t
-            if (burst) delay(VOD_DETAILS_SETTLE_MS)
+            if (shown.value != null) {
+                delay(VOD_DETAILS_SETTLE_MS)
+                androidx.compose.runtime.snapshotFlow { gridState.isScrollInProgress }.first { !it }
+            }
             shown.value = value
         }
     }
+    val badges = rememberTextMeasurer(cacheSize = 64)
 
     androidx.activity.compose.BackHandler(enabled = entered) { entered = false }
+    // The groups stay, and keep the focus, until the posters can take it: a group chosen a moment ago still shows the
+    // ones of the group before, and the focus went with them (to the menu).
+    var inPosters by remember { mutableStateOf(entered) }
     LaunchedEffect(entered) {
-        delay(80)
-        runCatching { if (entered) rowFocus.requestFocus() else groupFocus.requestFocus() }
+        if (!entered) {
+            inPosters = false
+            delay(80)
+            runCatching { groupFocus.requestFocus() }
+            return@LaunchedEffect
+        }
+        if (locked) { entered = false; askPin = true; return@LaunchedEffect }
+        var ready = false
+        repeat(80) {
+            delay(60)
+            val now = paged.itemCount > 0 && paged.loadState.refresh is LoadState.NotLoading
+            if (now && ready && runCatching { rowFocus.requestFocus() }.getOrDefault(false)) { inPosters = true; return@LaunchedEffect }
+            ready = now
+        }
+        entered = false // nothing in this group: still in the list
     }
 
     Row(Modifier.fillMaxSize()) {
-        AnimatedVisibility(visible = !entered, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+        AnimatedVisibility(visible = !entered || !inPosters, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
             // Every playlist: "All favourites", then each playlist's groups (OK on its name expands it).
             TvPlaylistGroupList(
                 playlists = allGroups,
@@ -308,7 +338,7 @@ private fun <T : Any> TvVodBrowse(
                 onFocusGroup = { pid, id ->
                     groupJob[0]?.cancel()
                     groupJob[0] = scope.launch {
-                        delay(150)
+                        delay(320) // longer than the gap between key presses: groups passed on the way are not loaded
                         vm.selectIn(pid, id)
                     }
                 },
@@ -331,8 +361,7 @@ private fun <T : Any> TvVodBrowse(
                     locked -> TvLocked(onUnlock = { askPin = true })
                     paged.itemCount == 0 && paged.loadState.refresh !is LoadState.Loading -> Text("Nothing in this group", color = extras.textMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp))
                     else -> {
-                        val gridState = remember(selected) { LazyGridState() }
-                        PrefetchPosters(paged, gridState, tileDecodeSize, posterUrl)
+                        solapuri.streams.core.player.PrefetchPosters(gridState, paged.itemCount, tileDecodeSize) { i -> paged.itemSnapshotList.getOrNull(i)?.let(posterUrl) }
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(96.dp),
                             state = gridState,
@@ -349,7 +378,7 @@ private fun <T : Any> TvVodBrowse(
                                 val focus = Modifier
                                     .then(if (index == 0) Modifier.focusRequester(rowFocus) else Modifier)
                                     .onFocusChanged { if (it.isFocused) position.intValue = index }
-                                tile(index, focus, tileDecodeSize)
+                                tile(index, focus, tileDecodeSize, badges)
                             }
                         }
                     }
@@ -375,8 +404,9 @@ private fun VodDetails(info: MutableState<VodInfo?>, modifier: Modifier) {
         // Backdrop on the right, fading into the background on the left and bottom.
         Box(Modifier.align(Alignment.TopEnd).fillMaxHeight().fillMaxWidth(0.62f)) {
             TvArtwork(i.backdrop, i.title, Modifier.fillMaxSize(), backdrop = true, decodeSize = backdropSize)
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to extras.surfaces.background, 0.45f to Color.Transparent)))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to extras.surfaces.background)))
+            // Only as large as each fade: see-through pixels cost a slow TV stick as much as visible ones.
+            Box(Modifier.fillMaxHeight().fillMaxWidth(0.45f).background(Brush.horizontalGradient(listOf(extras.surfaces.background, Color.Transparent))))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.45f).background(Brush.verticalGradient(listOf(Color.Transparent, extras.surfaces.background))))
         }
         Column(Modifier.fillMaxWidth(0.5f).padding(start = 18.dp, top = 22.dp)) {
             Text(i.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -397,35 +427,6 @@ private fun VodDetails(info: MutableState<VodInfo?>, modifier: Modifier) {
     }
 }
 
-/**
- * Prefetches posters ahead of the current scroll position at the exact tile decode size so fast scrolling
- * never waits behind off-screen items.
- */
-@Composable
-private fun <T : Any> PrefetchPosters(
-    paged: LazyPagingItems<T>,
-    gridState: LazyGridState,
-    decodeSize: androidx.compose.ui.unit.IntSize,
-    poster: (T) -> String?,
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val firstVisible by remember { androidx.compose.runtime.derivedStateOf { gridState.firstVisibleItemIndex } }
-    LaunchedEffect(firstVisible, paged.itemCount) {
-        if (paged.itemCount == 0) return@LaunchedEffect
-        delay(60)
-        val loader = coil3.SingletonImageLoader.get(context)
-        val items = paged.itemSnapshotList.items
-        val from = (firstVisible + 10).coerceAtMost(items.size)
-        val to = (from + 18).coerceAtMost(items.size)
-        for (i in from until to) {
-            val url = poster(items[i]) ?: continue
-            if (url.isNotBlank()) {
-                loader.enqueue(coil3.request.ImageRequest.Builder(context).data(url).size(decodeSize.width, decodeSize.height).build())
-            }
-        }
-    }
-}
-
 /** Posters are decoded at one size (tiles and the prefetch alike), so a prefetched poster is not decoded again. */
 @Composable
 private fun posterDecodeSize(): androidx.compose.ui.unit.IntSize {
@@ -439,6 +440,7 @@ private fun TvPosterTile(
     title: String,
     image: String?,
     badge: String?,
+    badges: TextMeasurer,
     decodeSize: androidx.compose.ui.unit.IntSize,
     modifier: Modifier,
     onFocus: () -> Unit,
@@ -446,12 +448,15 @@ private fun TvPosterTile(
     onLongClick: (androidx.compose.ui.geometry.Rect?) -> Unit,
 ) {
     val extras = StreamsThemeExtras.current
+    val badgeStyle = MaterialTheme.typography.labelSmall.copy(color = solapuri.streams.core.designsystem.StreamsPalette.onPrimary)
     var focused by remember { mutableStateOf(false) }
     val longFired = remember { booleanArrayOf(false) }
     val coords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val picture = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     Column(
         modifier
             .fillMaxWidth()
+            .graphicsLayer() // scrolling moves the drawn tile instead of drawing it again
             .onPlaced { coords[0] = it }
             .onFocusChanged {
                 focused = it.isFocused
@@ -466,7 +471,10 @@ private fun TvPosterTile(
                     longFired[0] = true
                     onLongClick(coords[0]?.takeIf { it.isAttached }?.boundsInWindow())
                 } else if (k.action == KeyEvent.ACTION_UP) {
-                    if (!longFired[0]) onClick()
+                    if (!longFired[0]) {
+                        PosterHandoff.leave(picture[0]?.takeIf { it.isAttached }?.boundsInWindow())
+                        onClick()
+                    }
                     longFired[0] = false
                 }
                 true
@@ -475,20 +483,26 @@ private fun TvPosterTile(
     ) {
         Box(
             Modifier
+                .onPlaced { picture[0] = it }
                 .fillMaxWidth()
                 .height(140.dp)
                 .clip(RoundedCornerShape(5.dp))
+                .drawWithContent {
+                    drawContent()
+                    // The rating, drawn straight onto the picture (a Text of its own on every poster is slow to build).
+                    if (badge != null) {
+                        val text = badges.measure(badge, badgeStyle)
+                        val pad = 4.dp.toPx()
+                        val line = 1.dp.toPx()
+                        val box = Size(text.size.width + 2 * pad, text.size.height + 2 * line)
+                        val at = Offset(pad, size.height - pad - box.height)
+                        drawRoundRect(solapuri.streams.core.designsystem.StreamsPalette.primary, at, box, CornerRadius(3.dp.toPx()))
+                        drawText(text, topLeft = at + Offset(pad, line))
+                    }
+                }
                 .then(if (focused) Modifier.border(2.dp, TvFocusFill, RoundedCornerShape(5.dp)) else Modifier),
         ) {
             TvArtwork(image, title, Modifier.fillMaxSize(), decodeSize = decodeSize)
-            badge?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = solapuri.streams.core.designsystem.StreamsPalette.onPrimary,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).clip(RoundedCornerShape(3.dp)).background(solapuri.streams.core.designsystem.StreamsPalette.primary).padding(horizontal = 4.dp, vertical = 1.dp),
-                )
-            }
         }
         Spacer(Modifier.height(4.dp))
         Text(title, style = MaterialTheme.typography.labelSmall, color = if (focused) Color.White else extras.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.tvTitleMarquee(focused))

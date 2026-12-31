@@ -75,7 +75,7 @@ import solapuri.streams.feature.catalog.Texts
 import solapuri.streams.feature.catalog.graphViewModel
 
 @Composable
-fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?) {
+fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?, onSingleStream: (() -> Unit)? = null) {
     val vm = graphViewModel(key = "onboarding") { OnboardingViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     val extras = StreamsThemeExtras.current
@@ -179,7 +179,7 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
                 }
                 OnboardingMode.M3U_URL -> OutlinedTextField(
                     value = s.m3uUrl, onValueChange = vm::setM3uUrl, enabled = !s.busy,
-                    label = { Text("Playlist URL (.m3u / .m3u8)") }, placeholder = { Text("https://example.com/playlist.m3u") },
+                    label = { Text("Playlist URL") }, placeholder = { Text("https://example.com/playlist.m3u") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(), maxLines = 3,
                 )
@@ -225,8 +225,8 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
 
             run {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    CheckLine("Include TV channels", s.includeLive, !s.busy) { vm.setIncludeLive(it) }
-                    CheckLine("Include VOD", s.includeVod, !s.busy) { vm.setIncludeVod(it) }
+                    CheckLine("TV channels", s.includeLive, !s.busy) { vm.setIncludeLive(it) }
+                    CheckLine("Movies and shows", s.includeVod, !s.busy) { vm.setIncludeVod(it) }
                 }
             }
 
@@ -269,6 +269,9 @@ fun OnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Uni
                     onClick = { backupPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     enabled = !s.busy, modifier = Modifier.fillMaxWidth(),
                 ) { Text("Restore backup") }
+            }
+            if (onSingleStream != null && s.addedPlaylistId == null) {
+                OutlinedButton(onClick = onSingleStream, enabled = !s.busy, modifier = Modifier.fillMaxWidth()) { Text("Play a single stream (no playlist needed)") }
             }
             if (onCancel != null && s.addedPlaylistId == null) {
                 TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel") }

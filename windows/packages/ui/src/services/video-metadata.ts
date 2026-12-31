@@ -1,3 +1,4 @@
+import { parseStreamAddress } from '@solapuri/local-adapter';
 import { Bridge } from './tauri-bridge';
 import { db, ChannelMetadata } from '../db';
 import { dbEvents } from '../db/sqlite-adapter';
@@ -198,15 +199,22 @@ export async function getChannelMetadata(streamId: string, forceRefresh = false)
  * Should be called after video starts playing successfully.
  * Retries with exponential backoff if stream hasn't loaded yet.
  */
-export async function captureAndSaveMetadata(streamId: string, sourceId: string): Promise<void> {
+let newestCapture = 0;
+
+export async function captureAndSaveMetadata(streamId: string, sourceId: string, address: string): Promise<void> {
     const maxRetries = 10;
     const baseDelay = 1000;
+    const capture = ++newestCapture;
+    const { url } = parseStreamAddress(address);
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
         await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 1500 : baseDelay * Math.pow(1.5, attempt)));
 
+        // Another channel was chosen, or the last one is still on screen: these would be its values.
+        if (capture !== newestCapture) return;
         const metadata = await captureVideoMetadata();
-        if (metadata && metadata.width > 0) {
+        const playing = await Bridge.getProperty('path').catch(() => null);
+        if (metadata && metadata.width > 0 && playing === url && capture === newestCapture) {
             await saveChannelMetadata(streamId, sourceId, metadata);
             return;
         }

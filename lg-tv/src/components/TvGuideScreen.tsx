@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Edit2, Heart, History, Play } from 'lucide-react';
+import { guideKey, type GuideIndex, type NowNextLookup } from '../services/guide';
 import { createHeldKey, heldStep, isKeyRepeat } from '../services/heldKeys';
 import { createHeldOkState, heldOkHandlers, isOkKey } from '../services/heldOk';
-import { moveFocusInList } from '../services/spatialNav';
 import { mapRemoteKey } from '../services/webos';
-import { useWheelSteps } from '../services/wheel';
-import type { Channel, NowNextEpg, Programme, ScreenTab } from '../types';
+import type { Channel, Playlist, Programme, ScreenTab } from '../types';
 import { ChannelLogo } from './ChannelLogo';
+import { DrawnList, GroupList } from './DrawnList';
 import { MarqueeText } from './MarqueeText';
+import { PlaylistCard } from './PlaylistCard';
 import { SettingsTextDialog } from './SettingsRows';
 import { TV_RAIL_EXPANDED, TvRail } from './TvRail';
 import { TvOptionsMenu, type TvMenuItem } from './TvOptionsMenu';
@@ -41,12 +42,12 @@ export interface GuidePrefs {
 
 interface Props {
   active: boolean;
-  playlistName: string;
+  playlist: Playlist | null;
   groups: GuideGroupItem[];
   selectedGroupId: string;
   channels: Channel[];
-  programmes: Programme[];
-  epgMap: Map<string, NowNextEpg>;
+  guide: GuideIndex;
+  epgMap: NowNextLookup;
   favourites: string[];
   playingChannel: Channel | null;
   menuLevel: 0 | 1 | 2;
@@ -61,6 +62,8 @@ interface Props {
   onToggleFavourite?: (channelId: string) => void;
   onRenameChannel?: (ch: Channel, newName: string) => void;
   onOpenCatchup: (ch: Channel) => void;
+  /** A programme that is over, on a channel with an archive. */
+  onPlayPast: (ch: Channel, programme: Programme) => void;
   onBackAtMenu: () => void;
   onOpenAddPlaylist: () => void;
 }
@@ -68,7 +71,7 @@ interface Props {
 const GROUPS_WIDTH = 224;
 /** Channel column (number, logo and name): wide enough for most names in full (Android TV 250 dp). */
 const CHANNEL_COL = 270;
-const ROW_WINDOW_SIZE = 44;
+const ROW_HEIGHT = 42;
 const HALF_HOUR_MS = 30 * 60_000;
 const SLOT_COUNT = 5; // 2.5h timeline window fits crisply on 720p & 1080p
 
@@ -115,6 +118,173 @@ function buildRowCells(
   return cells;
 }
 
+interface RowProps {
+  index: number;
+  channel: Channel;
+  programmes: Programme[] | undefined;
+  windowStart: number;
+  nowMs: number;
+  prefs: GuidePrefs;
+  playing: boolean;
+  /** The highlight is on this row; `cell` is the programme in it (-1 on other rows). */
+  highlighted: boolean;
+  cell: number;
+  onPick: (index: number) => void;
+}
+
+/** One channel of the guide. Moving the highlight redraws two of these, not the page. */
+const GuideRow = memo(function GuideRow({ index, channel: ch, programmes, windowStart, nowMs, prefs, playing, highlighted, cell: shownCell, onPick }: RowProps) {
+  const winTotal = SLOT_COUNT * HALF_HOUR_MS;
+  const cells = useMemo(() => buildRowCells(programmes, windowStart, windowStart + winTotal), [programmes, windowStart, winTotal]);
+  return (
+    <div
+      role="option"
+      aria-selected={playing}
+      data-row
+      data-hl={highlighted}
+      onClick={() => onPick(index)}
+      style={{ height: ROW_HEIGHT - 2, marginBottom: 2, display: 'flex', alignItems: 'center', cursor: 'pointer' }}
+    >
+      {/* Left Pinned Channel Column */}
+      <div
+        style={{
+          width: CHANNEL_COL,
+          minWidth: CHANNEL_COL,
+          height: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '0 10px 0 8px',
+          borderRadius: 6,
+          background: playing ? 'rgba(164, 143, 216, 0.14)' : 'transparent',
+        }}
+      >
+        {prefs.showNumbers && (
+          <span style={{ width: 34, fontSize: 12, color: 'var(--text3)', textAlign: 'left', flexShrink: 0 }}>
+            {ch.number}
+          </span>
+        )}
+        <ChannelLogo name={ch.name} logo={ch.logo} size={24} radius={5} />
+        {prefs.showNames &&
+          (highlighted || !prefs.twoLineNames ? (
+            // The highlighted channel shows its full name: it scrolls when it does not fit.
+            <MarqueeText
+              text={ch.name}
+              active={highlighted}
+              style={{
+                flex: 1,
+                fontSize: 13,
+                fontWeight: playing ? 700 : 500,
+                color: playing ? 'var(--accent-text)' : 'var(--text)',
+                lineHeight: 1.2,
+                textAlign: 'left',
+              }}
+            />
+          ) : (
+            <span
+              style={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: 13,
+                fontWeight: playing ? 700 : 500,
+                color: playing ? 'var(--accent-text)' : 'var(--text)',
+                lineHeight: 1.2,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textAlign: 'left',
+              }}
+            >
+              {ch.name}
+            </span>
+          ))}
+        {ch.catchupDays && <History size={12} aria-label="Catch-up" style={{ color: 'var(--text3)', flexShrink: 0 }} />}
+        {playing && (
+          <span style={{ fontSize: 10, color: 'var(--accent-text)', flexShrink: 0 }}>▶</span>
+        )}
+      </div>
+      {/* Right Programme Strip */}
+      <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', gap: 2, padding: '2px 0' }}>
+        {cells.map((cell, cIdx) => {
+          const widthPct = ((cell.stopMs - cell.startMs) / winTotal) * 100;
+          const activeCell = highlighted && cIdx === shownCell;
+          const onAir = cell.startMs <= nowMs && cell.stopMs > nowMs;
+          const past = cell.stopMs <= nowMs;
+          const bg = activeCell
+            ? 'var(--primary)'
+            : playing && prefs.highlightChannel
+              ? 'rgba(255, 255, 255, 0.13)'
+              : onAir && prefs.highlightNow && !prefs.progressOnly
+                ? 'rgba(255, 255, 255, 0.08)'
+                : past && prefs.dimPast
+                  ? 'rgba(255, 255, 255, 0.025)'
+                  : cell.programme
+                    ? 'rgba(255, 255, 255, 0.045)'
+                    : 'rgba(26, 25, 30, 0.65)';
+          const progFrac =
+            onAir && prefs.highlightNow && prefs.progressOnly && !activeCell
+              ? Math.max(0, Math.min(1, (nowMs - cell.startMs) / Math.max(1, cell.stopMs - cell.startMs)))
+              : 0;
+          return (
+            <div
+              key={`${cell.startMs}-${cIdx}`}
+              style={{
+                position: 'relative',
+                overflow: 'hidden',
+                width: `${widthPct}%`,
+                height: '100%',
+                borderRadius: 4,
+                padding: '0 10px',
+                display: 'flex',
+                alignItems: 'center',
+                background: bg,
+                color: activeCell
+                  ? 'var(--on-primary)'
+                  : !cell.programme
+                    ? 'var(--text3)'
+                    : past && prefs.dimPast
+                      ? 'rgba(255,255,255,0.42)'
+                      : 'rgba(255,255,255,0.92)',
+                fontSize: 12,
+                fontWeight: activeCell ? 700 : 500,
+                lineHeight: 1.2,
+                border: activeCell ? '1.5px solid var(--focus)' : '1px solid rgba(255,255,255,0.04)',
+              }}
+            >
+              {progFrac > 0 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    bottom: 0,
+                    left: 0,
+                    width: `${Math.round(progFrac * 100)}%`,
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    pointerEvents: 'none',
+                  }}
+                />
+              )}
+              <span
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  display: '-webkit-box',
+                  WebkitLineClamp: prefs.twoLineTitles ? 2 : 1,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >
+                {cell.title}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
 /**
  * Matches Android TV TvGuideScreen:
  * - Top 36%: 16:9 Live Preview slot on the left + focused channel/programme details on the right.
@@ -123,11 +293,11 @@ function buildRowCells(
  */
 export function TvGuideScreen({
   active,
-  playlistName,
+  playlist,
   groups,
   selectedGroupId,
   channels,
-  programmes,
+  guide,
   epgMap,
   favourites,
   playingChannel,
@@ -143,9 +313,11 @@ export function TvGuideScreen({
   onToggleFavourite,
   onRenameChannel,
   onOpenCatchup,
+  onPlayPast,
   onBackAtMenu,
   onOpenAddPlaylist,
 }: Props) {
+  const playlistName = playlist?.name ?? '';
   const [focusedRowIndex, setFocusedRowIndex] = useState(() => {
     if (!playingChannel || channels.length === 0) return 0;
     const idx = channels.findIndex((c) => c.id === playingChannel.id);
@@ -158,22 +330,13 @@ export function TvGuideScreen({
   const [renameTarget, setRenameTarget] = useState<Channel | null>(null);
 
   const railRef = useRef<HTMLElement | null>(null);
-  const groupRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const emptyRef = useRef<HTMLButtonElement | null>(null);
+  const groupsRef = useRef<HTMLDivElement | null>(null);
+  const rowsRef = useRef<HTMLDivElement | null>(null);
   const focusedRowIndexRef = useRef(focusedRowIndex);
   focusedRowIndexRef.current = focusedRowIndex;
-  const groupHoverTimer = useRef<number | null>(null);
   const heldOkRef = useRef(createHeldOkState());
   const heldLeft = useRef(createHeldKey()).current;
-  // Magic Remote wheel over the guide: one channel per notch (the list only draws rows near the highlight).
-  const rowsRef = useWheelSteps(
-    (d) => {
-      if (menuLevel !== 0 || menuChannel || renameTarget) return;
-      setSelectedCellIndex(null);
-      setFocusedRowIndex((i) => Math.max(0, Math.min(channels.length - 1, i + d)));
-    },
-    active,
-  );
   const favSet = useMemo(() => new Set(favourites), [favourites]);
 
   useEffect(() => {
@@ -184,19 +347,6 @@ export function TvGuideScreen({
   const windowEnd = windowStart + SLOT_COUNT * HALF_HOUR_MS;
   // Where the timeline starts by default (half an hour before now); Left goes back to it before opening groups.
   const homeWindowStart = alignHalfHour(nowMs - HALF_HOUR_MS);
-
-  // Map programmes per epgId once cleanly for visible rows.
-  const progByChannel = useMemo(() => {
-    const map = new Map<string, Programme[]>();
-    for (const p of programmes) {
-      if (p.stopMs < windowStart || p.startMs > windowEnd) continue;
-      const list = map.get(p.channelEpgId);
-      if (list) list.push(p);
-      else map.set(p.channelEpgId, [p]);
-    }
-    for (const list of map.values()) list.sort((a, b) => a.startMs - b.startMs);
-    return map;
-  }, [programmes, windowEnd, windowStart]);
 
   // Keep focusedRowIndex valid when group changes, highlighting currently playing channel if present.
   useEffect(() => {
@@ -220,32 +370,19 @@ export function TvGuideScreen({
         const tvBtn = railRef.current?.querySelector<HTMLElement>('[data-nav-id="live"]');
         tvBtn?.focus();
       } else if (menuLevel === 1) {
-        const gBtn = groupRefs.current.get(selectedGroupId);
-        gBtn?.focus();
+        groupsRef.current?.focus();
       } else {
-        const targetIdx = focusedRowIndexRef.current;
-        const rowBtn = rowRefs.current.get(targetIdx) ?? rowRefs.current.get(0);
-        rowBtn?.focus();
-        rowBtn?.scrollIntoView({ block: 'center' });
+        // An empty group has its button instead of the list.
+        (rowsRef.current ?? emptyRef.current)?.focus({ preventScroll: true });
       }
     }, 65);
     return () => window.clearTimeout(t);
-  }, [active, menuLevel, selectedGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Re-focus active row smoothly when scrolling outside rendered window.
-  useEffect(() => {
-    if (!active || menuLevel !== 0) return;
-    const btn = rowRefs.current.get(focusedRowIndex);
-    if (btn && document.activeElement !== btn) {
-      btn.focus();
-      btn.scrollIntoView({ block: 'nearest' });
-    }
-  }, [active, focusedRowIndex, menuLevel]);
+  }, [active, menuLevel, selectedGroupId, channels.length === 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const focusedChannel = channels[focusedRowIndex] ?? playingChannel ?? channels[0] ?? null;
   const focusedCells = useMemo(
-    () => buildRowCells(focusedChannel?.epgId ? progByChannel.get(focusedChannel.epgId) : undefined, windowStart, windowEnd),
-    [focusedChannel?.epgId, progByChannel, windowEnd, windowStart],
+    () => buildRowCells(focusedChannel ? guide.get(guideKey(focusedChannel)) : undefined, windowStart, windowEnd),
+    [focusedChannel, guide, windowEnd, windowStart],
   );
   const defaultNowIdx = useMemo(() => {
     const idx = focusedCells.findIndex((c) => c.startMs <= nowMs && c.stopMs > nowMs);
@@ -256,27 +393,113 @@ export function TvGuideScreen({
   const clampedCellIdx = Math.min(Math.max(0, selectedCellIndex ?? defaultNowIdx), Math.max(0, focusedCells.length - 1));
   const focusedCell = focusedCells[clampedCellIdx] ?? null;
   const focusedProgramme =
-    focusedCell?.programme ?? (focusedChannel?.epgId ? epgMap.get(focusedChannel.epgId)?.now : undefined);
+    focusedCell?.programme ?? (focusedChannel ? epgMap.get(guideKey(focusedChannel))?.now : undefined);
 
   const shiftOffset =
     menuLevel === 2 ? TV_RAIL_EXPANDED + GROUPS_WIDTH : menuLevel === 1 ? GROUPS_WIDTH : 0;
-
-  // Windowed slice around focusedRowIndex so 14k+ channel lists run smoothly.
-  const sliceStart = Math.max(0, Math.min(channels.length - ROW_WINDOW_SIZE, focusedRowIndex - 10));
-  const visibleChannels = useMemo(
-    () => channels.slice(sliceStart, sliceStart + ROW_WINDOW_SIZE),
-    [channels, sliceStart],
-  );
 
   const nowFraction = Math.min(1, Math.max(0, (nowMs - windowStart) / (windowEnd - windowStart)));
   const activeGroupName = groups.find((g) => g.id === selectedGroupId)?.name ?? 'All Channels';
   const dateHeader = `${new Date(nowMs).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, ${formatSlotTime(nowMs)}`;
 
-  const handleRowOk = (ch: Channel) => {
-    if (playingChannel?.id === ch.id) {
+  const handleRowOk = (ch: Channel, programme?: Programme) => {
+    if (programme && programme.stopMs <= nowMs && ch.catchupDays && nowMs - programme.startMs < ch.catchupDays * 86_400_000) {
+      onPlayPast(ch, programme);
+    } else if (playingChannel?.id === ch.id) {
       onOpenFullscreen(ch);
     } else {
       onPreviewChannel(ch);
+    }
+  };
+
+  const focusRows = () => window.setTimeout(() => rowsRef.current?.focus({ preventScroll: true }), 40);
+  // The Magic Remote's click: the row it points at.
+  const pickRef = useRef<(i: number) => void>(() => {});
+  pickRef.current = (i) => {
+    if (menuLevel > 0) {
+      onMenuLevelChange(0);
+      return;
+    }
+    setFocusedRowIndex(i);
+    setSelectedCellIndex(null);
+    if (channels[i]) handleRowOk(channels[i]);
+  };
+  const pickRow = useCallback((i: number) => pickRef.current(i), []);
+
+  const held = heldOkHandlers(
+    heldOkRef.current,
+    () => {
+      if (menuLevel > 0) onMenuLevelChange(0);
+      else if (focusedChannel) handleRowOk(focusedChannel, selectedCellIndex === null ? undefined : focusedCell?.programme);
+    },
+    () => {
+      if (menuLevel === 0 && !menuChannel && !renameTarget) setMenuChannel(focusedChannel);
+    },
+  );
+
+  const onRowsKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (menuLevel !== 0 || menuChannel || renameTarget) return;
+    if (isOkKey(e)) {
+      held.onKeyDown(e);
+      return;
+    }
+    // Menu / Info open the highlighted channel's options, like a held OK.
+    const action = mapRemoteKey(e.nativeEvent);
+    if (action === 'MENU' || action === 'INFO') {
+      e.preventDefault();
+      e.stopPropagation();
+      setMenuChannel(focusedChannel);
+      return;
+    }
+    if (e.keyCode === 40) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedCellIndex(null);
+      const step = heldStep(channels.length);
+      setFocusedRowIndex((i) => Math.min(channels.length - 1, i + step));
+    } else if (e.keyCode === 38) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedCellIndex(null);
+      const step = heldStep(channels.length);
+      setFocusedRowIndex((i) => Math.max(0, i - step));
+    } else if (e.keyCode === 39) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (clampedCellIdx < focusedCells.length - 1) {
+        setSelectedCellIndex(clampedCellIdx + 1);
+      } else {
+        // Later in time: the last block stays highlighted.
+        setWindowStart((w) => w + HALF_HOUR_MS);
+        setSelectedCellIndex(Number.MAX_SAFE_INTEGER);
+      }
+    } else if (e.keyCode === 37) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (heldLeft.done()) return;
+      const atNow = windowStart <= homeWindowStart;
+      const toFirst = () => {
+        setSelectedCellIndex(null);
+        setFocusedRowIndex(0);
+      };
+      if (atNow && isKeyRepeat()) {
+        heldLeft.press(toFirst);
+      } else if (clampedCellIdx > 0) {
+        setSelectedCellIndex(clampedCellIdx - 1);
+        if (atNow) heldLeft.press(toFirst);
+      } else if (!atNow) {
+        // Back in time towards now, then Left opens the groups.
+        setWindowStart((w) => Math.max(homeWindowStart, w - HALF_HOUR_MS));
+        setSelectedCellIndex(0);
+      } else {
+        // Held: the first channel. Short: the groups (on release, so a held key does not open them).
+        heldLeft.press(toFirst, () => onMenuLevelChange(1));
+      }
+    } else if (e.keyCode === 461 || e.keyCode === 27 || e.keyCode === 8) {
+      // The guide is the app's entry page: Back leaves the app (webOS exit pop-up / Home).
+      e.preventDefault();
+      e.stopPropagation();
+      onBackAtMenu();
     }
   };
 
@@ -321,80 +544,19 @@ export function TvGuideScreen({
             <div style={{ fontSize: 13, fontWeight: 700, padding: '0 10px 10px', color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {playlistName || 'Channels'}
             </div>
-            <div
-              className="no-scrollbar"
-              onKeyDown={(e) => {
-                if (e.keyCode === 40 || e.keyCode === 38) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  moveFocusInList(e.currentTarget, e.keyCode === 40 ? 'DOWN' : 'UP');
-                }
+            <GroupList
+              groups={groups}
+              selectedId={selectedGroupId}
+              listRef={groupsRef}
+              onSettle={onSelectGroup}
+              onEnter={(id) => {
+                onSelectGroup(id);
+                onMenuLevelChange(0);
               }}
-              style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, padding: 2 }}
-            >
-              {groups.map((g) => {
-                const inUse = g.id === selectedGroupId;
-                return (
-                  <button
-                    key={g.id}
-                    ref={(el) => {
-                      if (el) groupRefs.current.set(g.id, el);
-                      else groupRefs.current.delete(g.id);
-                    }}
-                    type="button"
-                    onFocus={() => {
-                      if (groupHoverTimer.current !== null) window.clearTimeout(groupHoverTimer.current);
-                      groupHoverTimer.current = window.setTimeout(() => {
-                        if (g.id !== selectedGroupId) onSelectGroup(g.id);
-                      }, 150);
-                    }}
-                    onClick={() => {
-                      if (groupHoverTimer.current !== null) window.clearTimeout(groupHoverTimer.current);
-                      onSelectGroup(g.id);
-                      onMenuLevelChange(0);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.keyCode === 39) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onSelectGroup(g.id);
-                        onMenuLevelChange(0);
-                      } else if (e.keyCode === 37) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onMenuLevelChange(2);
-                      } else if (e.keyCode === 461 || e.keyCode === 27 || e.keyCode === 8) {
-                        // Back closes the groups (and menu) and returns to the guide; it never opens another panel.
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onMenuLevelChange(0);
-                      }
-                    }}
-                    className="tv-focusable tv-row-focus"
-                    style={{
-                      width: '100%',
-                      height: 36,
-                      padding: '0 12px',
-                      borderRadius: 8,
-                      border: 'none',
-                      background: inUse ? 'var(--selected-bg)' : 'transparent',
-                      color: inUse ? 'var(--accent-text)' : 'var(--text2)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      fontSize: 14,
-                      fontWeight: inUse ? 600 : 500,
-                      textAlign: 'left',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
-                    <span className="tv-row-dim" style={{ fontSize: 11, color: 'var(--text3)' }}>{g.count}</span>
-                  </button>
-                );
-              })}
-            </div>
+              onLeft={() => onMenuLevelChange(2)}
+              // Back closes the groups (and menu) and returns to the guide; it never opens another panel.
+              onBack={() => onMenuLevelChange(0)}
+            />
           </div>
         </div>
       )}
@@ -437,7 +599,9 @@ export function TvGuideScreen({
                 flexShrink: 0,
                 cursor: playingChannel ? 'pointer' : 'default',
               }}
-            />
+            >
+              {!playingChannel && playlist && <PlaylistCard playlist={playlist} />}
+            </div>
           )}
 
           {/* Right: Programme & Channel Details */}
@@ -517,7 +681,15 @@ export function TvGuideScreen({
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             <div style={{ fontSize: 18, fontWeight: 600 }}>No channels in this group</div>
             <button
+              ref={emptyRef}
               type="button"
+              onKeyDown={(e) => {
+                // Left opens the groups, as on a channel: an empty group is no dead end.
+                if (menuLevel !== 0 || e.keyCode !== 37) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onMenuLevelChange(1);
+              }}
               onClick={onOpenAddPlaylist}
               className="tv-focusable tv-pill-focus"
               style={{
@@ -572,17 +744,46 @@ export function TvGuideScreen({
             </div>
 
             {/* Channel & Programme Rows */}
-            <div
-              ref={rowsRef}
-              className="no-scrollbar"
-              style={{
-                flex: 1,
-                overflowY: 'auto',
-                position: 'relative',
-                paddingTop: 4,
-                paddingBottom: 12,
-                opacity: menuLevel >= 2 ? 0.45 : menuLevel === 1 ? 0.62 : 1,
-                transition: 'opacity 180ms ease',
+            <DrawnList
+              label="TV guide"
+              count={channels.length}
+              rowHeight={ROW_HEIGHT}
+              index={focusedRowIndex}
+              listRef={rowsRef}
+              wheel={active}
+              onWheelStep={(d) => {
+                if (menuLevel !== 0 || menuChannel || renameTarget) return;
+                setSelectedCellIndex(null);
+                setFocusedRowIndex((i) => Math.max(0, Math.min(channels.length - 1, i + d)));
+              }}
+              onKeyDown={onRowsKeyDown}
+              onKeyUp={(e) => {
+                if (e.keyCode === 37) heldLeft.release();
+                held.onKeyUp(e);
+              }}
+              onBlur={(e) => {
+                heldLeft.cancel();
+                held.onBlur(e);
+              }}
+              style={{ paddingTop: 4, opacity: menuLevel >= 2 ? 0.45 : menuLevel === 1 ? 0.62 : 1, transition: 'opacity 180ms ease' }}
+              row={(i) => {
+                const ch = channels[i];
+                const highlighted = menuLevel === 0 && i === focusedRowIndex;
+                return (
+                  <GuideRow
+                    key={ch.id}
+                    index={i}
+                    channel={ch}
+                    programmes={guide.get(guideKey(ch))}
+                    windowStart={windowStart}
+                    nowMs={nowMs}
+                    prefs={prefs}
+                    playing={playingChannel?.id === ch.id}
+                    highlighted={highlighted}
+                    cell={highlighted ? clampedCellIdx : -1}
+                    onPick={pickRow}
+                  />
+                );
               }}
             >
               {/* Live vertical timeline marker */}
@@ -600,261 +801,7 @@ export function TvGuideScreen({
                   }}
                 />
               )}
-
-              {visibleChannels.map((ch, localIdx) => {
-                const realIdx = sliceStart + localIdx;
-                const isFocused = menuLevel === 0 && realIdx === focusedRowIndex;
-                const isPlaying = playingChannel?.id === ch.id;
-                const rowCells = buildRowCells(ch.epgId ? progByChannel.get(ch.epgId) : undefined, windowStart, windowEnd);
-                const winTotal = windowEnd - windowStart;
-
-                const held = heldOkHandlers(
-                  heldOkRef.current,
-                  () => {
-                    if (menuLevel > 0) onMenuLevelChange(0);
-                    else handleRowOk(ch);
-                  },
-                  () => {
-                    if (menuLevel === 0 && !menuChannel && !renameTarget) setMenuChannel(ch);
-                  },
-                );
-                return (
-                  <button
-                    key={ch.id}
-                    ref={(el) => {
-                      if (el) rowRefs.current.set(realIdx, el);
-                      else rowRefs.current.delete(realIdx);
-                    }}
-                    type="button"
-                    onFocus={() => setFocusedRowIndex(realIdx)}
-                    onClick={held.onClick}
-                    onKeyUp={(e) => {
-                      if (e.keyCode === 37) heldLeft.release();
-                      held.onKeyUp(e);
-                    }}
-                    onBlur={(e) => {
-                      heldLeft.cancel();
-                      held.onBlur(e);
-                    }}
-                    onKeyDown={(e) => {
-                      if (menuLevel !== 0 || menuChannel || renameTarget) return;
-                      if (isOkKey(e)) {
-                        held.onKeyDown(e);
-                        return;
-                      }
-                      // Menu / Info open the highlighted channel's options, like a held OK.
-                      const action = mapRemoteKey(e.nativeEvent);
-                      if (action === 'MENU' || action === 'INFO') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setMenuChannel(ch);
-                        return;
-                      }
-                      if (e.keyCode === 40) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSelectedCellIndex(null);
-                        const step = heldStep(channels.length);
-                        setFocusedRowIndex((i) => Math.min(channels.length - 1, i + step));
-                      } else if (e.keyCode === 38) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSelectedCellIndex(null);
-                        const step = heldStep(channels.length);
-                        setFocusedRowIndex((i) => Math.max(0, i - step));
-                      } else if (e.keyCode === 39) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (clampedCellIdx < rowCells.length - 1) {
-                          setSelectedCellIndex(clampedCellIdx + 1);
-                        } else {
-                          // Later in time: the last block stays highlighted.
-                          setWindowStart((w) => w + HALF_HOUR_MS);
-                          setSelectedCellIndex(Number.MAX_SAFE_INTEGER);
-                        }
-                      } else if (e.keyCode === 37) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (heldLeft.done()) return;
-                        const atNow = windowStart <= homeWindowStart;
-                        const toFirst = () => {
-                          setSelectedCellIndex(null);
-                          setFocusedRowIndex(0);
-                        };
-                        if (atNow && isKeyRepeat()) {
-                          heldLeft.press(toFirst);
-                        } else if (clampedCellIdx > 0) {
-                          setSelectedCellIndex(clampedCellIdx - 1);
-                          if (atNow) heldLeft.press(toFirst);
-                        } else if (!atNow) {
-                          // Back in time towards now, then Left opens the groups.
-                          setWindowStart((w) => Math.max(homeWindowStart, w - HALF_HOUR_MS));
-                          setSelectedCellIndex(0);
-                        } else {
-                          // Held: the first channel. Short: the groups (on release, so a held key does not open them).
-                          heldLeft.press(toFirst, () => onMenuLevelChange(1));
-                        }
-                      } else if (e.keyCode === 461 || e.keyCode === 27 || e.keyCode === 8) {
-                        // The guide is the app's entry page: Back leaves the app (webOS exit pop-up / Home).
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onBackAtMenu();
-                      }
-                    }}
-                    className="tv-focusable"
-                    style={{
-                      width: '100%',
-                      height: 40,
-                      border: 'none',
-                      background: 'transparent',
-                      display: 'flex',
-                      alignItems: 'center',
-                      padding: 0,
-                      marginBottom: 2,
-                      boxShadow: 'none',
-                    }}
-                  >
-                    {/* Left Pinned Channel Column */}
-                    <div
-                      style={{
-                        width: CHANNEL_COL,
-                        minWidth: CHANNEL_COL,
-                        height: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '0 10px 0 8px',
-                        borderRadius: 6,
-                        background: isPlaying ? 'rgba(164, 143, 216, 0.14)' : 'transparent',
-                      }}
-                    >
-                      {prefs.showNumbers && (
-                        <span style={{ width: 34, fontSize: 12, color: 'var(--text3)', textAlign: 'left', flexShrink: 0 }}>
-                          {ch.number}
-                        </span>
-                      )}
-                      <ChannelLogo name={ch.name} logo={ch.logo} size={24} radius={5} />
-                      {prefs.showNames &&
-                        (isFocused || !prefs.twoLineNames ? (
-                          // The highlighted channel shows its full name: it scrolls when it does not fit.
-                          <MarqueeText
-                            text={ch.name}
-                            active={isFocused}
-                            style={{
-                              flex: 1,
-                              fontSize: 13,
-                              fontWeight: isPlaying ? 700 : 500,
-                              color: isPlaying ? 'var(--accent-text)' : 'var(--text)',
-                              lineHeight: 1.2,
-                              textAlign: 'left',
-                            }}
-                          />
-                        ) : (
-                          <span
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              fontSize: 13,
-                              fontWeight: isPlaying ? 700 : 500,
-                              color: isPlaying ? 'var(--accent-text)' : 'var(--text)',
-                              lineHeight: 1.2,
-                              display: '-webkit-box',
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: 'vertical',
-                              overflow: 'hidden',
-                              textAlign: 'left',
-                            }}
-                          >
-                            {ch.name}
-                          </span>
-                        ))}
-                      {ch.catchupDays && <History size={12} aria-label="Catch-up" style={{ color: 'var(--text3)', flexShrink: 0 }} />}
-                      {isPlaying && (
-                        <span style={{ fontSize: 10, color: 'var(--accent-text)', flexShrink: 0 }}>▶</span>
-                      )}
-                    </div>
-
-                    {/* Right Programme Strip */}
-                    <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', gap: 2, padding: '2px 0' }}>
-                      {rowCells.map((cell, cIdx) => {
-                        const widthPct = ((cell.stopMs - cell.startMs) / winTotal) * 100;
-                        const activeCell = isFocused && cIdx === clampedCellIdx;
-                        const onAir = cell.startMs <= nowMs && cell.stopMs > nowMs;
-                        const past = cell.stopMs <= nowMs;
-                        const bg = activeCell
-                          ? 'var(--primary)'
-                          : isPlaying && prefs.highlightChannel
-                            ? 'rgba(255, 255, 255, 0.13)'
-                            : onAir && prefs.highlightNow && !prefs.progressOnly
-                              ? 'rgba(255, 255, 255, 0.08)'
-                              : past && prefs.dimPast
-                                ? 'rgba(255, 255, 255, 0.025)'
-                                : cell.programme
-                                  ? 'rgba(255, 255, 255, 0.045)'
-                                  : 'rgba(26, 25, 30, 0.65)';
-                        const progFrac =
-                          onAir && prefs.highlightNow && prefs.progressOnly && !activeCell
-                            ? Math.max(0, Math.min(1, (nowMs - cell.startMs) / Math.max(1, cell.stopMs - cell.startMs)))
-                            : 0;
-                        return (
-                          <div
-                            key={`${cell.startMs}-${cIdx}`}
-                            style={{
-                              position: 'relative',
-                              overflow: 'hidden',
-                              width: `${widthPct}%`,
-                              height: '100%',
-                              borderRadius: 4,
-                              padding: '0 10px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              background: bg,
-                              color: activeCell
-                                ? 'var(--on-primary)'
-                                : !cell.programme
-                                  ? 'var(--text3)'
-                                  : past && prefs.dimPast
-                                    ? 'rgba(255,255,255,0.42)'
-                                    : 'rgba(255,255,255,0.92)',
-                              fontSize: 12,
-                              fontWeight: activeCell ? 700 : 500,
-                              lineHeight: 1.2,
-                              border: activeCell ? '1.5px solid var(--focus)' : '1px solid rgba(255,255,255,0.04)',
-                            }}
-                          >
-                            {progFrac > 0 && (
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  top: 0,
-                                  bottom: 0,
-                                  left: 0,
-                                  width: `${Math.round(progFrac * 100)}%`,
-                                  background: 'rgba(255, 255, 255, 0.08)',
-                                  pointerEvents: 'none',
-                                }}
-                              />
-                            )}
-                            <span
-                              style={{
-                                position: 'relative',
-                                zIndex: 1,
-                                display: '-webkit-box',
-                                WebkitLineClamp: prefs.twoLineTitles ? 2 : 1,
-                                WebkitBoxOrient: 'vertical',
-                                overflow: 'hidden',
-                              }}
-                            >
-                              {cell.title}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            </DrawnList>
           </div>
         )}
       </div>
@@ -896,7 +843,7 @@ export function TvGuideScreen({
           ]}
           onDismiss={() => {
             setMenuChannel(null);
-            window.setTimeout(() => rowRefs.current.get(focusedRowIndexRef.current)?.focus(), 40);
+            focusRows();
           }}
         />
       )}
@@ -908,12 +855,12 @@ export function TvGuideScreen({
           hint="Leave empty for the original name"
           onCancel={() => {
             setRenameTarget(null);
-            window.setTimeout(() => rowRefs.current.get(focusedRowIndexRef.current)?.focus(), 40);
+            focusRows();
           }}
           onSave={(val) => {
             onRenameChannel?.(renameTarget, val);
             setRenameTarget(null);
-            window.setTimeout(() => rowRefs.current.get(focusedRowIndexRef.current)?.focus(), 40);
+            focusRows();
           }}
         />
       )}

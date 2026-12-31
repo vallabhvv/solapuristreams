@@ -4,12 +4,20 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import solapuri.streams.core.database.CategoryPrefEntity
 import solapuri.streams.core.database.EpisodeEntity
@@ -27,11 +35,23 @@ import solapuri.streams.core.model.Series
 import solapuri.streams.core.model.SeriesDetails
 import solapuri.streams.core.model.WatchProgress
 
+private val SEARCHED = listOf(ContentKind.LIVE, ContentKind.MOVIE, ContentKind.SERIES)
+
 /** A group in Manage groups. [position] is its place in the manual order. */
 data class ManagedGroup(val category: Category, val hidden: Boolean, val position: Int)
 
-data class SearchResults(val channels: List<Channel>, val movies: List<Movie>, val series: List<Series>) {
-    val isEmpty: Boolean get() = channels.isEmpty() && movies.isEmpty() && series.isEmpty()
+data class SearchResults(
+    val channels: List<Channel>,
+    val movies: List<Movie>,
+    val series: List<Series>,
+) {
+    val size: Int get() = channels.size + movies.size + series.size
+    val isEmpty: Boolean get() = size == 0
+
+    /** These results, then those of [more] not among them. */
+    operator fun plus(more: SearchResults) = SearchResults(
+        (channels + more.channels).distinctBy { it.id }, (movies + more.movies).distinctBy { it.id }, (series + more.series).distinctBy { it.id },
+    )
 }
 
 /**
@@ -236,10 +256,9 @@ class CatalogRepository(
         return Triple(db.channels().count(playlistId), maxOf(movies, portal?.get(0) ?: 0), maxOf(shows, portal?.get(1) ?: 0))
     }
 
-    suspend fun search(playlistId: Long, query: String, includeLocked: Boolean, limit: Int = 40): SearchResults {
-        searchPortal(playlistId, query)
-        return searchLocal(playlistId, query, includeLocked, limit)
-    }
+    /** Channels with [query] in their name (picking a channel for multi-screen). */
+    suspend fun searchChannels(playlistId: Long, query: String, includeLocked: Boolean, limit: Int): List<Channel> =
+        db.channels().search(playlistId, query.trim().lowercase(), limit, includeLocked).map { it.toModel().renamed() }
 
     /** Stalker portals: logs in ahead so the first channel, catch-up or search answers sooner. */
     fun warmUpPortal(playlistId: Long) = stalkerVod?.warmUp(playlistId)
@@ -253,14 +272,66 @@ class CatalogRepository(
         kotlinx.coroutines.withTimeoutOrNull(10_000) { runCatching { stalkerVod?.search(playlistId, query) } }
     }
 
-    /** What the app already has that matches [query] (answers at once). */
-    suspend fun searchLocal(playlistId: Long, query: String, includeLocked: Boolean, limit: Int = 40): SearchResults {
-        val q = query.trim().replace("%", "").replace("_", "\\_")
-        if (q.length < 2) return SearchResults(emptyList(), emptyList(), emptyList())
-        return SearchResults(
-            channels = db.channels().search(playlistId, q, limit, includeLocked).map { it.toModel().renamed() },
-            movies = db.movies().search(playlistId, q, limit, includeLocked).map { it.toModel() },
-            series = db.series().search(playlistId, q, limit, includeLocked).map { it.toModel() },
+    // Search goes through the titles in memory (TitleIndex), read once when the Search page opens.
+    private val titleLists = HashMap<String, Deferred<TitleIndex>>()
+    private val titleReader = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
+
+    /** The Search page opened: reads the titles of [playlistIds] (in this order) while the user types. */
+    fun openSearch(playlistIds: List<Long>, includeLocked: Boolean) {
+        titleReader.launch { runCatching { playlistIds.forEach { id -> SEARCHED.forEach { titles(id, it, includeLocked) } } } }
+    }
+
+    /** The Search page closed: frees the titles. */
+    fun closeSearch() = synchronized(titleLists) {
+        titleLists.values.forEach { it.cancel() }
+        titleLists.clear()
+    }
+
+    private suspend fun titles(playlistId: Long, kind: ContentKind, includeLocked: Boolean): TitleIndex {
+        val count = when (kind) { ContentKind.LIVE -> db.channels().count(playlistId); ContentKind.MOVIE -> db.movies().count(playlistId); else -> db.series().count(playlistId) }
+        // Read again when the playlist was updated, or a portal's titles are still coming in.
+        val list = "$playlistId|$kind|"
+        val key = "$list$includeLocked|$count|${playlists.get(playlistId)?.lastSyncedAt}"
+        return synchronized(titleLists) {
+            titleLists[key] ?: titleReader.async { readTitles(playlistId, kind, includeLocked, count) }.also {
+                titleLists.keys.removeAll { old -> old.startsWith(list) }
+                titleLists[key] = it
+            }
+        }.await()
+    }
+
+    private fun readTitles(playlistId: Long, kind: ContentKind, includeLocked: Boolean, count: Int): TitleIndex {
+        val table = when (kind) { ContentKind.LIVE -> "channel"; ContentKind.MOVIE -> "movie"; else -> "series" }
+        // The same rule as the other lists (Daos.kt): no hidden groups, and no locked ones without the PIN.
+        fun outside(groups: String) = "(categoryId IS NULL OR categoryId NOT IN (SELECT categoryId FROM $groups AND playlistId = $playlistId AND kind = '${kind.name}'))"
+        val visible = outside("category_pref WHERE hidden = 1") + if (includeLocked) "" else " AND " + outside("locked_category WHERE 1")
+        val titles = TitleIndex.Builder(count)
+        val name = android.database.CharArrayBuffer(256)
+        db.query("SELECT rowid, name FROM $table WHERE playlistId = ? AND $visible ORDER BY sortOrder", arrayOf<Any?>(playlistId)).use { rows ->
+            while (rows.moveToNext()) {
+                rows.copyStringToBuffer(1, name)
+                titles.add(rows.getLong(0), name.data, name.sizeCopied)
+            }
+        }
+        return titles.build()
+    }
+
+    /** What the app already has with [query] in its name. */
+    suspend fun searchLocal(playlistId: Long, query: String, includeLocked: Boolean, limit: Int = 40): SearchResults =
+        found(playlistId, includeLocked) { it.containing(query, limit) }
+
+    /** Titles that look like [query] although it is misspelt (used when hardly anything has it as typed). */
+    suspend fun searchClose(playlistId: Long, query: String, includeLocked: Boolean, limit: Int = 40): SearchResults =
+        found(playlistId, includeLocked) { it.close(query, limit) }
+
+    private suspend fun found(playlistId: Long, includeLocked: Boolean, look: (TitleIndex) -> List<Long>): SearchResults = coroutineScope {
+        val (channels, movies, series) = SEARCHED.map { kind -> async(Dispatchers.Default) { look(titles(playlistId, kind, includeLocked)) } }.map { it.await() }
+        // In the order found.
+        fun <T, R> List<Long>.placed(items: List<T>, at: (T) -> Long, item: (T) -> R): List<R> = items.associateBy(at).let { byRow -> mapNotNull { row -> byRow[row]?.let(item) } }
+        SearchResults(
+            channels = channels.placed(db.channels().at(channels), { it.at }) { it.item.toModel().renamed() },
+            movies = movies.placed(db.movies().at(movies), { it.at }) { it.item.toModel() },
+            series = series.placed(db.series().at(series), { it.at }) { it.item.toModel() },
         )
     }
 
@@ -270,6 +341,10 @@ class CatalogRepository(
     suspend fun channelByNumber(playlistId: Long, number: Int, includeLocked: Boolean): Channel? =
         db.channels().byNumber(playlistId, number, includeLocked)?.toModel()?.renamed()
 
+    /** The movie as the playlist has it, at once; [movieDetails] adds the plot, cast and backdrop from the server. */
+    suspend fun movieNow(playlistId: Long, movieId: String): MovieDetails? =
+        db.movies().get(playlistId, movieId)?.toModel()?.let { MovieDetails(it, null, null, null, null, null, null, null) }
+
     /** Movie with extra details from the server (Xtream). M3U movies only have what the playlist provided. */
     suspend fun movieDetails(playlistId: Long, movieId: String): MovieDetails? {
         val movie = db.movies().get(playlistId, movieId)?.toModel() ?: return null
@@ -278,6 +353,7 @@ class CatalogRepository(
             return MovieDetails(movie, null, null, null, null, null, null, null)
         }
         val info = runCatching { xtream.vodInfo(source.credentials, movieId) }.getOrNull()
+        currentCoroutineContext().ensureActive() // no longer wanted is not the same as "no details": nothing to show or remember
         return MovieDetails(
             movie = movie.copy(
                 rating = movie.rating ?: info?.rating,

@@ -302,7 +302,7 @@
     "exitFullscreen": "Volledig scherm afsluiten",
     "reminderMinutesBefore": "Herinnering: {{minutes}} min vóór",
     "autoSwitchSecondsBefore": "Auto-schakelen {{seconds}}s vóór",
-    "searchPlaceholder": "Kanalen en EPG zoeken",
+    "searchPlaceholder": "Alles doorzoeken",
     "rec": "OPNAME",
     "live": "LIVE",
     "running": "Wordt afgespeeld",
@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} resultaten",
     "resultsCount_two": "{{count}} resultaten",
     "resultsCount_zero": "{{count}} resultaten",
-    "syncPerformanceNote": "Tijdens de synchronisatie kunnen de prestaties trager zijn."
+    "syncPerformanceNote": "Tijdens de synchronisatie kunnen de prestaties trager zijn.",
+    "oneStreamNotPlaylist": "Deze link is één stream, geen afspeellijst. Open hem onder Losse stream.",
+    "noChannelsInAnswer": "De afspeellijst kwam leeg terug. Je zenders zijn behouden.",
+    "downloadEmpty": "De server stuurde niets om op te slaan.",
+    "downloadIsPage": "De server stuurde een webpagina in plaats van de video.",
+    "downloadContinues": "Verbinding verbroken. Gaat vanzelf verder…"
   },
   "nav": {
     "epgButtons": {
@@ -417,11 +422,13 @@
     "items": {
       "calendar": "Kalender",
       "cast": "Cast",
+      "catchup": "Inhaal",
       "downloads": "Downloads",
       "movies": "Films",
       "series": "Series",
       "liveTv": "Live TV",
-      "settings": "Instellingen"
+      "settings": "Instellingen",
+      "stream": "Losse stream"
     }
   },
   "settings": {
@@ -2617,7 +2624,8 @@
     "stalkerServerSearchTab": "Stalker Zoeken op server",
     "stalkerServerSearchLoadAllResults": "Alle resultaten laden",
     "stalkerServerSearchAllSources": "Alle Stalker-bronnen",
-    "stalkerServerSearchProgressSources": "Servers doorzoeken ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Servers doorzoeken ({{current}}/{{total}})...",
+    "continueWatching": "Verder kijken"
   },
   "dvr": {
     "resetTitle": "Herstellen",
@@ -3195,7 +3203,30 @@
       "fetching": "Providerinformatie ophalen...",
       "dismissHintEsc": "Sluit automatisch over {{seconds}}s · Druk op Esc om te sluiten",
       "dismissHint": "Sluit automatisch over {{seconds}}s · Druk op Esc of {{key}} om te sluiten"
-    }
+    },
+    "protectedStream": "Deze stream is beveiligd en kan hier niet worden afgespeeld.",
+    "smoothStream": "Dit type stream (SmoothStreaming) kan hier niet worden afgespeeld.",
+    "noInternet": "Geen internetverbinding",
+    "noInternetAdvice": "Het afspelen begint vanzelf opnieuw zodra internet terug is.",
+    "serverBusy": "De server is bezet",
+    "serverBusyAdvice": "Te veel kijkers of een storing bij de aanbieder. Probeer het zo nog eens.",
+    "notPlayable": "Deze stream kan niet worden afgespeeld",
+    "notPlayableAdvice": "Misschien is hij niet in de lucht of heeft hij een formaat dat de app niet kan openen.",
+    "capSound": "Geluid",
+    "capSubtitles": "Ondertitels",
+    "capFullScreen": "Volledig scherm",
+    "capGuide": "Gids",
+    "capInfo": "Info",
+    "capConnection": "Verbinding",
+    "capPicture": "Beeld",
+    "capSmallWindow": "Klein venster",
+    "capSpeed": "Snelheid",
+    "chooseChannel": "Kies een zender",
+    "layout3x2": "6 vensters",
+    "layout3x2Desc": "3 naast elkaar, 2 onder elkaar",
+    "layout3x3": "9 vensters",
+    "layout3x3Desc": "3 naast elkaar, 3 onder elkaar",
+    "connectionLimit": "Toegestane verbindingen van deze afspeellijst: {{count}}. Meer vensters gaan misschien niet open."
   },
   "cast": {
     "disabledTitle": "Google Cast (uitgeschakeld)",
@@ -3904,5 +3935,48 @@
     "uaRowSource": "User-agent van bron",
     "uaRowNone": "Geen user-agent",
     "uaRowBrowser": "Browser-user-agent"
+  },
+  "masterSearch": {
+    "seeAll": "Alles bekijken",
+    "liveChannels": "Live zenders",
+    "onGuide": "In de tv-gids",
+    "searching": "Zoeken…"
+  },
+  "catchup": {
+    "search": "Programma's en zenders zoeken",
+    "allPlaylists": "Alle afspeellijsten",
+    "pickChannel": "Kies een zender om eerdere programma's te zien",
+    "noChannels": "Geen van je afspeellijsten biedt terugkijken"
+  },
+  "singleStream": {
+    "url": "Adres van de stream",
+    "hint": "Speelt links met HLS, DASH, TS, MP4, RTMP en RTSP af. De stream wordt niet als afspeellijst bewaard.",
+    "keys": "ClearKey-sleutels (kid:key)",
+    "ownAgent": "Eigen User-Agent",
+    "history": "Geschiedenis",
+    "saveHistory": "Geschiedenis bewaren",
+    "sortNewest": "Nieuwste eerst",
+    "sortOldest": "Oudste eerst",
+    "sortName": "Op naam",
+    "deleteAll": "Alles verwijderen",
+    "deleteAllAsk": "De hele geschiedenis verwijderen?",
+    "noHistory": "Nog niets afgespeeld.",
+    "errEmpty": "Voer een adres in.",
+    "errAddress": "Het adres moet beginnen met http://, https://, rtmp:// of rtsp://",
+    "errAgent": "Voer een User-Agent in.",
+    "errKeys": "Sleutels zien er zo uit: kid:key, elk 32 tekens."
+  },
+  "playlistCard": {
+    "validUntil": "Geldig tot",
+    "never": "Geen einddatum",
+    "expired": "Verlopen",
+    "daysLeft": "Dagen over: {{count}}",
+    "connections": "Verbindingen",
+    "activeOfMax": "{{active}} van {{max}} in gebruik",
+    "atMost": "Maximaal {{max}}",
+    "allInUse": "Allemaal in gebruik",
+    "channels": "Zenders",
+    "updated": "Laatste update",
+    "choose": "Kies een zender om te kijken."
   }
 }

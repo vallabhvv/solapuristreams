@@ -5,11 +5,14 @@ import type { StoredChannel, StoredMovie, StoredSeries } from '../db';
 import { useEnabledSources, useSourceNameMap } from '../hooks/useChannels';
 import { useSearchHistory } from '../hooks/useSearchHistory';
 import {
+  clearTitles,
+  loadTitles,
   searchCatchup,
   searchChannels,
   searchGuide,
   searchMovies,
   searchSeries,
+  searchTitles,
   type ProgramHit,
 } from '../services/mediaSearch';
 import { useDownloadStore } from '../stores/downloadStore';
@@ -81,6 +84,21 @@ export function MasterSearch({
   // The advanced search fills the box, leaving search mode in Live TV empties it.
   useEffect(() => setText(guideQuery), [guideQuery]);
 
+  // Titles are in memory while the search is open. They stay a minute longer: Back from a result opens it again.
+  const titlesRef = useRef<Promise<boolean>>(Promise.resolve(false));
+  useEffect(() => {
+    if (sourceKey === null) return;
+    if (open) {
+      titlesRef.current = loadTitles(JSON.parse(sourceKey)).then(() => true, (err) => {
+        console.error('[MasterSearch] Titles could not be read, asking the database instead:', err);
+        return false;
+      });
+      return;
+    }
+    const timer = setTimeout(() => void clearTitles().catch(() => {}), 60_000);
+    return () => clearTimeout(timer);
+  }, [open, sourceKey]);
+
   // Quick lists first; the TV guide has millions of rows and follows.
   const loadedRef = useRef('');
   useEffect(() => {
@@ -88,18 +106,28 @@ export function MasterSearch({
     const key = `${query}\n${sourceKey}`;
     if (loadedRef.current === key) return;
     loadedRef.current = '';
-    setResults({});
     setBusy(true);
     let stale = false;
+    const sources: string[] = JSON.parse(sourceKey);
+    // Channels, movies and series answer while typing; the rows of the last letters stay until the new ones are there.
+    const titles = (async () => {
+      if (!(await titlesRef.current) || stale) return false;
+      const [channels, movies, series] = await Promise.all([
+        searchTitles<StoredChannel>('channels', query, PER_SECTION),
+        searchTitles<StoredMovie>('movies', query, PER_SECTION),
+        searchTitles<StoredSeries>('series', query, PER_SECTION),
+      ]);
+      if (!channels || !movies || !series) return false;
+      if (!stale) setResults({ channels, movies, series });
+      return true;
+    })().catch(() => false);
     const timer = setTimeout(async () => {
-      const sources: string[] = JSON.parse(sourceKey);
-      const steps: [keyof Results, typeof searchChannels | typeof searchMovies | typeof searchSeries | typeof searchGuide][] = [
-        ['channels', searchChannels],
-        ['movies', searchMovies],
-        ['series', searchSeries],
-        ['guide', searchGuide],
-        ['catchup', searchCatchup],
-      ];
+      const found = await titles;
+      if (stale) return;
+      if (!found) setResults({});
+      type Step = [keyof Results, typeof searchChannels | typeof searchMovies | typeof searchSeries | typeof searchGuide];
+      const fromDatabase: Step[] = [['channels', searchChannels], ['movies', searchMovies], ['series', searchSeries]];
+      const steps: Step[] = [...(found ? [] : fromDatabase), ['guide', searchGuide], ['catchup', searchCatchup]];
       for (const [section, find] of steps) {
         try {
           const rows = await find(query, sources, PER_SECTION);

@@ -4,24 +4,32 @@ import os from 'node:os';
 import path from 'node:path';
 import { sleep } from './browser.mjs';
 import { MEDIA } from './mock-provider.mjs';
+import { mobilenew, pcnew, tvnew } from './new.mjs';
+import { tvpointer } from './pointer.mjs';
 
 /** Movie 2 has three sound tracks, see mock-provider.mjs. */
 const TRACKS = [['Tamil', 1320], ['Hindi', 880], ['English', 440]];
 const near = (heard, hz) => Math.abs(heard - hz) < 15;
 
+/** Fills in the Add playlist page of the TV layout, with the remote. */
+export async function addOnTv(b, provider) {
+  await b.until('the form', `document.querySelector('[data-modal-scope="add-playlist"]')`);
+  // Any key ends the start animation.
+  await b.key('ArrowDown');
+  await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
+  // Box by box with the arrows, as with a remote that sends them.
+  await b.js(`document.querySelector('[data-modal-scope="add-playlist"] button[aria-pressed="true"]').focus()`);
+  for (const [key, text] of [['ArrowDown', provider.url], ['ArrowDown', 'demo'], ['ArrowRight', 'demo'], ['ArrowDown', 'Test TV']]) {
+    await b.key(key);
+    await b.type(text);
+  }
+  // From the last box to the button, and OK on it.
+  await b.key('Enter', { times: 2, gap: 300 });
+}
+
 async function tv({ b, provider, step, assert }) {
   await step('adds an Xtream playlist with the remote', async () => {
-    await b.until('the form', `document.querySelector('[data-modal-scope="add-playlist"]')`);
-    // Any key ends the start animation.
-    await b.key('ArrowDown');
-    await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
-    await b.shot('tv-1-add');
-    const inputs = `document.querySelectorAll('[data-modal-scope="add-playlist"] input')`;
-    for (const [i, text] of [[0, 'Test TV'], [1, provider.url], [2, 'demo'], [3, 'demo']]) {
-      await b.js(`${inputs}[${i}].focus()`);
-      await b.send('Input.insertText', { text });
-    }
-    await b.key('Enter');
+    await addOnTv(b, provider);
     await b.until('the form closes', `!document.querySelector('[data-modal-scope="add-playlist"]')`);
   });
   await step('plays live TV in the guide preview', async () => {
@@ -73,7 +81,8 @@ async function tv({ b, provider, step, assert }) {
     await b.playing();
   });
   await step('a film with several sound tracks: each can be picked', async () => {
-    for (let i = 0; i < 5 && !(await b.js(`Boolean(${b.find('Test Movie 2 (2001)')})`)); i++) await b.key('Escape', { gap: 700 });
+    for (let i = 0; i < 5 && !(await b.js(`Boolean(${b.find('Comedy')})`)); i++) await b.key('Escape', { gap: 700 });
+    await b.click('Comedy');
     await b.click('Test Movie 2 (2001)');
     await b.until('details', `/Play|Resume/.test(document.body.innerText)`);
     await b.click('Play');
@@ -92,13 +101,13 @@ async function tv({ b, provider, step, assert }) {
       await b.playing();
       const heard = await b.tone();
       assert.ok(near(heard, hz), `${name}: heard ${heard} Hz`);
-      // The list closes by itself; this closes the controls.
-      await b.key('Escape', { gap: 400 });
+      // The list stays open after a choice: once closes the list, once the controls.
+      await b.key('Escape', { times: 2, gap: 400 });
     }
   });
 }
 
-async function addOnPc(b, provider) {
+export async function addOnPc(b, provider) {
   await b.until('the app', `window.storage && document.querySelector('[title="Settings"]')`);
   await b.click('[title="Settings"]');
   await b.click('+ Add Playlist');
@@ -311,7 +320,7 @@ export async function restart(b) {
   await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
 }
 
-async function addOnPhone(b, provider, name) {
+export async function addOnPhone(b, provider, name) {
   await b.until('the form', `document.querySelector('.m-add')`);
   await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
   const field = async (n, text) => {
@@ -465,10 +474,10 @@ async function mobile({ b, provider, step, assert }) {
     for (const [name, hz] of TRACKS) {
       await b.until('the sound button', `document.querySelector('[aria-label="Audio"]')`);
       await b.js(`document.querySelector('[aria-label="Audio"]').click()`);
-      await b.until(name, `[...document.querySelectorAll('.m-sheet button')].some((x) => x.innerText.startsWith('${name}'))`);
+      await b.until(name, `[...document.querySelectorAll('.m-card button')].some((x) => x.innerText.startsWith('${name}'))`);
       await sleep(400);
       if (name === 'Hindi') await b.shot('mobile-13-tracks');
-      await b.click(name, { inside: '.m-sheet' });
+      await b.click(name, { inside: '.m-card' });
       await sleep(1200);
       await b.playing();
       const heard = await b.tone();
@@ -576,14 +585,7 @@ async function mobileblocked({ b, provider, step, assert }) {
 
 async function tvblocked({ b, provider, step }) {
   await step('says that the provider blocks websites', async () => {
-    await b.until('the form', `document.querySelector('[data-modal-scope="add-playlist"]')`);
-    await b.key('ArrowDown');
-    await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
-    for (const [i, text] of [[0, 'Test TV'], [1, provider.url], [2, 'demo'], [3, 'demo']]) {
-      await b.js(`document.querySelectorAll('[data-modal-scope="add-playlist"] input')[${i}].focus()`);
-      await b.send('Input.insertText', { text });
-    }
-    await b.key('Enter');
+    await addOnTv(b, provider);
     await b.until('the reason', `document.querySelector('[data-modal-scope="add-playlist"]').innerText.includes('does not allow websites')`);
     await b.shot('tvblocked-1');
   });
@@ -726,14 +728,7 @@ async function mobilemoved({ b, provider, step, assert }) {
 
 async function tvmoved({ b, provider, step }) {
   await step('live TV plays in the browser\'s own player', async () => {
-    await b.until('the form', `document.querySelector('[data-modal-scope="add-playlist"]')`);
-    await b.key('ArrowDown');
-    await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
-    for (const [i, text] of [[0, 'Test TV'], [1, provider.url], [2, 'demo'], [3, 'demo']]) {
-      await b.js(`document.querySelectorAll('[data-modal-scope="add-playlist"] input')[${i}].focus()`);
-      await b.send('Input.insertText', { text });
-    }
-    await b.key('Enter');
+    await addOnTv(b, provider);
     await b.until('the form closes', `!document.querySelector('[data-modal-scope="add-playlist"]')`);
     await b.playing();
     await b.sounding();
@@ -814,7 +809,7 @@ async function pchttps({ b, provider, step, assert }) {
 }
 
 /** Presses Download and compares the saved file with the provider's. */
-async function saves(b, provider, assert, press) {
+async function saves(b, provider, assert, press, name = 'Test Movie 1 (2000).mp4') {
   const folder = mkdtempSync(path.join(process.env.TEMP || os.tmpdir(), 'solapuri-web-save-'));
   await b.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: folder });
   const where = async () => [await b.js('location.href'), (await b.send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page').length];
@@ -822,12 +817,12 @@ async function saves(b, provider, assert, press) {
   await press();
   await b.until('it says so', `document.body.innerText.includes('Downloading. Keep')`);
   let files = [];
-  for (let i = 0; i < 150 && !(files.length === 1 && !/\.(crdownload|tmp)$/.test(files[0])); i++) {
+  for (let i = 0; i < 150 * (Number(process.env.SLOW) || 1) && !(files.length === 1 && !/\.(crdownload|tmp)$/.test(files[0])); i++) {
     await sleep(100);
     files = readdirSync(folder);
   }
   const wanted = readFileSync(path.join(MEDIA, 'movie.mp4'));
-  assert.deepEqual(files, ['Test Movie 1 (2000).mp4']);
+  assert.deepEqual(files, [name]);
   assert.ok(readFileSync(path.join(folder, files[0])).equals(wanted), 'the saved film is not the same');
   assert.deepEqual(await where(), before, 'the page went somewhere else, or a new tab opened');
   rmSync(folder, { recursive: true });
@@ -873,6 +868,15 @@ async function mobilehttps({ b, provider, step, assert }) {
     await b.click('.m-poster');
     await saves(b, provider, assert, () => b.click('Download', { inside: '.m-details' }));
   });
+  await step('a download whose connection breaks twice goes on and is complete', async () => {
+    await restart(b);
+    await b.click('Movies', { inside: '.m-nav' });
+    await b.click('All', { inside: '.m-layer:not([inert]) .m-groups' });
+    await b.click('Test Movie 5 (2004)');
+    provider.state.cuts = 2;
+    await saves(b, provider, assert, () => b.click('Download', { inside: '.m-details' }), 'Test Movie 5 (2004).mp4');
+    assert.equal(provider.state.cuts, 0, 'the connection did not break');
+  });
 }
 
 /** What the Android app can do and a browser can too. */
@@ -880,7 +884,7 @@ async function mobilemore({ b, provider, step, assert }) {
   const folder = mkdtempSync(path.join(process.env.TEMP || os.tmpdir(), 'solapuri-web-save-'));
   await b.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: folder });
   const saved = async (ending) => {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 100 * (Number(process.env.SLOW) || 1); i++) {
       const file = readdirSync(folder).find((f) => f.endsWith(ending));
       if (file) return path.join(folder, file);
       await sleep(100);
@@ -909,7 +913,8 @@ async function mobilemore({ b, provider, step, assert }) {
       await b.click('.m-sheet .m-channel');
       await sleep(600);
     }
-    const videos = `[...document.querySelectorAll('.m-window video')]`;
+    // From top to bottom: the first window is the player itself, which only lies there.
+    const videos = `[...document.querySelectorAll('video')].filter((v) => v.videoWidth).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)`;
     await b.until('both play', `(async () => { const v = ${videos}; const a = v.map((x) => x.currentTime); await new Promise((r) => setTimeout(r, 500)); return v.length === 2 && v.every((x, i) => x.videoWidth && x.currentTime > a[i]); })()`, 25_000);
     // The first channel has the sound (it was put in the lower window).
     assert.deepEqual(await b.js(`${videos}.map((v) => v.muted)`), [true, false]);
@@ -965,9 +970,8 @@ async function mobilemore({ b, provider, step, assert }) {
     assert.ok(Number(await b.js(`document.querySelector('.m-dimmer')?.style.opacity`)) > 0.2, 'not darker');
     await b.shot('more-5-player');
     await press('Display mode');
-    await sheet('16:9');
-    await press('Display mode');
-    await sheet('Apply to all channels');
+    await b.click('16:9', { inside: '.m-card' });
+    await b.click('Apply to all channels', { inside: '.m-card' });
     assert.equal(await b.js(`JSON.parse(localStorage.getItem('solapuri.settings.v1')).displayMode`), 'r169');
     await press('Multi-screen');
     await b.until('Multi-screen', `document.querySelector('.m-layer:not([inert]) .m-multi')`);
@@ -1115,7 +1119,7 @@ async function saving(b) {
   return {
     folder,
     async saved(ending) {
-      for (let i = 0; i < 150; i++) {
+      for (let i = 0; i < 150 * (Number(process.env.SLOW) || 1); i++) {
         const file = readdirSync(folder).find((f) => f.endsWith(ending));
         if (file) return path.join(folder, file);
         await sleep(100);
@@ -1137,15 +1141,7 @@ async function tvmore({ b, provider, step, assert }) {
   };
   const focused = () => b.js(`document.activeElement?.innerText || document.activeElement?.getAttribute('aria-label')`);
   await step('adds a playlist', async () => {
-    await b.until('the form', `document.querySelector('[data-modal-scope="add-playlist"]')`);
-    await b.key('ArrowDown');
-    await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
-    const inputs = `document.querySelectorAll('[data-modal-scope="add-playlist"] input')`;
-    for (const [i, text] of [[0, 'Test TV'], [1, provider.url], [2, 'demo'], [3, 'demo']]) {
-      await b.js(`${inputs}[${i}].focus()`);
-      await b.send('Input.insertText', { text });
-    }
-    await b.key('Enter');
+    await addOnTv(b, provider);
     await b.playing();
     await b.until('programmes', `document.body.innerText.includes('Show 1-')`);
   });
@@ -1203,7 +1199,10 @@ async function tvmore({ b, provider, step, assert }) {
     await b.until('its menu', `/Change channel[^]*Remove from this window/.test(${menu})`);
     await b.key('Escape', { gap: 400 });
     await b.key('Escape', { gap: 700 });
-    await b.until('the guide', `document.body.innerText.includes('Show 1-') && !document.querySelector('.tv-window')`);
+    // It was opened from the player: Back is the channel in full screen again, and then the guide.
+    await b.until('the channel', `!document.querySelector('.tv-window') && [...document.querySelectorAll('video')].some((v) => v.videoWidth && v.getBoundingClientRect().width > innerWidth * 0.95)`);
+    for (let i = 0; i < 4 && (await b.js(`[...document.querySelectorAll('video')].some((v) => v.getBoundingClientRect().width > innerWidth * 0.95)`)); i++) await b.key('Escape', { gap: 500 });
+    await b.until('the guide', `document.body.innerText.includes('Show 1-')`);
   });
   await step('a film is downloaded and listed under Recordings', async () => {
     await section('movies');
@@ -1240,7 +1239,7 @@ async function tvmore({ b, provider, step, assert }) {
     // Starts full screen on the last channel; Back goes to the guide.
     await b.key('Escape', { times: 2, gap: 700 });
     const groups = async () => {
-      for (let i = 0; i < 3 && !/All channels/.test(await b.js('document.body.innerText')); i++) await b.key('ArrowLeft', { gap: 500 });
+      for (let i = 0; i < 3 && !(await b.js(`Boolean(document.querySelector('[data-group]'))`)); i++) await b.key('ArrowLeft', { gap: 500 });
       return b.js('document.body.innerText');
     };
     const locked = await groups();
@@ -1287,7 +1286,7 @@ async function mobilereal({ b, provider, step, assert }) {
     await b.click(name);
     await b.click('.m-details .m-primary');
   };
-  const sheet = `document.querySelector('.m-sheet')?.innerText`;
+  const sheet = `document.querySelector('.m-card')?.innerText`;
   await step('a film that is slow to read: starts, says that it looks, then offers every language', async () => {
     const t = Date.now();
     await film('Test Movie 2 (2001)');
@@ -1298,7 +1297,7 @@ async function mobilereal({ b, provider, step, assert }) {
     await b.shot('real-2-looking');
     await b.until('the languages, in the open list', `/English[^]*Hindi[^]*Tamil/.test(${sheet})`, 30_000);
     await b.shot('real-3-languages');
-    await b.click('Hindi', { inside: '.m-sheet' });
+    await b.click('Hindi', { inside: '.m-card' });
     await sleep(11_000);
     await b.playing(30_000);
     const heard = await b.tone();
@@ -1328,15 +1327,7 @@ async function mobilereal({ b, provider, step, assert }) {
 async function tvreal({ b, provider, step, assert }) {
   likeReal(provider);
   await step('adding a playlist tells how far it is', async () => {
-    await b.until('the form', `document.querySelector('[data-modal-scope="add-playlist"]')`);
-    await b.key('ArrowDown');
-    await b.until('the start animation ends', `!document.querySelector('.brand-intro')`);
-    const inputs = `document.querySelectorAll('[data-modal-scope="add-playlist"] input')`;
-    for (const [i, text] of [[0, 'Real'], [1, provider.url], [2, 'demo'], [3, 'demo']]) {
-      await b.js(`${inputs}[${i}].focus()`);
-      await b.send('Input.insertText', { text });
-    }
-    await b.key('Enter');
+    await addOnTv(b, provider);
     await b.until('the card with megabytes', `/Movies\\s+\\d+\\.\\d MB/.test(document.querySelector('.loading-card')?.innerText)`, 15_000);
     await b.shot('tvreal-1-adding');
     await b.playing(30_000);
@@ -1392,4 +1383,4 @@ async function pcreal({ b, provider, step, assert }) {
   });
 }
 
-export const flows = { mobilereal, tvreal, pcreal, mobilemore, mobileplain: mobilemore, tvmore, pchttps, mobilehttps, pcslow, mobileslow, tvmoved, pcmoved, mobilemoved, tv, oldtv: tv, pc, pcsecure: pc, tablet, mobile, tvblocked, pcblocked, mobileblocked };
+export const flows = { mobilenew, pcnew, tvnew, mobilereal, tvreal, pcreal, mobilemore, mobileplain: mobilemore, tvmore, tvpointer, pchttps, mobilehttps, pcslow, mobileslow, tvmoved, pcmoved, mobilemoved, tv, oldtv: tv, pc, pcsecure: pc, tablet, mobile, tvblocked, pcblocked, mobileblocked };

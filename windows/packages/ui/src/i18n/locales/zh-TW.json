@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} 個結果",
     "resultsCount_two": "{{count}} 個結果",
     "resultsCount_zero": "{{count}} 個結果",
-    "syncPerformanceNote": "同步期間，效能可能會變慢。"
+    "syncPerformanceNote": "同步期間，效能可能會變慢。",
+    "oneStreamNotPlaylist": "此連結是單一串流，不是播放清單。請在「單一串流」中開啟。",
+    "noChannelsInAnswer": "播放清單傳回為空。您的頻道已保留。",
+    "downloadEmpty": "伺服器沒有傳送可儲存的內容。",
+    "downloadIsPage": "伺服器傳送的是網頁，不是影片。",
+    "downloadContinues": "連線中斷。將自動繼續…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "電影",
       "series": "劇集",
       "liveTv": "直播電視",
-      "settings": "設定"
+      "settings": "設定",
+      "stream": "單一串流"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker 伺服器搜尋",
     "stalkerServerSearchLoadAllResults": "載入全部結果",
     "stalkerServerSearchAllSources": "所有 Stalker 來源",
-    "stalkerServerSearchProgressSources": "正在搜尋伺服器 ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "正在搜尋伺服器 ({{current}}/{{total}})...",
+    "continueWatching": "繼續觀看"
   },
   "dvr": {
     "resetTitle": "重設",
@@ -3194,7 +3201,30 @@
       "fetching": "正在獲取提供商資訊...",
       "dismissHintEsc": "{{seconds}} 秒後自動關閉 · 按 Esc 關閉",
       "dismissHint": "{{seconds}} 秒後自動關閉 · 按 Esc 或 {{key}} 關閉"
-    }
+    },
+    "protectedStream": "此串流受保護，無法在此播放。",
+    "smoothStream": "此類型的串流 (SmoothStreaming) 無法在此播放。",
+    "noInternet": "沒有網路連線",
+    "noInternetAdvice": "網路恢復後會自動繼續播放。",
+    "serverBusy": "伺服器忙碌中",
+    "serverBusyAdvice": "觀看人數過多或供應商發生故障。請稍後再試。",
+    "notPlayable": "無法播放此串流",
+    "notPlayableAdvice": "可能未在播出，或者應用程式無法開啟其格式。",
+    "capSound": "聲音",
+    "capSubtitles": "字幕",
+    "capFullScreen": "全螢幕",
+    "capGuide": "節目表",
+    "capInfo": "資訊",
+    "capConnection": "連線",
+    "capPicture": "畫面",
+    "capSmallWindow": "小視窗",
+    "capSpeed": "速度",
+    "chooseChannel": "選擇頻道",
+    "layout3x2": "6 個視窗",
+    "layout3x2Desc": "橫向 3，縱向 2",
+    "layout3x3": "9 個視窗",
+    "layout3x3Desc": "橫向 3，縱向 3",
+    "connectionLimit": "此播放清單允許的連線數：{{count}}。更多視窗可能無法開啟。"
   },
   "cast": {
     "disabledTitle": "Google Cast（已停用）",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "所有播放清單",
     "pickChannel": "選擇一個頻道以查看過往節目",
     "noChannels": "您的播放清單均不支援回看"
+  },
+  "singleStream": {
+    "url": "串流位址",
+    "hint": "可播放 HLS、DASH、TS、MP4、RTMP 和 RTSP 連結。串流不會儲存為播放清單。",
+    "keys": "ClearKey 金鑰 (kid:key)",
+    "ownAgent": "自訂 User-Agent",
+    "history": "歷史記錄",
+    "saveHistory": "儲存歷史記錄",
+    "sortNewest": "最新優先",
+    "sortOldest": "最舊優先",
+    "sortName": "依名稱",
+    "deleteAll": "全部刪除",
+    "deleteAllAsk": "刪除全部歷史記錄？",
+    "noHistory": "尚未播放任何內容。",
+    "errEmpty": "請輸入位址。",
+    "errAddress": "位址必須以 http://、https://、rtmp:// 或 rtsp:// 開頭",
+    "errAgent": "請輸入 User-Agent。",
+    "errKeys": "金鑰格式為 kid:key，各 32 個字元。"
+  },
+  "playlistCard": {
+    "validUntil": "有效期限至",
+    "never": "無到期日",
+    "expired": "已過期",
+    "daysLeft": "剩餘天數：{{count}}",
+    "connections": "連線",
+    "activeOfMax": "已用 {{active}}，共 {{max}}",
+    "atMost": "最多 {{max}}",
+    "allInUse": "已全部使用",
+    "channels": "頻道",
+    "updated": "上次更新",
+    "choose": "選擇一個頻道開始觀看。"
   }
 }

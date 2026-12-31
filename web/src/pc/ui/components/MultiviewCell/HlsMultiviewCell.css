@@ -95,3 +95,13 @@
     font-size: 0.72rem;
     margin-top: 2px;
 }
+
+/* Web: the player of the TV and phone layout, for what hls.js cannot play. */
+.hls-cell-other {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+.hls-cell-other video {
+  object-fit: var(--fit) !important;
+}

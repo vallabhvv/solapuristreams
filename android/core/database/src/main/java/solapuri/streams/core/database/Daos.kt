@@ -26,6 +26,11 @@ private const val SERIES_VISIBLE = "(:includeLocked OR s.categoryId IS NULL OR s
     " AND (s.categoryId IS NULL OR s.categoryId NOT IN " +
     "(SELECT cp.categoryId FROM category_pref cp WHERE cp.playlistId = :playlistId AND cp.kind = 'SERIES' AND cp.hidden = 1))"
 
+/** A row with its database row number ([at]). */
+data class ChannelAt(val at: Long, @androidx.room.Embedded val item: ChannelEntity)
+data class MovieAt(val at: Long, @androidx.room.Embedded val item: MovieEntity)
+data class SeriesAt(val at: Long, @androidx.room.Embedded val item: SeriesEntity)
+
 @Dao
 interface ChannelOrderDao {
     @Query("SELECT * FROM channel_order WHERE playlistId = :playlistId AND groupId = :groupId")
@@ -54,6 +59,9 @@ interface ReminderDao {
 
     @Query("SELECT * FROM reminder WHERE playlistId = :playlistId")
     fun observe(playlistId: Long): Flow<List<ReminderEntity>>
+
+    @Query("SELECT * FROM reminder ORDER BY startMs")
+    fun observeAll(): Flow<List<ReminderEntity>>
 
     @Query("SELECT * FROM reminder WHERE remindAtMs <= :now ORDER BY remindAtMs")
     suspend fun due(now: Long): List<ReminderEntity>
@@ -240,10 +248,15 @@ interface ChannelDao {
     fun pageRecent(playlistId: Long, includeLocked: Boolean, since: Long): PagingSource<Int, ChannelEntity>
 
     @Query(
-        "SELECT * FROM channel c WHERE c.playlistId = :playlistId AND c.name LIKE '%' || :query || '%' " +
-            "AND $LIVE_VISIBLE ORDER BY c.sortOrder LIMIT :limit",
+        "SELECT * FROM channel c WHERE c.playlistId = :playlistId AND instr(lower(c.name), :query) > 0 " +
+            "AND $LIVE_VISIBLE ORDER BY (' ' || c.name LIKE '% ' || :query || '%') DESC, c.sortOrder LIMIT :limit",
     )
+    /** [query] in small letters (instr is several times faster than LIKE over 100,000 names). */
     suspend fun search(playlistId: Long, query: String, limit: Int, includeLocked: Boolean): List<ChannelEntity>
+
+    /** The rows Search found in its title list. */
+    @Query("SELECT rowid AS at, * FROM channel WHERE rowid IN (:rows)")
+    suspend fun at(rows: List<Long>): List<ChannelAt>
 
     @Query("SELECT * FROM channel WHERE playlistId = :playlistId AND id = :id")
     suspend fun get(playlistId: Long, id: String): ChannelEntity?
@@ -360,17 +373,17 @@ interface MovieDao {
     )
     fun observeSaved(playlistId: Long, kind: String, includeLocked: Boolean): Flow<List<MovieEntity>>
 
+    /** Continue watching: started and not finished, like [UserDataDao.observeContinueWatching]. */
     @Query(
         "SELECT m.* FROM movie m INNER JOIN progress p ON p.playlistId = m.playlistId AND p.itemId = m.id " +
-            "AND p.kind = 'MOVIE' WHERE m.playlistId = :playlistId AND $MOVIE_VISIBLE ORDER BY p.updatedAt DESC",
+            "AND p.kind = 'MOVIE' WHERE m.playlistId = :playlistId AND p.positionMs > 0 " +
+            "AND (p.durationMs <= 0 OR p.positionMs * 100 < p.durationMs * 95) AND $MOVIE_VISIBLE ORDER BY p.updatedAt DESC",
     )
     fun pageRecent(playlistId: Long, includeLocked: Boolean): PagingSource<Int, MovieEntity>
 
-    @Query(
-        "SELECT * FROM movie m WHERE m.playlistId = :playlistId AND m.name LIKE '%' || :query || '%' " +
-            "AND $MOVIE_VISIBLE ORDER BY m.sortOrder LIMIT :limit",
-    )
-    suspend fun search(playlistId: Long, query: String, limit: Int, includeLocked: Boolean): List<MovieEntity>
+    /** The rows Search found in its title list. */
+    @Query("SELECT rowid AS at, * FROM movie WHERE rowid IN (:rows)")
+    suspend fun at(rows: List<Long>): List<MovieAt>
 
     @Query("SELECT * FROM movie WHERE playlistId = :playlistId AND id = :id")
     suspend fun get(playlistId: Long, id: String): MovieEntity?
@@ -431,11 +444,9 @@ interface SeriesDao {
     )
     fun pageRecent(playlistId: Long, includeLocked: Boolean): PagingSource<Int, SeriesEntity>
 
-    @Query(
-        "SELECT * FROM series s WHERE s.playlistId = :playlistId AND s.name LIKE '%' || :query || '%' " +
-            "AND $SERIES_VISIBLE ORDER BY s.sortOrder LIMIT :limit",
-    )
-    suspend fun search(playlistId: Long, query: String, limit: Int, includeLocked: Boolean): List<SeriesEntity>
+    /** The rows Search found in its title list. */
+    @Query("SELECT rowid AS at, * FROM series WHERE rowid IN (:rows)")
+    suspend fun at(rows: List<Long>): List<SeriesAt>
 
     @Query("SELECT * FROM series WHERE playlistId = :playlistId AND id = :id")
     suspend fun get(playlistId: Long, id: String): SeriesEntity?

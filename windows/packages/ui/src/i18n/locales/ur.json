@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} نتائج",
     "resultsCount_two": "{{count}} نتائج",
     "resultsCount_zero": "{{count}} نتائج",
-    "syncPerformanceNote": "ہم آہنگی کے دوران، کارکردگی سست ہو سکتی ہے۔"
+    "syncPerformanceNote": "ہم آہنگی کے دوران، کارکردگی سست ہو سکتی ہے۔",
+    "oneStreamNotPlaylist": "یہ لنک ایک اکیلی اسٹریم ہے، پلے لسٹ نہیں۔ اسے اکیلی اسٹریم میں کھولیں۔",
+    "noChannelsInAnswer": "پلے لسٹ خالی واپس آئی۔ آپ کے چینل محفوظ رکھے گئے۔",
+    "downloadEmpty": "سرور نے محفوظ کرنے کے لیے کچھ نہیں بھیجا۔",
+    "downloadIsPage": "سرور نے ویڈیو کی جگہ ویب صفحہ بھیجا۔",
+    "downloadContinues": "کنکشن ٹوٹ گیا۔ خود بخود جاری رہے گا…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "موویز",
       "series": "سیریز",
       "liveTv": "لائیو ٹی وی",
-      "settings": "سیٹنگز"
+      "settings": "سیٹنگز",
+      "stream": "اکیلی اسٹریم"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker سرور تلاش",
     "stalkerServerSearchLoadAllResults": "تمام نتائج لوڈ کریں",
     "stalkerServerSearchAllSources": "تمام Stalker ذرائع",
-    "stalkerServerSearchProgressSources": "سرورز تلاش کیے جا رہے ہیں ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "سرورز تلاش کیے جا رہے ہیں ({{current}}/{{total}})...",
+    "continueWatching": "دیکھنا جاری رکھیں"
   },
   "dvr": {
     "resetTitle": "ری سیٹ",
@@ -3194,7 +3201,30 @@
       "fetching": "معلومات حاصل کی جا رہی ہیں...",
       "dismissHintEsc": "{{seconds}} سیکنڈ میں خودکار بند ہو جائے گا · بند کرنے کے لیے Esc دبائیں",
       "dismissHint": "{{seconds}} سیکنڈ میں خودکار بند ہو جائے گا · بند کرنے کے لیے Esc یا {{key}} دبائیں"
-    }
+    },
+    "protectedStream": "یہ اسٹریم محفوظ شدہ ہے اور یہاں نہیں چل سکتی۔",
+    "smoothStream": "اس قسم کی اسٹریم (SmoothStreaming) یہاں نہیں چل سکتی۔",
+    "noInternet": "انٹرنیٹ کنکشن نہیں ہے",
+    "noInternetAdvice": "انٹرنیٹ واپس آتے ہی چلنا خود شروع ہو جائے گا۔",
+    "serverBusy": "سرور مصروف ہے",
+    "serverBusyAdvice": "بہت زیادہ ناظرین یا فراہم کنندہ کی خرابی۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔",
+    "notPlayable": "یہ اسٹریم نہیں چل سکتی",
+    "notPlayableAdvice": "شاید یہ ابھی نشر نہیں ہو رہی یا ایسے فارمیٹ میں ہے جو ایپ نہیں کھول سکتی۔",
+    "capSound": "آواز",
+    "capSubtitles": "سب ٹائٹل",
+    "capFullScreen": "پوری اسکرین",
+    "capGuide": "گائیڈ",
+    "capInfo": "معلومات",
+    "capConnection": "کنکشن",
+    "capPicture": "تصویر",
+    "capSmallWindow": "چھوٹی ونڈو",
+    "capSpeed": "رفتار",
+    "chooseChannel": "چینل منتخب کریں",
+    "layout3x2": "6 ونڈوز",
+    "layout3x2Desc": "چوڑائی میں 3، اونچائی میں 2",
+    "layout3x3": "9 ونڈوز",
+    "layout3x3Desc": "چوڑائی میں 3، اونچائی میں 3",
+    "connectionLimit": "اس پلے لسٹ کے اجازت یافتہ کنکشن: {{count}}۔ مزید ونڈوز شاید نہ کھلیں۔"
   },
   "cast": {
     "disabledTitle": "گوگل کاسٹ (غیر فعال)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "تمام پلے لسٹس",
     "pickChannel": "پچھلے شوز دیکھنے کے لیے چینل منتخب کریں",
     "noChannels": "آپ کی کسی پلے لسٹ میں کیچ اپ نہیں ہے"
+  },
+  "singleStream": {
+    "url": "اسٹریم کا پتا",
+    "hint": "HLS، DASH، TS، MP4، RTMP اور RTSP لنک چلاتا ہے۔ اسٹریم پلے لسٹ کے طور پر محفوظ نہیں ہوتی۔",
+    "keys": "ClearKey کلیدیں (kid:key)",
+    "ownAgent": "اپنا User-Agent",
+    "history": "تاریخ",
+    "saveHistory": "تاریخ محفوظ کریں",
+    "sortNewest": "نئی پہلے",
+    "sortOldest": "پرانی پہلے",
+    "sortName": "نام کے لحاظ سے",
+    "deleteAll": "سب حذف کریں",
+    "deleteAllAsk": "پوری تاریخ حذف کریں؟",
+    "noHistory": "ابھی تک کچھ نہیں چلایا گیا۔",
+    "errEmpty": "ایک پتا درج کریں۔",
+    "errAddress": "پتا http://، https://، rtmp:// یا rtsp:// سے شروع ہونا چاہیے",
+    "errAgent": "ایک User-Agent درج کریں۔",
+    "errKeys": "کلیدیں ایسی ہوتی ہیں: kid:key، ہر ایک 32 حروف۔"
+  },
+  "playlistCard": {
+    "validUntil": "کارآمد تا",
+    "never": "کوئی آخری تاریخ نہیں",
+    "expired": "میعاد ختم",
+    "daysLeft": "باقی دن: {{count}}",
+    "connections": "کنکشن",
+    "activeOfMax": "{{max}} میں سے {{active}} استعمال میں",
+    "atMost": "زیادہ سے زیادہ {{max}}",
+    "allInUse": "سب استعمال میں",
+    "channels": "چینل",
+    "updated": "آخری اپ ڈیٹ",
+    "choose": "دیکھنا شروع کرنے کے لیے چینل منتخب کریں۔"
   }
 }

@@ -1,3 +1,46 @@
+## v1.0.2
+
+What is new in the Android app 0.2.1, now in the browser too.
+
+**New**
+
+- Single stream: play one link without a playlist (Menu on TVs, Home on phones, a tab on computers). What you played is listed, and
+  stored encrypted. You can switch the list off.
+- DASH and SmoothStreaming play, and addresses without a known ending.
+- Search answers while you type, and finds titles with typing mistakes. Back from a result returns to the results.
+- Multi-screen: up to 9 windows on computers and phones. The channel you are watching becomes the first window and plays on.
+- Playlists (M3U) with their own catch-up and TV guide: past programmes play, and channels find their programmes by name.
+- Before a channel is chosen you see your playlist: valid until, connections, channels, last update.
+- Reminders are listed in Settings and can be taken back there.
+
+**Better**
+
+- Changing channels keeps the last picture until the new one is there. Quick presses open only the last channel.
+- The player's menus open at their button, stay open after a choice and show the choice at once.
+- Error messages say in plain words what is wrong. When the internet is back, the player goes on by itself.
+- Downloads go on after the connection was lost. A web page instead of a film is an error and no longer "Downloaded".
+- Settings open beside the video.
+- Continue watching shows only what you have not finished.
+- The start animation is shorter, and long lists of posters and groups move faster.
+
+**Fixed**
+
+- A playlist that comes back empty no longer empties your channels.
+- Download and Record are only offered where the stream can be saved.
+- On TVs, Escape or Back with an open menu closed the whole player.
+
+## v1.0.1
+
+TV browsers of LG and Samsung: everything works with the remote's pointer, and the screens are those of the Android TV app 0.2.0.
+
+- The remote's pointer moves the highlight. OK opens, OK held down shows the options. Lists scroll while the pointer rests on the
+  arrow at their edge. The Back key goes one step back.
+- The player has buttons for Back, Channels, previous and next channel, Options and Full screen when the pointer moves.
+- TV guide, groups, menu, Movies, Shows, search, options and the Add playlist page look and work like in the Android TV app.
+- The channel list in the player: past programmes play from the archive, and all channels can be reached.
+- TVs from 2020 and 2021 showed only a white page. The player starts there now, with posters and pictures in the right size.
+- The chosen speed of a film stays after a pause or a jump (TV and phone).
+
 ## v1.0.0
 
 The first release. TV, computer, tablet and phone browsers each get the layout of their app.

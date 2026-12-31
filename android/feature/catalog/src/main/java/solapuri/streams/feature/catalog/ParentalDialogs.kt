@@ -225,5 +225,5 @@ private fun PinPicker(digits: SnapshotStateList<Int>, onDone: () -> Unit) {
             }
         }
     }
-    Text("▲ ▼ change  ·  ◀ ▶ move  ·  OK to confirm", style = MaterialTheme.typography.labelSmall)
+    Text("▲ ▼ change  ·  ◀︎ ▶︎ move  ·  OK to confirm", style = MaterialTheme.typography.labelSmall)
 }

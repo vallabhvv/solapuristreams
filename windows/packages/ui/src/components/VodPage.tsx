@@ -22,7 +22,7 @@ import { MovieDetail } from './vod/MovieDetail';
 import { SeriesDetail } from './vod/SeriesDetail';
 import { SourceContextMenu } from './SourceContextMenu';
 import { ManageVodCategories } from './vod/ManageVodCategories';
-import { useVodCategories, useRecentlyWatchedMovies, useRecentlyWatchedSeries } from '../hooks/useVod';
+import { isUnfinished, useVodCategories, useRecentlyWatchedMovies, useRecentlyWatchedSeries } from '../hooks/useVod';
 import { useEnabledSources } from '../hooks/useChannels';
 import { useVodFavoritesStore } from '../stores/vodFavoritesStore';
 import { useVodMetadataOverridesStore } from '../stores/vodMetadataOverridesStore';
@@ -254,11 +254,11 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
   const { movies: recentlyWatchedMoviesData, loading: recentlyWatchedMoviesLoading } = useRecentlyWatchedMovies(20);
   const { series: recentlyWatchedSeriesData, loading: recentlyWatchedSeriesLoading } = useRecentlyWatchedSeries(20);
   
-  // Extract items from RecentlyWatchedItem wrappers
+  // Continue watching: what was started and not finished (everything watched is under Recently Watched)
   const recentlyWatchedItems = useMemo(
     () => (type === 'movie' 
-      ? recentlyWatchedMoviesData.map(m => m.item)
-      : recentlyWatchedSeriesData.map(s => s.item)),
+      ? recentlyWatchedMoviesData.filter(isUnfinished).map(m => m.item)
+      : recentlyWatchedSeriesData.filter(isUnfinished).map(s => s.item)),
     [type, recentlyWatchedMoviesData, recentlyWatchedSeriesData]
   );
   const recentlyWatchedLoading = type === 'movie' ? recentlyWatchedMoviesLoading : recentlyWatchedSeriesLoading;
@@ -488,7 +488,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     if (recentlyWatchedItems.length > 0) {
       rows.push({
         key: 'recently-watched',
-        title: i18n.t('vod:recentlyWatched'),
+        title: i18n.t('vod:continueWatching'),
         items: recentlyWatchedItems,
         loading: false,
         progressData: recentlyWatchedProgressMap,
@@ -498,7 +498,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     } else if (recentlyWatchedLoading) {
       rows.push({
         key: 'recently-watched',
-        title: i18n.t('vod:recentlyWatched'),
+        title: i18n.t('vod:continueWatching'),
         items: [],
         loading: true,
       });

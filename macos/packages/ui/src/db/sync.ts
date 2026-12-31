@@ -1,6 +1,6 @@
-import { db, clearSourceData, clearVodData, restoreUserCustomizations, type SourceMeta, type StoredProgram, type StoredMovie, type StoredSeries, type StoredEpisode, type VodCategory } from './index';
+import { db, clearSourceData, clearVodData, restoreUserCustomizations, type SourceMeta, type StoredChannel, type StoredProgram, type StoredMovie, type StoredSeries, type StoredEpisode, type VodCategory } from './index';
 import i18n, { translateNativeError } from '../i18n';
-import { fetchAndParseM3U, parseM3U, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
+import { fetchAndParseM3U, parseM3U, splitEpgUrls, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
 import {
   isLocalPlaylistSource,
   isLegacyLocalImport,
@@ -1367,7 +1367,9 @@ async function getStreamIdsWithUpcomingPrograms(sourceId: string): Promise<Set<s
 async function syncAdditionalEpgUrls(
   source: Source,
   channels: Channel[],
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  /** False for guides named by the playlist file: they are not settings of the source. */
+  persistWorkingUrls = true
 ): Promise<number> {
   if (!source.additional_epg_urls || source.additional_epg_urls.length === 0) {
     return 0;
@@ -1476,7 +1478,7 @@ async function syncAdditionalEpgUrls(
       );
 
       // If a fallback URL was used and differs from the configured URL, persist it
-      if (result.working_url && result.working_url !== epgUrl) {
+      if (persistWorkingUrls && result.working_url && result.working_url !== epgUrl) {
         const updatedAdditional: string[] = [...additionalUrls];
         updatedAdditional[i] = result.working_url;
         source.additional_epg_urls = updatedAdditional;
@@ -2465,6 +2467,12 @@ async function syncSourceInternal(source: Source, onProgress?: (msg: string) => 
 }
 
 // Internal sync implementation
+/** All the guide has to know of a playlist's channels. */
+async function channelsForGuide(sourceId: string): Promise<StoredChannel[]> {
+  const database = await (db as any).dbPromise;
+  return database.select('SELECT stream_id, name, epg_channel_id FROM channels WHERE source_id = $1', [sourceId]);
+}
+
 async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => void, staggerAlignment = false): Promise<SyncResult> {
   debugLog(`Starting sync for source: ${source.name} (${source.type})`, 'sync');
   onProgress?.(`Starting sync for ${source.name}...`);
@@ -2491,12 +2499,12 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
     ]));
     const existingCategoryIds = new Set(existingCategories.map(c => c.category_id));
 
-    // Get existing channels with their settings (favorites, etc.)
-    const existingChannels = await db.channels.where('source_id').equals(source.id).toArray();
-    const existingChannelMap = new Map(existingChannels.map(c => [c.stream_id, c]));
-    const favoriteChannelsSet = new Set(
-      existingChannels.filter(c => c.is_favorite).map(c => c.stream_id)
-    );
+    // The native sync only has to know whether there are channels. Whole rows of a big playlist stop the window for
+    // seconds, so they are read only when the comparison is made here (below).
+    const existingChannelCount = await db.channels.where('source_id').equals(source.id).count();
+    let existingChannels: StoredChannel[] = [];
+    let existingChannelMap = new Map<string, StoredChannel>();
+    let favoriteChannelsSet = new Set<string>();
 
     let channels: Channel[] = [];
     let categories: Category[] = [];
@@ -2530,7 +2538,9 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
 
           // Process fast deletions natively
           onProgress?.(i18n.t('common:cleaningStaleChannels'));
-          const existingChannels = await db.channels.where('source_id').equals(source.id).toArray();
+          const existingChannels = (source as any).xtream_catchup
+            ? await db.channels.where('source_id').equals(source.id).toArray()
+            : await channelsForGuide(source.id);
           const existingChannelIds = existingChannels.map(c => c.stream_id);
           const newChannelIdSet = new Set(result.parsed_channel_ids || []);
           const staleChannelIds = (existingChannelIds as string[]).filter(id => !newChannelIdSet.has(id));
@@ -2611,9 +2621,11 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
             userAgent: userAgentFor(source)
           });
 
+          if (!result.parsed_channel_ids?.length && existingChannelCount > 0) throw new Error(i18n.t('common:noChannelsInAnswer'));
+
           // Process fast deletions
           onProgress?.(i18n.t('common:cleaningStaleChannels'));
-          const existingChannels = await db.channels.where('source_id').equals(source.id).toArray();
+          const existingChannels = await channelsForGuide(source.id);
           const existingChannelIds = existingChannels.map(c => c.stream_id);
           const newChannelIdSet = new Set(result.parsed_channel_ids || []);
           const staleChannelIds = (existingChannelIds as string[]).filter(id => !newChannelIdSet.has(id));
@@ -2638,11 +2650,16 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
          // Tauri v2 rejects with a string, not always an Error — extract the
          // real reason so lock failures aren't logged as "undefined".
          const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err ?? 'unknown error');
+         if (msg === 'ONE_STREAM') throw new Error(i18n.t('common:oneStreamNotPlaylist'));
          debugLog(`Native sync failed: ${msg}, falling back to legacy JS parser...`, 'sync');
       }
     }
 
     if (!nativeSyncComplete) {
+    // Existing channels with their settings (favorites, etc.)
+    existingChannels = await db.channels.where('source_id').equals(source.id).toArray();
+    existingChannelMap = new Map(existingChannels.map(c => [c.stream_id, c]));
+    favoriteChannelsSet = new Set(existingChannels.filter(c => c.is_favorite).map(c => c.stream_id));
     if (source.type === 'm3u') {
       // Check if this is a local imported file (not a remote URL)
       if (isLocalPlaylist || isLegacyLocal) {
@@ -2853,6 +2870,11 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
       throw new Error(i18n.t('common:unsupportedSourceType', { type: source.type }));
     }
 
+    // An empty answer (a busy portal, a web page) must not empty the playlist the user has.
+    if (channels.length === 0 && existingChannelMap.size > 0 && !source.vod_only) {
+      throw new Error(i18n.t('common:noChannelsInAnswer'));
+    }
+
     // Check if source was deleted during sync
     if (isSourceDeleted(source.id)) {
       debugLog(`Source ${source.id} was deleted during sync, skipping write`, 'sync');
@@ -2927,6 +2949,9 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
           existing.epg_channel_id !== channel.epg_channel_id ||
           existing.tv_archive !== channel.tv_archive ||
           existing.tv_archive_duration !== channel.tv_archive_duration ||
+          (existing.catchup_type ?? '') !== (channel.catchup_type ?? '') ||
+          (existing.catchup_source ?? '') !== (channel.catchup_source ?? '') ||
+          (existing.catchup_days ?? 0) !== (channel.catchup_days ?? 0) ||
           categoriesChanged;
 
         if (hasChanged) {
@@ -3168,7 +3193,12 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
       debugLog('Syncing EPG for M3U source...', 'epg');
       onProgress?.(i18n.t('common:updatingEpgShort'));
       console.time(timerLabel('sync-epg-insert'));
-      programCount = await syncEpgFromUrl(source, epgUrl, channels);
+      // A joined playlist names several guides: the first is read in full, the others fill what is still empty.
+      const [firstGuide, ...moreGuides] = splitEpgUrls(epgUrl);
+      programCount = await syncEpgFromUrl(source, firstGuide ?? epgUrl, channels);
+      if (moreGuides.length > 0) {
+        programCount += await syncAdditionalEpgUrls({ ...source, additional_epg_urls: moreGuides }, channels, onProgress, false);
+      }
       console.timeEnd(timerLabel('sync-epg-insert'));
       debugLog(`M3U EPG sync complete: ${programCount} programs`, 'epg');
     }

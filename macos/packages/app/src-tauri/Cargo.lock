@@ -4880,7 +4880,7 @@ dependencies = [
 
 [[package]]
 name = "solapuristreams"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4908,6 +4908,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "reqwest 0.12.28",
+ "ring",
  "rusqlite",
  "rust_cast",
  "rustfft",

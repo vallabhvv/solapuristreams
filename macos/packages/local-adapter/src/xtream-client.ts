@@ -363,6 +363,7 @@ export class XtreamClient {
       direct_url: this.buildStreamUrl('live', stream.stream_id),
       source_id: this.sourceId,
       tv_archive: stream.tv_archive === 1,
+      tv_archive_duration: Number(stream.tv_archive_duration) * 24 || undefined,
       channel_num: stream.num,
       provider_order: index,
     }));
@@ -595,6 +596,13 @@ export class XtreamClient {
     return (data && data.epg_listings) ? this.ensureArray<XtreamEpgEntry>(data.epg_listings) : [];
   }
 
+  /** The shows of a channel that can be watched back, oldest first. Empty when the provider keeps no list. */
+  async getArchiveListings(streamId: string): Promise<XtreamArchiveListing[]> {
+    const url = this.buildApiUrl('get_simple_data_table') + `&stream_id=${encodeURIComponent(streamId)}`;
+    const data = await this.fetchJson<{ epg_listings?: XtreamEpgEntry[] }>(url);
+    return parseArchiveListings(this.ensureArray<XtreamEpgEntry>(data?.epg_listings ?? []));
+  }
+
   // Fetch full XMLTV EPG data
   async getXmltvEpg(): Promise<XmltvProgram[]> {
     const url = this.getEpgUrl();
@@ -619,6 +627,49 @@ export class XtreamClient {
   }
 }
 
+export interface XtreamArchiveListing {
+  title: string;
+  description: string;
+  startMs: number;
+  endMs: number;
+}
+
+const decodeText = (base64: unknown): string => {
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(String(base64 ?? '')), (c) => c.charCodeAt(0))).trim();
+  } catch {
+    return String(base64 ?? ''); // some panels send plain text
+  }
+};
+
+/**
+ * Only the timestamps are used: the `start`/`end` texts are in a time zone of the panel's choosing.
+ * Shows marked as not archived are left out, unless the panel never marks any.
+ * Panels keep the old plan when a schedule changes: where entries overlap, the newest (highest id) is right.
+ */
+export function parseArchiveListings(entries: any[]): XtreamArchiveListing[] {
+  const marked = entries.some((e) => Number(e?.has_archive) === 1);
+  const newestFirst = entries
+    .filter((e) => e && (!marked || Number(e.has_archive) === 1))
+    .map((e, index) => ({
+      order: Number(e.id) || index,
+      show: {
+        title: decodeText(e.title),
+        description: decodeText(e.description),
+        startMs: Number(e.start_timestamp) * 1000,
+        endMs: Number(e.stop_timestamp) * 1000,
+      },
+    }))
+    .filter(({ show }) => show.title && show.startMs > 0 && show.endMs > show.startMs)
+    .sort((a, b) => b.order - a.order);
+  const shows: XtreamArchiveListing[] = [];
+  for (const { show } of newestFirst) {
+    // A minute of overlap is only rounding.
+    if (!shows.some((s) => s.startMs < show.endMs - 60_000 && s.endMs > show.startMs + 60_000)) shows.push(show);
+  }
+  return shows.sort((a, b) => a.startMs - b.startMs);
+}
+
 // ===========================================================================
 // Xtream API Response Types
 // ===========================================================================
@@ -637,6 +688,7 @@ interface XtreamStream {
   epg_channel_id: string;
   category_id: string;
   tv_archive: number;
+  tv_archive_duration?: number | string; // Days
   direct_source: string;
 }
 

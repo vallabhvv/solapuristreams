@@ -84,6 +84,13 @@ class RootViewModel(private val graph: AppGraph) : ViewModel() {
                     if (s.playlist.type == solapuri.streams.core.model.PlaylistType.STALKER && s.sync !is SyncState.Running) graph.sync.start(pid)
                 }
             }
+            // Once: M3U playlists were read without their catch-up settings and part of their guide links before.
+            if (o.raw[M3U_REREAD] != true) {
+                viewModelScope.launch {
+                    graph.options.set(M3U_REREAD, true)
+                    s.playlists.filter { it.type == solapuri.streams.core.model.PlaylistType.M3U && it.lastSyncedAt != null && o.playlistEnabled(it.id) }.forEach { graph.sync.start(it.id).join() }
+                }
+            }
             if (o.updateOnStart(pid) && o.playlistEnabled(pid) && s.sync !is SyncState.Running) {
                 lastAutoUpdate = now
                 graph.sync.start(pid)
@@ -144,6 +151,7 @@ class RootViewModel(private val graph: AppGraph) : ViewModel() {
     private companion object {
         const val HOUR = 3_600_000L
         const val STALKER_REREAD = "stalker_reread_0_1_9"
+        const val M3U_REREAD = "m3u_reread_catchup"
     }
 
     fun refresh() {

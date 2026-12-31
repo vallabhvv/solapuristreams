@@ -302,7 +302,7 @@
     "exitFullscreen": "फ़ुलस्क्रीन से बाहर",
     "reminderMinutesBefore": "रिमाइंडर: शुरुआत से {{minutes}} मिनट पहले",
     "autoSwitchSecondsBefore": "स्वतः-स्विच {{seconds}} सेकंड पहले",
-    "searchPlaceholder": "चैनल और EPG खोजें",
+    "searchPlaceholder": "सब कुछ खोजें",
     "rec": "रिकॉर्ड",
     "live": "लाइव",
     "running": "चल रहा है",
@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} परिणाम",
     "resultsCount_two": "{{count}} परिणाम",
     "resultsCount_zero": "{{count}} परिणाम",
-    "syncPerformanceNote": "सिंक के दौरान, प्रदर्शन धीमा हो सकता है।"
+    "syncPerformanceNote": "सिंक के दौरान, प्रदर्शन धीमा हो सकता है।",
+    "oneStreamNotPlaylist": "यह लिंक एक अकेली स्ट्रीम है, प्लेलिस्ट नहीं। इसे अकेली स्ट्रीम में खोलें।",
+    "noChannelsInAnswer": "प्लेलिस्ट खाली लौटी। आपके चैनल सुरक्षित रखे गए।",
+    "downloadEmpty": "सर्वर ने सहेजने के लिए कुछ नहीं भेजा।",
+    "downloadIsPage": "सर्वर ने वीडियो की जगह वेब पेज भेजा।",
+    "downloadContinues": "कनेक्शन टूट गया। अपने आप जारी रहेगा…"
   },
   "nav": {
     "epgButtons": {
@@ -417,11 +422,13 @@
     "items": {
       "calendar": "कैलेंडर",
       "cast": "Cast",
+      "catchup": "कैच-अप",
       "downloads": "डाउनलोड",
       "movies": "फ़िल्में",
       "series": "सीरीज़",
       "liveTv": "लाइव टीवी",
-      "settings": "सेटिंग्स"
+      "settings": "सेटिंग्स",
+      "stream": "अकेली स्ट्रीम"
     }
   },
   "settings": {
@@ -2617,7 +2624,8 @@
     "stalkerServerSearchTab": "Stalker सर्वर खोज",
     "stalkerServerSearchLoadAllResults": "सभी परिणाम लोड करें",
     "stalkerServerSearchAllSources": "सभी Stalker स्रोत",
-    "stalkerServerSearchProgressSources": "सर्वर खोज रहे हैं ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "सर्वर खोज रहे हैं ({{current}}/{{total}})...",
+    "continueWatching": "देखना जारी रखें"
   },
   "dvr": {
     "resetTitle": "रीसेट",
@@ -3195,7 +3203,30 @@
       "fetching": "प्रदाता जानकारी प्राप्त हो रही है...",
       "dismissHintEsc": "{{seconds}}s में स्वतः बंद हो जाएगा · बंद करने के लिए Esc दबाएं",
       "dismissHint": "{{seconds}}s में स्वतः बंद हो जाएगा · बंद करने के लिए Esc या {{key}} दबाएं"
-    }
+    },
+    "protectedStream": "यह स्ट्रीम सुरक्षित है और यहाँ नहीं चल सकती।",
+    "smoothStream": "इस प्रकार की स्ट्रीम (SmoothStreaming) यहाँ नहीं चल सकती।",
+    "noInternet": "इंटरनेट कनेक्शन नहीं है",
+    "noInternetAdvice": "इंटरनेट लौटते ही चलना अपने आप शुरू हो जाएगा।",
+    "serverBusy": "सर्वर व्यस्त है",
+    "serverBusyAdvice": "बहुत ज़्यादा दर्शक या प्रदाता की खराबी। थोड़ी देर में फिर कोशिश करें।",
+    "notPlayable": "यह स्ट्रीम नहीं चल सकती",
+    "notPlayableAdvice": "शायद यह अभी प्रसारित नहीं हो रही या ऐसे फ़ॉर्मेट में है जिसे ऐप नहीं खोल सकता।",
+    "capSound": "आवाज़",
+    "capSubtitles": "सबटाइटल",
+    "capFullScreen": "पूरी स्क्रीन",
+    "capGuide": "गाइड",
+    "capInfo": "जानकारी",
+    "capConnection": "कनेक्शन",
+    "capPicture": "तस्वीर",
+    "capSmallWindow": "छोटी विंडो",
+    "capSpeed": "गति",
+    "chooseChannel": "चैनल चुनें",
+    "layout3x2": "6 विंडो",
+    "layout3x2Desc": "चौड़ाई में 3, ऊँचाई में 2",
+    "layout3x3": "9 विंडो",
+    "layout3x3Desc": "चौड़ाई में 3, ऊँचाई में 3",
+    "connectionLimit": "इस प्लेलिस्ट के अनुमत कनेक्शन: {{count}}। और विंडो शायद न खुलें।"
   },
   "cast": {
     "disabledTitle": "Google Cast (अक्षम)",
@@ -3904,5 +3935,48 @@
     "uaRowSource": "स्रोत user-agent",
     "uaRowNone": "कोई user-agent नहीं",
     "uaRowBrowser": "ब्राउज़र user-agent"
+  },
+  "masterSearch": {
+    "seeAll": "सभी देखें",
+    "liveChannels": "लाइव चैनल",
+    "onGuide": "टीवी गाइड में",
+    "searching": "खोज रहे हैं…"
+  },
+  "catchup": {
+    "search": "शो और चैनल खोजें",
+    "allPlaylists": "सभी प्लेलिस्ट",
+    "pickChannel": "पिछले शो देखने के लिए चैनल चुनें",
+    "noChannels": "आपकी किसी भी प्लेलिस्ट में कैच-अप नहीं है"
+  },
+  "singleStream": {
+    "url": "स्ट्रीम का पता",
+    "hint": "HLS, DASH, TS, MP4, RTMP और RTSP लिंक चलाता है। स्ट्रीम प्लेलिस्ट के रूप में सहेजी नहीं जाती।",
+    "keys": "ClearKey कुंजियाँ (kid:key)",
+    "ownAgent": "अपना User-Agent",
+    "history": "इतिहास",
+    "saveHistory": "इतिहास सहेजें",
+    "sortNewest": "नया पहले",
+    "sortOldest": "पुराना पहले",
+    "sortName": "नाम के अनुसार",
+    "deleteAll": "सब हटाएँ",
+    "deleteAllAsk": "पूरा इतिहास हटाएँ?",
+    "noHistory": "अभी तक कुछ नहीं चलाया गया।",
+    "errEmpty": "एक पता डालें।",
+    "errAddress": "पता http://, https://, rtmp:// या rtsp:// से शुरू होना चाहिए",
+    "errAgent": "एक User-Agent डालें।",
+    "errKeys": "कुंजियाँ ऐसी होती हैं: kid:key, हर एक 32 अक्षर।"
+  },
+  "playlistCard": {
+    "validUntil": "मान्य तिथि",
+    "never": "कोई अंतिम तिथि नहीं",
+    "expired": "समाप्त",
+    "daysLeft": "बचे दिन: {{count}}",
+    "connections": "कनेक्शन",
+    "activeOfMax": "{{max}} में से {{active}} उपयोग में",
+    "atMost": "अधिकतम {{max}}",
+    "allInUse": "सभी उपयोग में",
+    "channels": "चैनल",
+    "updated": "पिछला अपडेट",
+    "choose": "देखना शुरू करने के लिए चैनल चुनें।"
   }
 }

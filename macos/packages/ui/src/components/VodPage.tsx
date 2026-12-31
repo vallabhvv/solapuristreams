@@ -5,7 +5,7 @@ import { useSettingsStore } from '../stores/settingsStore';
 import { HeroSection } from './vod/HeroSection';
 import { HorizontalCarousel } from './vod/HorizontalCarousel';
 import { VerticalSidebar } from './vod/VerticalSidebar';
-import { VodBrowse } from './vod/VodBrowse';
+import { VodBrowse, useDebouncedValue } from './vod/VodBrowse';
 import { RecentView } from './vod/RecentView';
 import { FavoritesView } from './vod/FavoritesView';
 import { PlaylistsView } from './vod/PlaylistsView';
@@ -22,7 +22,7 @@ import { MovieDetail } from './vod/MovieDetail';
 import { SeriesDetail } from './vod/SeriesDetail';
 import { SourceContextMenu } from './SourceContextMenu';
 import { ManageVodCategories } from './vod/ManageVodCategories';
-import { useVodCategories, useRecentlyWatchedMovies, useRecentlyWatchedSeries } from '../hooks/useVod';
+import { isUnfinished, useVodCategories, useRecentlyWatchedMovies, useRecentlyWatchedSeries } from '../hooks/useVod';
 import { useEnabledSources } from '../hooks/useChannels';
 import { useVodFavoritesStore } from '../stores/vodFavoritesStore';
 import { useVodMetadataOverridesStore } from '../stores/vodMetadataOverridesStore';
@@ -165,9 +165,6 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
   const [contextMenu, setContextMenu] = useState<{ sourceId: string; sourceName: string; x: number; y: number } | null>(null);
   const [manageCategoriesSource, setManageCategoriesSource] = useState<{ id: string; name: string } | null>(null);
 
-  // View to return to after a title search started from the home rows
-  const [prevViewState, setPrevViewState] = useState<{ categoryId: string | null } | null>(null);
-
   // Category state - use the appropriate store based on type
   const moviesCategory = useMoviesCategory();
   const setMoviesCategory = useSetMoviesCategory();
@@ -233,6 +230,14 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
   const setSelectedItem = type === 'movie' ? setMoviesSelectedItem : setSeriesSelectedItem;
   const searchQuery = type === 'movie' ? moviesSearchQuery : seriesSearchQuery;
   const setSearchQuery = type === 'movie' ? setMoviesSearchQuery : setSeriesSearchQuery;
+  // From 2 letters on and after a pause: one letter would load nearly the whole library.
+  // Local files and the portal search have a search of their own.
+  const pausedQuery = useDebouncedValue(searchQuery, 300).trim();
+  const searchText =
+    searchQuery.trim().length >= 2 && pausedQuery.length >= 2 &&
+    selectedCategoryId !== 'local' && selectedCategoryId !== STALKER_SERVER_SEARCH_ID
+      ? pausedQuery
+      : undefined;
   const selectedSeason = type === 'series' ? seriesSelectedSeason : undefined;
   const setSelectedSeason = type === 'series' ? setSeriesSelectedSeason : () => {};
 
@@ -249,11 +254,11 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
   const { movies: recentlyWatchedMoviesData, loading: recentlyWatchedMoviesLoading } = useRecentlyWatchedMovies(20);
   const { series: recentlyWatchedSeriesData, loading: recentlyWatchedSeriesLoading } = useRecentlyWatchedSeries(20);
   
-  // Extract items from RecentlyWatchedItem wrappers
+  // Continue watching: what was started and not finished (everything watched is under Recently Watched)
   const recentlyWatchedItems = useMemo(
     () => (type === 'movie' 
-      ? recentlyWatchedMoviesData.map(m => m.item)
-      : recentlyWatchedSeriesData.map(s => s.item)),
+      ? recentlyWatchedMoviesData.filter(isUnfinished).map(m => m.item)
+      : recentlyWatchedSeriesData.filter(isUnfinished).map(s => s.item)),
     [type, recentlyWatchedMoviesData, recentlyWatchedSeriesData]
   );
   const recentlyWatchedLoading = type === 'movie' ? recentlyWatchedMoviesLoading : recentlyWatchedSeriesLoading;
@@ -483,7 +488,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     if (recentlyWatchedItems.length > 0) {
       rows.push({
         key: 'recently-watched',
-        title: i18n.t('vod:recentlyWatched'),
+        title: i18n.t('vod:continueWatching'),
         items: recentlyWatchedItems,
         loading: false,
         progressData: recentlyWatchedProgressMap,
@@ -493,7 +498,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     } else if (recentlyWatchedLoading) {
       rows.push({
         key: 'recently-watched',
-        title: i18n.t('vod:recentlyWatched'),
+        title: i18n.t('vod:continueWatching'),
         items: [],
         loading: true,
       });
@@ -562,9 +567,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     if (item.source_id === 'tmdb') {
       const title = item.title || item.name || '';
       if (title) {
-        setPrevViewState({ categoryId: selectedCategoryId });
         setSearchQuery(title);
-        setSelectedCategoryId('all');
         setSelectedItem(null);
         setSelectedSeason(undefined);
       }
@@ -585,16 +588,14 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     }
     
     setSelectedItem(item);
-  }, [type, recentlyWatchedEpisodeData, selectedCategoryId]);
+  }, [type, recentlyWatchedEpisodeData]);
 
   // Handle clicks from Recent view (includes season/episode info for series)
   const handleRecentItemClick = useCallback((item: MediaItem, seasonNum?: number, episodeNum?: number, episodeTitle?: string) => {
     if (item.source_id === 'tmdb') {
       const title = item.title || item.name || '';
       if (title) {
-        setPrevViewState({ categoryId: selectedCategoryId });
         setSearchQuery(title);
-        setSelectedCategoryId('all');
         setSelectedItem(null);
         setSelectedSeason(undefined);
       }
@@ -609,7 +610,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     }
     
     setSelectedItem(item);
-  }, [type, selectedCategoryId]);
+  }, [type]);
 
   const handlePlay = useCallback((info: VodPlayInfo, targetMode?: VodPlayerMode) => {
     if (onPlay) {
@@ -855,20 +856,17 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     setSelectedCategoryId(id);
     setSelectedItem(null);
     setSearchQuery('');
-    setPrevViewState(null);
   }, [setSelectedCategoryId, setSearchQuery]);
 
   const handleSidebarBack = useCallback(() => {
-    if (searchQuery.trim() && prevViewState) {
+    if (searchQuery.trim()) {
       setSearchQuery('');
-      setSelectedCategoryId(prevViewState.categoryId);
-      setPrevViewState(null);
     } else {
       if (onClose) {
         onClose();
       }
     }
-  }, [searchQuery, prevViewState, onClose]);
+  }, [searchQuery, setSearchQuery, onClose]);
 
   // Handle mouse back button and browser back - close detail view
   useEffect(() => {
@@ -878,12 +876,10 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
           e.preventDefault();
           e.stopPropagation();
           setSelectedItem(null);
-        } else if (searchQuery.trim() && prevViewState) {
+        } else if (searchQuery.trim()) {
           e.preventDefault();
           e.stopPropagation();
           setSearchQuery('');
-          setSelectedCategoryId(prevViewState.categoryId);
-          setPrevViewState(null);
         } else if (onClose) {
           e.preventDefault();
           e.stopPropagation();
@@ -914,12 +910,9 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
     shortcuts,
     selectedItem,
     searchQuery,
-    prevViewState,
     onClose,
     setSelectedItem,
     setSearchQuery,
-    setSelectedCategoryId,
-    setPrevViewState,
   ]);
 
   // Labels
@@ -941,20 +934,7 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
         type={type}
         onBack={handleSidebarBack}
         searchQuery={searchQuery}
-        onSearchChange={(query) => {
-          if (query.trim() && !searchQuery.trim() && !prevViewState) {
-            setPrevViewState({ categoryId: selectedCategoryId });
-          }
-          setSearchQuery(query);
-          if (query.trim() && selectedCategoryId === null) {
-            setSelectedCategoryId('all');
-          }
-        }}
-        onSearchSubmit={() => {
-          if (searchQuery.trim() && selectedCategoryId === null) {
-            setSelectedCategoryId('all');
-          }
-        }}
+        onSearchChange={setSearchQuery}
         onContextMenu={(e, sourceId, sourceName) => {
           setContextMenu({ sourceId, sourceName, x: e.clientX, y: e.clientY });
         }}
@@ -964,7 +944,16 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
         showServerSearch={showServerSearch}
       />        {/* Main content */}
         <main className="vod-page__content">
-        {selectedCategoryId === STALKER_SERVER_SEARCH_ID && showServerSearch ? (
+        {searchText ? (
+          // Searching looks in every playlist, whatever category is open behind it.
+          <VodBrowse
+            type={browseType}
+            categoryId={null}
+            categoryName={`All ${typeLabel}`}
+            search={searchText}
+            onItemClick={handleItemClick}
+          />
+        ) : selectedCategoryId === STALKER_SERVER_SEARCH_ID && showServerSearch ? (
           // Portal-side search: results replace the browse grid, and their state is
           // cached in the session store so returning from a detail page restores them.
           <StalkerServerSearchView type={browseType} onOpenItem={handleItemClick} />
@@ -974,7 +963,6 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
             type={browseType}
             categoryId={null}
             categoryName={`All ${typeLabel}`}
-            search={searchQuery || undefined}
             onItemClick={handleItemClick}
           />
         ) : selectedCategoryId === 'recent' ? (
@@ -1010,7 +998,6 @@ export function VodPage({ type, onPlay, onClose, vodPlayerMode, onSelectVodPlaye
             type={browseType}
             categoryId={selectedCategoryId}
             categoryName={selectedCategory.name}
-            search={searchQuery || undefined}
             onItemClick={handleItemClick}
           />
         ) : (

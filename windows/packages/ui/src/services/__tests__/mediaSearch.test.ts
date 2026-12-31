@@ -9,6 +9,7 @@ import {
   searchGuide,
   searchMovies,
   searchSeries,
+  titleListSql,
 } from '../mediaSearch';
 
 // `node:sqlite` needs Node 22.5+. Skipped rather than failed where it isn't available.
@@ -97,6 +98,14 @@ suite('media search', () => {
     expect(ids(await listPastPrograms('news', open()))).toEqual(['past']);
     expect(ids(await listPastPrograms('newsb', open()))).toEqual(['pastb']);
     expect(await channelsWithoutPastGuide(open())).toEqual(['gone', 'other']);
+  });
+
+  it('reads the same titles into memory as the database search finds', async () => {
+    const list = async (kind: 'channels' | 'movies' | 'series') =>
+      (await open()(titleListSql(kind), [JSON.stringify(both)])).map((row) => Object.values(row as object));
+    expect((await list('channels')).map(([id]) => id)).toEqual(['news', 'newsb', 'mine']);
+    expect(await list('movies')).toEqual([['m2', 'Along Came a Spider'], ['m1', 'Spider Man EN - Spider Man']]);
+    expect((await list('series')).map(([id]) => id)).toEqual(['s1']);
   });
 
   it('treats quotes and wildcards in the search as plain text', async () => {

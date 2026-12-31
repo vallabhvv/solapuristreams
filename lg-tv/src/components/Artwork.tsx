@@ -22,6 +22,11 @@ function initialsOf(title: string): string {
   );
 }
 
+/** TMDB pictures are asked at about the size they are shown (originals are many times bigger). */
+function sized(url: string | undefined, backdrop: boolean): string {
+  return (url?.trim() ?? '').replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)[^/]+\//, (_m, base: string) => `${base}${backdrop ? 'w1280' : 'w342'}/`);
+}
+
 /**
  * TV artwork loader: shows cached fallbackUrl immediately underneath while primary loads,
  * unmounting fallback on primary success and showing crisp initials if both fail.
@@ -40,11 +45,10 @@ export function Artwork({ url, fallbackUrl, title, backdrop = false, fit = 'cove
     setFailedFallback(false);
   }, [fallbackUrl]);
 
-  const primary = url?.trim() && !failedPrimary ? url.trim() : null;
-  const fallback =
-    fallbackUrl?.trim() && fallbackUrl.trim() !== primary && !failedFallback && (!primary || !loadedPrimary)
-      ? fallbackUrl.trim()
-      : null;
+  const wanted = sized(url, backdrop);
+  const second = sized(fallbackUrl, backdrop);
+  const primary = wanted && !failedPrimary ? wanted : null;
+  const fallback = second && second !== primary && !failedFallback && (!primary || !loadedPrimary) ? second : null;
 
   return (
     <div
@@ -69,6 +73,7 @@ export function Artwork({ url, fallbackUrl, title, backdrop = false, fit = 'cove
           src={fallback}
           alt=""
           loading="lazy"
+          decoding="async"
           onError={() => setFailedFallback(true)}
           style={{
             position: 'absolute',
@@ -85,6 +90,7 @@ export function Artwork({ url, fallbackUrl, title, backdrop = false, fit = 'cove
           src={primary}
           alt=""
           loading="lazy"
+          decoding="async"
           onLoad={() => setLoadedPrimary(true)}
           onError={() => setFailedPrimary(true)}
           style={{

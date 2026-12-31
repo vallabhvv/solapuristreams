@@ -400,7 +400,12 @@
     "daysCount_zero": "{{count}} dni",
     "resultsCount_two": "{{count}} wyniki",
     "resultsCount_zero": "{{count}} wyniki",
-    "syncPerformanceNote": "Podczas synchronizacji wydajność może być wolniejsza."
+    "syncPerformanceNote": "Podczas synchronizacji wydajność może być wolniejsza.",
+    "oneStreamNotPlaylist": "Ten link to pojedynczy strumień, a nie playlista. Otwórz go w sekcji Pojedynczy strumień.",
+    "noChannelsInAnswer": "Playlista wróciła pusta. Twoje kanały zostały zachowane.",
+    "downloadEmpty": "Serwer nie wysłał nic do zapisania.",
+    "downloadIsPage": "Serwer wysłał stronę internetową zamiast filmu.",
+    "downloadContinues": "Utracono połączenie. Wznawianie automatyczne…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Filmy",
       "series": "Seriale",
       "liveTv": "Telewizja na żywo",
-      "settings": "Ustawienia"
+      "settings": "Ustawienia",
+      "stream": "Pojedynczy strumień"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Wyszukiwanie na serwerze",
     "stalkerServerSearchLoadAllResults": "Wczytaj wszystkie wyniki",
     "stalkerServerSearchAllSources": "Wszystkie źródła Stalker",
-    "stalkerServerSearchProgressSources": "Przeszukiwanie serwerów ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Przeszukiwanie serwerów ({{current}}/{{total}})...",
+    "continueWatching": "Oglądaj dalej"
   },
   "dvr": {
     "resetTitle": "Przywróć",
@@ -3194,7 +3201,30 @@
       "fetching": "Pobieranie informacji o dostawcy...",
       "dismissHintEsc": "Zamyka się automatycznie za {{seconds}}s · Naciśnij Esc, aby zamknąć",
       "dismissHint": "Zamyka się automatycznie za {{seconds}}s · Naciśnij Esc lub {{key}}, aby zamknąć"
-    }
+    },
+    "protectedStream": "Ten strumień jest chroniony i nie można go tu odtworzyć.",
+    "smoothStream": "Tego typu strumienia (SmoothStreaming) nie można tu odtworzyć.",
+    "noInternet": "Brak połączenia z internetem",
+    "noInternetAdvice": "Odtwarzanie wznowi się samo, gdy wróci internet.",
+    "serverBusy": "Serwer jest zajęty",
+    "serverBusyAdvice": "Zbyt wielu widzów lub awaria u dostawcy. Spróbuj ponownie za chwilę.",
+    "notPlayable": "Nie można odtworzyć tego strumienia",
+    "notPlayableAdvice": "Może nie nadawać albo mieć format, którego aplikacja nie otworzy.",
+    "capSound": "Dźwięk",
+    "capSubtitles": "Napisy",
+    "capFullScreen": "Pełny ekran",
+    "capGuide": "Program",
+    "capInfo": "Info",
+    "capConnection": "Połączenie",
+    "capPicture": "Obraz",
+    "capSmallWindow": "Małe okno",
+    "capSpeed": "Prędkość",
+    "chooseChannel": "Wybierz kanał",
+    "layout3x2": "6 okien",
+    "layout3x2Desc": "3 w poziomie, 2 w pionie",
+    "layout3x3": "9 okien",
+    "layout3x3Desc": "3 w poziomie, 3 w pionie",
+    "connectionLimit": "Dozwolone połączenia tej playlisty: {{count}}. Kolejne okna mogą się nie otworzyć."
   },
   "cast": {
     "disabledTitle": "Google Cast (wyłączone)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Wszystkie playlisty",
     "pickChannel": "Wybierz kanał, aby zobaczyć minione programy",
     "noChannels": "Żadna z Twoich playlist nie oferuje funkcji catch-up"
+  },
+  "singleStream": {
+    "url": "Adres strumienia",
+    "hint": "Odtwarza linki HLS, DASH, TS, MP4. Strumień nie jest zapisywany jako playlista.",
+    "keys": "Klucze ClearKey (kid:key)",
+    "ownAgent": "Własny User-Agent",
+    "history": "Historia",
+    "saveHistory": "Zapisuj historię",
+    "sortNewest": "Od najnowszych",
+    "sortOldest": "Od najstarszych",
+    "sortName": "Według nazwy",
+    "deleteAll": "Usuń wszystko",
+    "deleteAllAsk": "Usunąć całą historię?",
+    "noHistory": "Jeszcze nic nie odtworzono.",
+    "errEmpty": "Wpisz adres.",
+    "errAddress": "Adres musi zaczynać się od http://, https://, rtmp:// lub rtsp://",
+    "errAgent": "Wpisz User-Agent.",
+    "errKeys": "Klucze wyglądają tak: kid:key, po 32 znaki."
+  },
+  "playlistCard": {
+    "validUntil": "Ważna do",
+    "never": "Bez daty końcowej",
+    "expired": "Wygasła",
+    "daysLeft": "Pozostało dni: {{count}}",
+    "connections": "Połączenia",
+    "activeOfMax": "{{active}} z {{max}} w użyciu",
+    "atMost": "Do {{max}}",
+    "allInUse": "Wszystkie w użyciu",
+    "channels": "Kanały",
+    "updated": "Ostatnia aktualizacja",
+    "choose": "Wybierz kanał, aby zacząć oglądać."
   }
 }

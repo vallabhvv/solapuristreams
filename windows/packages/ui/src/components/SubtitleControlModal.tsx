@@ -28,10 +28,12 @@ import { useSubtitleDebugStore } from '../stores/subtitleDebugStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { SubtitleDiagnosticsModal } from './SubtitleDiagnosticsModal';
 import { cleanTitleForSearch } from '../utils/cleanTitle';
+import { useMenuAnchor } from '../hooks/useMenuAnchor';
 import { db } from '../db';
 import { fetchVodProviderTmdbId } from '../db/sync';
 import type { VodPlayInfo } from '../types/media';
 import './SubtitleControlModal.css';
+import { useEscape } from '../hooks/useEscape';
 
 interface Track {
   id: number;
@@ -210,6 +212,8 @@ export function SubtitleControlModal({
   vodMediaId,
 }: SubtitleControlModalProps) {
   const { t } = useTranslation('subtitles');
+  const anchor = useMenuAnchor(isOpen, 'subtitle');
+  useEscape(isOpen, onClose);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -310,15 +314,6 @@ export function SubtitleControlModal({
     autoSearchRef.current = false;
   }, [vodTitle, vodYear, seasonNum]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
 
   const loadSettings = async (): Promise<{ key: string; osToken: string; prefProvider: string; defaultLanguage: string }> => {
     try {
@@ -1261,8 +1256,8 @@ export function SubtitleControlModal({
     : openSubtitlesSubtitles;
 
   return (
-    <div className="subtitle-modal-overlay">
-      <div className="subtitle-modal">
+    <div className={`subtitle-modal-overlay${anchor ? ' anchored' : ''}`}>
+      <div className="subtitle-modal" style={anchor}>
         <div className="subtitle-modal-header">
           <div className="subtitle-modal-header-top">
             <h3>{t('header')}</h3>

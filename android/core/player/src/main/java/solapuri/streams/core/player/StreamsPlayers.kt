@@ -30,23 +30,34 @@ object StreamsPlayers {
     /**
      * [handleAudioFocus]: true for the single full-screen player. Multi-screen passes false, because several players
      * requesting audio focus would pause each other; it mutes all but one instead.
+     * [small]: one of several windows. A short buffer (nine full ones do not fit in a TV stick's memory), sound the app
+     * can mute, and no software decoder as a last resort: one slow window would make all of them stutter.
      */
-    fun create(context: Context, handleAudioFocus: Boolean = true, preferSoftwareAudio: Boolean = false, deinterlace: Boolean = false): ExoPlayer {
+    fun create(context: Context, handleAudioFocus: Boolean = true, preferSoftwareAudio: Boolean = false, deinterlace: Boolean = false, small: Boolean = false): ExoPlayer {
         val graph = context.appGraph
         // Network streams through the app's HTTP client (tapped for recordings), with each stream's own headers and
         // DRM licence from the playlist; DASH and HLS. MPEG-TS (also inside HLS): playback starts at a real keyframe,
         // H.264 frames are split the right way for each stream and interlaced fields are joined (see
         // StreamsTsReaders). What the readers learn about the stream is kept per player ([scanOf]).
-        val scan = StreamScan()
+        val options = graph.options.options.value
+        // Settings › Playback › Video decoder: Software tries the device's software video decoders first.
+        val videoDecoders = androidx.media3.exoplayer.mediacodec.MediaCodecSelector { mime, secure, tunneling ->
+            val infos = androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+            if (options.softwareVideo && MimeTypes.isVideo(mime)) infos.sortedBy { it.hardwareAccelerated } else infos
+        }
+        // Asked once per player, on the loading thread, at the first interlaced picture.
+        val scan = StreamScan(joinFields = {
+            val decoder = runCatching { videoDecoders.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).firstOrNull()?.name }.getOrNull()
+            decoder != null && FieldJoining.wantedBy(decoder)
+        })
         val mediaSources = StreamsMediaSourceFactory(context, graph.httpClient, scan)
         // Extension renderers (the FFmpeg audio decoders, when the app is built with them) are used only when the
         // device has no decoder of its own for a format, e.g. AC3/DTS on phones where those are disabled, unless
         // the user picked the software audio decoder for this stream (player options).
-        val options = graph.options.options.value
         val renderers = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? {
                 // Settings › Playback › Audio passthrough off: always decode to PCM (no Dolby/DTS bitstream to the TV/AVR).
-                val sink = if (options.bool(Opt.PASSTHROUGH)) {
+                val sink = if (options.bool(Opt.PASSTHROUGH) && !small) {
                     super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams)
                 } else {
                     @Suppress("DEPRECATION")
@@ -78,23 +89,16 @@ object StreamsPlayers {
                 }
             }
         }
-            .setEnableDecoderFallback(true)
-            // Settings › Playback › Video decoder: Software tries the device's software video decoders first.
-            .setMediaCodecSelector { mime, secure, tunneling ->
-                val infos = androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
-                if (options.softwareVideo && MimeTypes.isVideo(mime)) infos.sortedBy { it.hardwareAccelerated } else infos
-            }
+            .setEnableDecoderFallback(!small)
+            .setMediaCodecSelector(videoDecoders)
             .setExtensionRendererMode(
                 // Settings › Playback › Audio decoder: Software prefers the FFmpeg decoders everywhere.
                 if (preferSoftwareAudio || graph.options.options.value.softwareAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
             )
         // Start playing after 0.5 s of buffered video (ExoPlayer's default waits for 2.5 s), and after 1.5 s when it
         // had to rebuffer (default 5 s): channel changes feel like a set-top box. Up to 50 s is buffered ahead.
-        val loadControl = DefaultLoadControl.Builder()
-            // Settings › Playback › Buffer size (Small = 0.5 s / 1.5 s, the set-top-box feel).
-            .setBufferDurationsMs(15_000, 50_000, graph.options.options.value.bufferSize.startMs, graph.options.options.value.bufferSize.rebufferMs)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        // Settings › Playback › Buffer size (Small = 0.5 s / 1.5 s, the set-top-box feel).
+        val loadControl = StreamsLoadControl(small, options.bufferSize.startMs, options.bufferSize.rebufferMs)
         val player = ExoPlayer.Builder(context, renderers)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSources)
@@ -117,12 +121,44 @@ object StreamsPlayers {
         val effect = if (deinterlace && !effectsBroken) DeinterlaceEffect() else null
         val withEffect = effect != null && runCatching { player.setVideoEffects(listOf(effect)) }.isSuccess
         if (effect != null && !withEffect) effectsBroken = true
-        engines[player] = Engine(scan, if (withEffect) effect else null)
+        engines[player] = Engine(scan, if (withEffect) effect else null, loadControl)
         return player
     }
 
     /** What [create] set up for a player: its stream scan and, for a deinterlacing player, the effect. */
-    private class Engine(val scan: StreamScan, val deinterlace: DeinterlaceEffect?)
+    private class Engine(val scan: StreamScan, val deinterlace: DeinterlaceEffect?, val loadControl: StreamsLoadControl)
+
+    /**
+     * How much is loaded before playback starts. After a network stall the player first fills its buffer again; a track
+     * change looks the same to it, although everything is there: [trackChanged] lets it play on at once.
+     */
+    private class StreamsLoadControl(small: Boolean, startMs: Int, rebufferMs: Int) : DefaultLoadControl(
+        androidx.media3.exoplayer.upstream.DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+        // Each value twice: for streams and for files on the device.
+        if (small) 4_000 else 15_000, if (small) 4_000 else 15_000,
+        if (small) 10_000 else 50_000, if (small) 10_000 else 50_000,
+        startMs, startMs, rebufferMs, rebufferMs,
+        if (small) SMALL_BUFFER_BYTES else C.LENGTH_UNSET, !small, !small, DefaultLoadControl.DEFAULT_BACK_BUFFER_DURATION_MS, DefaultLoadControl.DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME,
+    ) {
+        @Volatile
+        private var quickUntil = 0L
+
+        fun trackChanged() {
+            quickUntil = android.os.SystemClock.elapsedRealtime() + 6_000
+        }
+
+        override fun shouldStartPlayback(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
+            if (super.shouldStartPlayback(parameters)) return true
+            if (parameters.bufferedDurationUs < QUICK_START_US || android.os.SystemClock.elapsedRealtime() > quickUntil) return false
+            quickUntil = 0 // once: a real stall afterwards fills the buffer as usual
+            return true
+        }
+    }
+
+    /** Call just before another audio, video or subtitle track is chosen in [player]. */
+    fun trackChanged(player: Player?) {
+        (player as? ExoPlayer)?.let { engines[it] }?.loadControl?.trackChanged()
+    }
 
     private val engines: MutableMap<ExoPlayer, Engine> = java.util.Collections.synchronizedMap(java.util.WeakHashMap())
 
@@ -202,7 +238,10 @@ object StreamsPlayers {
 
     private var interlacedStreams: MutableSet<String>? = null
 
-    private fun interlacedKey(item: PlayableItem) = "${item.request.playlistId}|${PlayerHandoff.mediaIdFor(item.request).substringBefore('@')}"
+    /** A single stream's address is kept as a hash only (it may contain a login). */
+    private fun interlacedKey(item: PlayableItem) =
+        if (item.request.kind == solapuri.streams.core.model.ContentKind.STREAM) "STREAM:${item.request.itemId.hashCode()}"
+        else "${item.request.playlistId}|${PlayerHandoff.mediaIdFor(item.request).substringBefore('@')}"
 
     private fun interlacedSet(context: Context): MutableSet<String> = interlacedStreams ?: run {
         val stored = context.getSharedPreferences(SCAN_PREFS, Context.MODE_PRIVATE).getStringSet(SCAN_INTERLACED, emptySet()).orEmpty()
@@ -221,6 +260,8 @@ object StreamsPlayers {
         context.getSharedPreferences(SCAN_PREFS, Context.MODE_PRIVATE).edit().putStringSet(SCAN_INTERLACED, copy).apply()
     }
 
+    private const val SMALL_BUFFER_BYTES = 12 * 1024 * 1024
+    private const val QUICK_START_US = 250_000L
     private const val SCAN_PREFS = "stream_scan"
     private const val SCAN_INTERLACED = "interlaced"
 
@@ -343,7 +384,7 @@ object StreamsPlayers {
     /** A short, user-facing explanation of a playback error. */
     fun describe(error: PlaybackException): String = when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Cannot connect to the stream."
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> solapuri.streams.core.data.noInternet() ?: "Cannot connect to the stream."
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The stream is unavailable (the server refused it)."
         PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "This stream no longer exists."
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
@@ -355,6 +396,17 @@ object StreamsPlayers {
         in PlaybackException.ERROR_CODE_DRM_UNSPECIFIED..PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED ->
             "This protected stream could not be unlocked (the licence was refused or is missing)."
         else -> "Playback failed (${error.errorCodeName})."
+    }
+
+    /**
+     * [player] fell behind what the server still keeps of the live stream (after a pause or a slow network): it plays
+     * on from live. False when [error] was something else.
+     */
+    fun rejoinLive(player: Player?, error: PlaybackException): Boolean {
+        if (player == null || error.errorCode != PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) return false
+        player.seekToDefaultPosition()
+        player.prepare()
+        return true
     }
 
     /** Network and HTTP problems that are often temporary (provider refusing a connection, timeouts). */

@@ -94,7 +94,6 @@ fun CatchUpScreen(onBack: () -> Unit) {
     val media = mediaViewModel()
     val jobs by media.jobs.collectAsStateWithLifecycle()
     val withPermissions = rememberSavePermissions()
-    MediaMessages(media)
     val download: (Channel, Programme) -> Unit = { c, p -> withPermissions { media.downloadCatchUp(vm.playRequest(c, p), p.title, c.name) } }
 
     AuroraBackground(Modifier.fillMaxSize(), animate = false) {
@@ -269,9 +268,8 @@ private fun ProgrammePane(
                                     Text(p.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     p.description?.let { Text(it.take(200), style = MaterialTheme.typography.bodySmall, color = extras.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
-                                DownloadIcon(jobs.firstOrNull { it.kind == MediaKind.CATCHUP && it.itemId == channel.id && it.startMs == p.startMs && it.status != MediaStatus.CANCELLED }) {
-                                    onDownload(channel, p)
-                                }
+                                val job = jobs.firstOrNull { it.kind == MediaKind.CATCHUP && it.itemId == channel.id && it.startMs == p.startMs && it.status != MediaStatus.CANCELLED }
+                                if (state.canSave || job != null) DownloadIcon(job) { onDownload(channel, p) }
                                 Icon(Icons.Filled.PlayArrow, contentDescription = "Watch", tint = extras.focusRing, modifier = Modifier.size(22.dp))
                             }
                         }

@@ -377,7 +377,7 @@ export function SettingsTextDialog({
         }}
         style={{
           width: 440,
-          maxWidth: '92vw',
+          maxWidth: '92%',
           background: 'var(--surface)',
           border: '1px solid var(--divider)',
           borderRadius: 16,
@@ -479,7 +479,7 @@ export function SettingsConfirmDialog({
         }}
         style={{
           width: 440,
-          maxWidth: '92vw',
+          maxWidth: '92%',
           background: 'var(--surface)',
           border: '1px solid var(--divider)',
           borderRadius: 16,

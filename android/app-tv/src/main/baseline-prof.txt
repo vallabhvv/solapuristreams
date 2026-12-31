@@ -9,6 +9,18 @@ HSPLandroidx/compose/foundation/**->**(**)**
 HSPLandroidx/compose/animation/**->**(**)**
 HSPLandroidx/compose/material3/**->**(**)**
 HSPLandroidx/tv/material3/**->**(**)**
-HSPLandroidx/media3/exoplayer/**->**(**)**
-HSPLandroidx/media3/extractor/ts/**->**(**)**
+HSPLandroidx/media3/**->**(**)**
 HSPLcoil3/**->**(**)**
+# What those use on every key press and every row.
+HSPLandroidx/collection/**->**(**)**
+HSPLandroidx/lifecycle/**->**(**)**
+HSPLandroidx/paging/**->**(**)**
+HSPLandroidx/navigation/**->**(**)**
+HSPLandroidx/activity/**->**(**)**
+HSPLandroidx/core/**->**(**)**
+HSPLandroidx/room/**->**(**)**
+HSPLandroidx/sqlite/**->**(**)**
+HSPLkotlin/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**
+HSPLokio/**->**(**)**
+HSPLokhttp3/**->**(**)**

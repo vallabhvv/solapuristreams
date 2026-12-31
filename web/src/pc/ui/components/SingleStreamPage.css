@@ -1,0 +1,158 @@
+/* Single stream page. The frame, toolbar and fields are those of the Catch-up page (cu-*). */
+@import './CatchupPage.css';
+
+.ss-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ss-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(480px, 45%);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  padding: 20px;
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--surface-border, #2B2A31);
+}
+
+.ss-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-secondary, #ABA7B4);
+}
+
+.ss-field .cu-field {
+  width: 100%;
+}
+
+.ss-error {
+  color: var(--text-primary, #F1EFF4);
+  border-inline-start: 3px solid var(--accent-primary, #A48FD8);
+  padding-inline-start: 8px;
+}
+
+.ss-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary, #ABA7B4);
+}
+
+.ss-play {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 10px 32px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent-primary, #A48FD8);
+  color: #17131F;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ss-play:hover {
+  background: var(--accent-secondary, #9480CC);
+}
+
+.ss-history {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.ss-history-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+}
+
+.ss-history-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary, #F1EFF4);
+}
+
+.ss-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-secondary, #ABA7B4);
+  cursor: pointer;
+}
+
+.ss-save input {
+  accent-color: var(--accent-primary, #A48FD8);
+}
+
+.ss-list {
+  flex: 1;
+  margin: 0;
+  padding: 0 12px 20px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.ss-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+}
+
+.ss-list li:hover {
+  background: var(--surface-hover, #232228);
+}
+
+.ss-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px;
+  border: none;
+  background: none;
+  color: var(--text-primary, #F1EFF4);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ss-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.88rem;
+}
+
+.ss-item-when {
+  font-size: 0.75rem;
+  color: var(--text-secondary, #ABA7B4);
+}
+
+.ss-text-btn {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-accent, #C3B4EA);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.ss-text-btn:hover {
+  background: var(--surface-active, #2D2C33);
+}

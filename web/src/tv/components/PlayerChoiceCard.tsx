@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
+import { pageRect } from '../services/pointer';
 import { moveFocusInList } from '../services/spatialNav';
 import { RadioDot } from './SettingsRows';
 
@@ -21,6 +22,8 @@ export interface PlayerChoiceOption {
   selected: boolean;
   radio?: boolean;
   dividerBefore?: boolean;
+  /** Something is done, nothing is chosen: the card closes. After a choice it stays, with the new one marked. */
+  action?: boolean;
   onPick?: () => void;
 }
 
@@ -39,13 +42,53 @@ interface Props {
 }
 
 /**
- * Exact Android TV bottom-right ChoiceCard (PlayerUi.kt lines 1468-1584):
+ * Android TV's AnchoredCard: grows out of the button that was pressed, above it or below it, at most 60 % of the height (without a
+ * button on the screen: bottom right). The mark glides to what is chosen:
  * displays Video quality, Audio track, Audio delay stepper, Subtitles, Display mode,
  * Speed, Sleep timer, or Channel/Stream options with D-pad focus trapped cleanly inside.
  */
 export function PlayerChoiceCard({ title, options, emptyMessage, audioDelay, onClose, onInteraction }: Props) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const minusRef = useRef<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const markRef = useRef<HTMLElement | null>(null);
+  const [opener] = useState(() => {
+    const el = document.activeElement;
+    return el?.closest('.tv-action-btn, .tv-pill-focus') ? pageRect(el) : null;
+  });
+  const inUse = options.find((o) => o.selected)?.value;
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => setPicked(null), [inUse]);
+  const isMarked = (o: PlayerChoiceOption) => (picked === null || o.action ? o.selected : o.value === picked);
+
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const screen = card?.parentElement && pageRect(card.parentElement);
+    if (!card || !screen) return;
+    const height = screen.bottom - screen.top;
+    const below = opener !== null && (opener.top + opener.bottom) / 2 < height / 2;
+    const room = !opener ? height - 130 : below ? height - opener.bottom - 28 : opener.top - 28;
+    card.style.maxHeight = `${Math.min(room, height * 0.6)}px`;
+    if (!opener) return;
+    const middle = (opener.left + opener.right) / 2;
+    const left = Math.max(40, Math.min(middle - card.offsetWidth / 2, screen.right - card.offsetWidth - 40));
+    card.style.left = `${left}px`;
+    card.style.right = 'auto';
+    card.style.bottom = 'auto';
+    card.style.top = `${below ? opener.bottom + 8 : opener.top - 8 - card.offsetHeight}px`;
+    card.style.transformOrigin = `${middle - left}px ${below ? 0 : 100}%`;
+  }, [opener, options.length, title]);
+  // The mark behind the row in use.
+  useLayoutEffect(() => {
+    const mark = markRef.current;
+    const row = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
+    if (!mark) return;
+    mark.style.opacity = row ? '1' : '0';
+    if (row) {
+      mark.style.height = `${row.offsetHeight}px`;
+      mark.style.transform = `translateY(${row.offsetTop}px)`;
+    }
+  });
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -104,7 +147,7 @@ export function PlayerChoiceCard({ title, options, emptyMessage, audioDelay, onC
           right: 48,
           bottom: 100,
           width: 300,
-          maxHeight: '64vh',
+          animation: 'tv-grow 220ms cubic-bezier(0.2, 0.9, 0.3, 1.1)',
           borderRadius: 18,
           background: 'rgba(26, 25, 30, 0.96)',
           border: '1px solid var(--divider)',
@@ -190,7 +233,8 @@ export function PlayerChoiceCard({ title, options, emptyMessage, audioDelay, onC
             )}
           </div>
         ) : (
-          <div className="no-scrollbar" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2, padding: '0 8px 4px' }}>
+          <div ref={listRef} className="no-scrollbar" style={{ position: 'relative', overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '0 8px 4px' }}>
+            <i ref={markRef} style={{ position: 'absolute', top: 0, left: 8, right: 8, borderRadius: 12, background: 'var(--selected-bg)', opacity: 0, transition: 'transform 260ms cubic-bezier(0.3, 0.9, 0.3, 1.1), height 160ms', pointerEvents: 'none' }} />
             {options.length === 0 ? (
               <div style={{ padding: '12px 14px', fontSize: 13, color: 'var(--text2)' }}>{emptyMessage}</div>
             ) : (
@@ -201,15 +245,18 @@ export function PlayerChoiceCard({ title, options, emptyMessage, audioDelay, onC
                   )}
                   <button
                     type="button"
-                    data-selected={opt.selected ? 'true' : undefined}
+                    data-selected={isMarked(opt) ? 'true' : undefined}
+                    aria-pressed={opt.action ? undefined : isMarked(opt)}
                     disabled={!opt.onPick}
                     onClick={() => {
                       onInteraction();
                       opt.onPick?.();
-                      onClose();
+                      if (opt.action) onClose();
+                      else setPicked(opt.value);
                     }}
                     className="tv-focusable tv-row-focus"
                     style={{
+                      position: 'relative',
                       width: '100%',
                       minHeight: 44,
                       padding: '8px 12px',
@@ -225,14 +272,14 @@ export function PlayerChoiceCard({ title, options, emptyMessage, audioDelay, onC
                       cursor: opt.onPick ? 'pointer' : 'default',
                     }}
                   >
-                    {opt.radio && <RadioDot selected={opt.selected} />}
+                    {opt.radio && <RadioDot selected={isMarked(opt)} />}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         className="tv-row-strong"
                         style={{
                           fontSize: 16,
-                          fontWeight: opt.selected ? 600 : 400,
-                          color: opt.selected ? 'var(--accent-text)' : opt.onPick ? 'var(--text)' : 'var(--text2)',
+                          fontWeight: isMarked(opt) ? 600 : 400,
+                          color: isMarked(opt) ? 'var(--accent-text)' : opt.onPick ? 'var(--text)' : 'var(--text2)',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -246,7 +293,7 @@ export function PlayerChoiceCard({ title, options, emptyMessage, audioDelay, onC
                         </div>
                       )}
                     </div>
-                    {opt.selected && <Check size={18} style={{ color: 'var(--accent-text)', flexShrink: 0 }} />}
+                    {isMarked(opt) && <Check size={18} style={{ color: 'var(--accent-text)', flexShrink: 0 }} />}
                   </button>
                 </div>
               ))

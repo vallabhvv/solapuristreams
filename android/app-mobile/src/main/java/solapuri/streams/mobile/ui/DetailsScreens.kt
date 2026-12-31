@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -41,12 +42,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -72,11 +74,18 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import solapuri.streams.core.data.media.MediaKind
+import solapuri.streams.core.designsystem.PosterHandoff
+import solapuri.streams.core.designsystem.SkeletonLines
+import solapuri.streams.core.designsystem.StreamsDimens
+import solapuri.streams.core.designsystem.StreamsLineIcons
 import solapuri.streams.core.designsystem.StreamsMotion
 import solapuri.streams.core.designsystem.StreamsThemeExtras
+import solapuri.streams.core.designsystem.posterHandoff
 import solapuri.streams.core.designsystem.pressScale
+import solapuri.streams.core.designsystem.skeleton
 import solapuri.streams.core.designsystem.staggeredEnter
 import solapuri.streams.core.model.Episode
 import solapuri.streams.core.model.WatchProgress
@@ -101,13 +110,13 @@ fun MovieDetailsScreen(playlistId: Long, movieId: String, onBack: () -> Unit) {
     val askDelete = remember { mutableStateOf<solapuri.streams.core.data.media.MediaJob?>(null) }
     DownloadDialogs(media, askCancel, askDelete)
     val withPermissions = rememberSavePermissions()
-    MediaMessages(media)
     val landscape = isLandscape()
     val listState = rememberLazyListState()
+    val from = remember { PosterHandoff.take().takeIf { !landscape } }
 
     DetailsSurface {
         when {
-            state.loading && details == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.primary)
+            state.loading && details == null -> Unit // read from the playlist in a moment
             details == null -> Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = 56.dp)) { EmptyMessage(state.error ?: "Movie not found.") }
             else -> {
                 val chips = listOfNotNull(details.releaseDate?.take(4), Texts.duration(details.durationSecs), Texts.rating(details.movie.rating))
@@ -123,18 +132,21 @@ fun MovieDetailsScreen(playlistId: Long, movieId: String, onBack: () -> Unit) {
                     )
                 }
                 val aboutText: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        details.plot?.let { ExpandableText(it) }
-                        details.director?.let { Credit("Director", it) }
-                        details.cast?.let { Credit("Cast", it) }
+                    // Lines stand in for the description until the server has sent it.
+                    Crossfade(state.loading && details.plot == null, animationSpec = tween(280), label = "about") { waiting ->
+                        if (waiting) SkeletonLines(5) else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            details.plot?.let { ExpandableText(it) }
+                            details.director?.let { Credit("Director", it) }
+                            details.cast?.let { Credit("Cast", it) }
+                        }
                     }
                 }
                 val about: LazyListScope.() -> Unit = { item { aboutText() } }
                 if (landscape) {
-                    LandscapeDetails(details.backdrop ?: details.movie.poster, details.movie.poster, details.movie.name, chips, details.genre, actions, about)
+                    LandscapeDetails(details.backdrop, details.movie.poster, details.movie.name, chips, details.genre, actions, about)
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
-                        item { DetailsHeader(details.backdrop ?: details.movie.poster, details.movie.poster, details.movie.name, chips, details.genre) }
+                        item { Box(Modifier.zIndex(1f)) { DetailsHeader(details.backdrop, details.movie.poster, details.movie.name, chips, details.genre, from) } }
                         item {
                             Column(Modifier.padding(horizontal = 20.dp).staggeredEnter(2), verticalArrangement = Arrangement.spacedBy(14.dp)) { actions() }
                         }
@@ -162,22 +174,26 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: String, onBack: () -> Unit) 
     val askDelete = remember { mutableStateOf<solapuri.streams.core.data.media.MediaJob?>(null) }
     DownloadDialogs(media, askCancel, askDelete)
     val withPermissions = rememberSavePermissions()
-    MediaMessages(media)
     val landscape = isLandscape()
     val listState = rememberLazyListState()
+    val from = remember { PosterHandoff.take().takeIf { !landscape } }
+    val waiting = state.refreshing && state.episodesInSeason.isEmpty()
     val chips = listOfNotNull(series?.releaseDate?.take(4), Texts.rating(series?.rating), state.details?.seasons?.size?.takeIf { it > 0 }?.let { Texts.plural(it, "season") })
 
     val actions: @Composable ColumnScope.() -> Unit = {
         state.nextUp?.let { next ->
             val started = state.progress.isNotEmpty()
-            GradientButton(
-                text = "▶  ${if (started) "Continue" else "Play"}  S${next.season} · E${next.number}",
+            PrimaryButton(
+                icon = StreamsLineIcons.Play,
+                text = "${if (started) "Continue" else "Play"}  S${next.season} · E${next.number}",
                 onClick = { Playback.start(context, vm.playRequest(next)) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        (state.extras?.plot ?: series?.plot)?.let { ExpandableText(it) }
-        if (state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth(), color = extras.focusRing)
+        if (waiting) Box(Modifier.fillMaxWidth().height(StreamsDimens.ButtonHeight).clip(RoundedCornerShape(StreamsDimens.RadiusControl)).skeleton())
+        val plot = state.extras?.plot ?: series?.plot
+        if (plot != null) ExpandableText(plot) else if (waiting) SkeletonLines(3)
+        if (state.refreshing && !waiting) LinearProgressIndicator(Modifier.fillMaxWidth(), color = extras.focusRing)
         state.error?.let {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -221,6 +237,7 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: String, onBack: () -> Unit) 
         if (!state.refreshing && state.episodesInSeason.isEmpty()) {
             item { EmptyMessage("No episodes found", "Try again later or update the playlist.") }
         }
+        if (waiting) items(5, key = { "waiting$it" }) { EpisodeSkeleton() }
         val episodeFallback = series?.cover ?: state.extras?.backdrop
         items(state.episodesInSeason, key = { it.id }) { episode ->
             EpisodeCard(
@@ -243,10 +260,10 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: String, onBack: () -> Unit) 
 
     DetailsSurface {
         if (landscape) {
-            LandscapeDetails(state.extras?.backdrop ?: series?.cover, series?.cover, series?.name ?: "", chips, state.extras?.genre ?: series?.genre, actions, episodes)
+            LandscapeDetails(state.extras?.backdrop, series?.cover, series?.name ?: "", chips, state.extras?.genre ?: series?.genre, actions, episodes)
         } else {
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
-                item { DetailsHeader(state.extras?.backdrop ?: series?.cover, series?.cover, series?.name ?: "", chips, state.extras?.genre ?: series?.genre) }
+                item { Box(Modifier.zIndex(1f)) { DetailsHeader(state.extras?.backdrop, series?.cover, series?.name ?: "", chips, state.extras?.genre ?: series?.genre, from) } }
                 item {
                     Column(Modifier.padding(horizontal = 20.dp).staggeredEnter(2), verticalArrangement = Arrangement.spacedBy(14.dp)) { actions() }
                 }
@@ -280,7 +297,7 @@ private fun LandscapeDetails(
 ) {
     val extras = StreamsThemeExtras.current
     Box(Modifier.fillMaxSize()) {
-        Artwork(backdrop, title, Modifier.fillMaxSize())
+        Artwork(backdrop, title, Modifier.fillMaxSize(), fallbackUrl = poster)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(0f to extras.surfaces.background.copy(alpha = 0.97f), 0.55f to extras.surfaces.background.copy(alpha = 0.90f), 1f to extras.surfaces.background.copy(alpha = 0.80f)),
@@ -368,13 +385,13 @@ private fun FloatingTopBar(favorite: Boolean, showFavorite: Boolean, onBack: () 
  * capped so the Play button stays on screen in landscape.
  */
 @Composable
-private fun DetailsHeader(backdrop: String?, poster: String?, title: String, chips: List<String>, genre: String?) {
+private fun DetailsHeader(backdrop: String?, poster: String?, title: String, chips: List<String>, genre: String?, from: Rect? = null) {
     val extras = StreamsThemeExtras.current
     Column {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val height = min(maxWidth * 0.62f, 300.dp)
             Box(Modifier.fillMaxWidth().height(height)) {
-                Artwork(backdrop, title, Modifier.fillMaxSize())
+                Artwork(backdrop, title, Modifier.fillMaxSize(), fallbackUrl = poster)
                 Box(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.35f to Color.Transparent, 1f to extras.surfaces.background),
@@ -383,20 +400,21 @@ private fun DetailsHeader(backdrop: String?, poster: String?, title: String, chi
             }
         }
         Row(
-            Modifier.pullUp(64.dp).padding(horizontal = 20.dp).staggeredEnter(1),
+            Modifier.pullUp(64.dp).padding(horizontal = 20.dp).then(if (from == null) Modifier.staggeredEnter(1) else Modifier),
             verticalAlignment = Alignment.Bottom,
         ) {
             Artwork(
                 poster,
                 title,
                 Modifier
+                    .posterHandoff(from)
                     .width(112.dp)
                     .aspectRatio(2f / 3f)
                     .clip(MaterialTheme.shapes.medium)
                     .border(1.dp, Color.White.copy(alpha = 0.18f), MaterialTheme.shapes.medium),
             )
             Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).padding(bottom = 4.dp).then(if (from != null) Modifier.staggeredEnter(2) else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (chips.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -458,12 +476,23 @@ private fun Credit(label: String, value: String) {
 private fun ResumeButton(progress: WatchProgress?, onPlay: () -> Unit) {
     val resume = progress?.takeIf { it.positionMs > 10_000 && !it.isFinished }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        GradientButton(
-            text = if (resume != null) "▶  Resume from ${PlayerActivity.formatTime(resume.positionMs)}" else "▶  Play",
+        PrimaryButton(
+            icon = StreamsLineIcons.Play,
+            text = if (resume != null) "Resume from ${PlayerActivity.formatTime(resume.positionMs)}" else "Play",
             onClick = onPlay,
             modifier = Modifier.fillMaxWidth(),
         )
         if (resume != null) ProgressBar(resume.fraction, Modifier.fillMaxWidth())
+    }
+}
+
+/** An episode still loading: the shapes of [EpisodeCard]. */
+@Composable
+private fun EpisodeSkeleton() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(136.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).skeleton())
+        Spacer(Modifier.width(14.dp))
+        SkeletonLines(3, Modifier.weight(1f), height = 11.dp)
     }
 }
 

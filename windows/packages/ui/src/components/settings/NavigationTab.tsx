@@ -35,6 +35,7 @@ const NAV_ITEMS = [
   { id: 'movies' },
   { id: 'series' },
   { id: 'catchup' },
+  { id: 'stream' },
   { id: 'calendar' },
   { id: 'cast' },
 ] as const;
@@ -60,6 +61,7 @@ const NAV_ITEM_LABEL_KEYS = {
   movies: 'items.movies',
   series: 'items.series',
   catchup: 'items.catchup',
+  stream: 'items.stream',
   calendar: 'items.calendar',
   cast: 'items.cast',
 } as const satisfies Record<NavItemId, `items.${NavItemId}`>;

@@ -155,7 +155,10 @@ export async function resolvePlayUrl(
         }
 
         // ── M3U Catchup (catchup-source template or catchup type) ────────────────
-        if (catchup && catchup.catchupSource && catchup.catchupSource.trim().length > 0) {
+        // The kinds that say exactly how the address is made come first; "shift" and the rest can still be an Xtream
+        // panel, whose own archive address is better (below).
+        const saysHow = /^(append|flussonic|fs)/i.test(catchup?.catchupType ?? '') && !sourceData.xtream_catchup?.url;
+        if (catchup && (saysHow || catchup.catchupSource?.trim())) {
             const { buildM3uCatchupUrl } = await import('@solapuri/local-adapter');
             resolvedUrl = buildM3uCatchupUrl({
                 catchupSource: catchup.catchupSource,
@@ -165,7 +168,7 @@ export async function resolvePlayUrl(
                 durationMinutes: catchup.durationMinutes,
                 epgChannelId: catchup.epgChannelId,
             });
-            console.log(`[stream-resolver] M3U Catchup resolved URL via catchup-source: ${resolvedUrl}`);
+
             return { url: resolvedUrl, userAgent, sourceName };
         }
 
@@ -221,16 +224,7 @@ export async function resolvePlayUrl(
                     actualDurationMinutes,
                     new Date(serverTimeMs),
                 );
-                console.log(`[stream-resolver] Catchup URL: ${resolvedUrl}`);
-                console.log(`[stream-resolver] Catchup details:`, {
-                    sourceType: sourceData.type,
-                    xcUrl,
-                    streamId,
-                    actualDurationMinutes,
-                    serverTimeMs: new Date(serverTimeMs).toISOString(),
-                    originalStartMs: new Date(startTimeMs).toISOString(),
-                    offsetMs,
-                });
+
                 return { url: resolvedUrl, userAgent, sourceName };
             }
 
@@ -245,7 +239,7 @@ export async function resolvePlayUrl(
                     durationMinutes: catchup.durationMinutes,
                     epgChannelId: catchup.epgChannelId,
                 });
-                console.log(`[stream-resolver] M3U Catchup resolved URL via catchupType fallback: ${resolvedUrl}`);
+
                 return { url: resolvedUrl, userAgent, sourceName };
             }
         }

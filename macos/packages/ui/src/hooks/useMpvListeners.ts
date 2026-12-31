@@ -4,6 +4,7 @@ import { Bridge } from '../services/tauri-bridge';
 import i18n, { translateNativeError } from '../i18n';
 import { createAudioOnlyTracker, resolveAudioOnly } from '../utils/audioOnly';
 import { logInfo, logWarn } from '../utils/logger';
+import { tickSeconds } from '../utils/playbackTick';
 
 /**
  * How long a suppressible HTTP error is held before it is shown.
@@ -184,6 +185,15 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
         let unlistenFns: (() => void)[] = [];
         let disposed = false;
 
+        // A stream that never started may only need a closer look at its address (a cookie, an unusual type).
+        const showUnlessReloaded = (show: () => void, worthALook: boolean, onReload?: () => void) => {
+            if (progressRef.current || !worthALook) return show();
+            void Bridge.reloadInspected().then((reloaded) => {
+                if (reloaded) onReload?.();
+                else if (!progressRef.current) show();
+            });
+        };
+
         import('@tauri-apps/api/event').then(async ({ listen }) => {
             const unlistenReady = await listen('mpv-ready', (e: any) => {
                 setMpvReady(e.payload);
@@ -217,7 +227,10 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
                     }
                 }
                 if (status.muted !== undefined) setMuted(status.muted);
-                if (status.position !== undefined && !seekingRef.current) setPosition(status.position);
+                if (status.position !== undefined && !seekingRef.current) {
+                    const pos = status.position;
+                    setPosition(prev => tickSeconds(prev, pos));
+                }
                 if (status.pausedForCache !== undefined) setPausedForCache(status.pausedForCache);
                 if (status.coreIdle !== undefined) setCoreIdle(status.coreIdle);
                 // Each engine reports the video track in its own shape, so the
@@ -253,7 +266,7 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
                         if (dur === 0 && prev > 0) {
                             return prev;
                         }
-                        return dur;
+                        return tickSeconds(prev, dur);
                     });
                 }
 
@@ -291,6 +304,7 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
 
             const unlistenHttpError = await listen('mpv-http-error', (e: any) => {
                 const message = translateNativeError(e.payload) || e.payload;
+                const worthALook = /40[13]/.test(e.payload);
                 // Stalker/MAC sources (and some LAN panels) raise false 401/403s
                 // that don't stop playback. Where errors are suppressed, defer
                 // them instead of dropping them: a stream that never plays must
@@ -300,6 +314,7 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
                     const alreadyPending = pendingHttpErrorRef.current !== null;
                     pendingHttpErrorRef.current = message;
                     if (!alreadyPending) {
+                        showUnlessReloaded(() => {}, worthALook, clearPendingHttpError);
                         logInfo(`[Playback] HTTP error deferred (stream has not started yet): ${message}`);
                         pendingHttpErrorTimerRef.current = setTimeout(() => {
                             pendingHttpErrorTimerRef.current = null;
@@ -319,11 +334,11 @@ export function useMpvListeners(options: UseMpvListenersOptions = {}) {
                     logWarn(`[Playback] HTTP error ignored (stream is already playing): ${message}`);
                     return;
                 }
-                setError(message);
+                showUnlessReloaded(() => setError(message), worthALook);
             });
 
             const unlistenEndFileError = await listen('mpv-end-file-error', (e: any) => {
-                setError(prev => prev ? prev : (translateNativeError(e.payload) || e.payload));
+                showUnlessReloaded(() => setError(prev => prev ? prev : (translateNativeError(e.payload) || e.payload)), !/404/.test(e.payload));
             });
 
             // Natural end of file (reason "eof") — lets the UI advance to the

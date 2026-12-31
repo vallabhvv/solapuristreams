@@ -1,8 +1,8 @@
 // App version shown in Settings > About (keep equal to public/appinfo.json and package.json).
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 
 export const SUPPORT_EMAIL = 'solapuristreams@gmail.com';
-const EFFECTIVE = '15 December 2026';
+const EFFECTIVE = '31 December 2026';
 
 export interface LegalSection {
   heading?: string;
@@ -29,9 +29,9 @@ export const TERMS_OF_USE: LegalSection[] = [
 export const PRIVACY_POLICY: LegalSection[] = [
   { text: `Effective ${EFFECTIVE}. This policy explains what Solapuri Streams does with information. In short: we do not collect any personal information.` },
   { heading: 'No account, no data collection', text: 'The app has no account, sign-up or sign-in. It does not send any personal information, usage data, viewing history or analytics to us or to anyone else. It shows no advertising and does no tracking.' },
-  { heading: 'Stored only on your TV', text: 'Playlists you add (addresses and, for Xtream Codes, the username and password from your provider), favourites, watch positions, channel names you change, search history and settings are stored only on this TV, inside the app. They are not shared.' },
+  { heading: 'Stored only on your TV', text: 'Playlists you add (addresses and, for Xtream Codes, the username and password from your provider), favourites, watch positions, channel names you change, search history, the single streams you play and settings are stored only on this TV, inside the app. They are not shared.' },
   { heading: 'Internet connection', text: 'The app uses your TV\'s internet connection and bandwidth only to download the playlists and TV guides you add and to play their streams and pictures. It connects directly to the servers of the addresses you enter (your provider). Like any internet request, those servers receive your TV\'s IP address and the requests needed to deliver the content; they are run by third parties under their own policies. Video streaming can use a large amount of data.' },
-  { heading: 'Deleting your data', text: 'Delete a playlist in Settings > Playlists, clear search history in Settings > General, or uninstall the app to remove everything it stored.' },
+  { heading: 'Deleting your data', text: 'Delete a playlist in Settings > Playlists, clear search history in Settings > General, delete the single stream history in Settings > Other, or uninstall the app to remove everything it stored.' },
   { heading: 'Children', text: 'The app does not knowingly collect information from anyone, including children.' },
   { heading: 'Changes and contact', text: `We may update this policy; the effective date above shows the latest version. Questions: ${SUPPORT_EMAIL}` },
 ];

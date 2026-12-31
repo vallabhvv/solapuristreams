@@ -71,6 +71,15 @@ jobs:
           echo "PKG_CONFIG_PATH=$(brew --prefix mpv)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
           echo "MPV_VERSION=$(brew list --versions mpv | tr ' ' '-')" >> "$GITHUB_ENV"
 
+      - name: Find the ffmpeg version
+        run: echo "FFMPEG_VERSION=$(brew list --versions ffmpeg | tr ' ' '-')" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ~/libavformat-dash
+          key: libavformat-dash-${{ runner.os }}-${{ env.FFMPEG_VERSION }}-${{ hashFiles('macos/scripts/build-libavformat-dash.sh') }}
+      - name: Teach ffmpeg to read DASH
+        run: bash scripts/build-libavformat-dash.sh ~/libavformat-dash
+
       # Compiled libraries, about 6 minutes of every build. The app itself is always compiled again.
       - uses: actions/cache@v4
         with:
@@ -171,4 +180,25 @@ jobs:
         if: always()
         with:
           name: launch-${{ matrix.runner }}
+          path: macos/evidence
+
+  stream-test:
+    needs: build-macos
+    if: ${{ !cancelled() && (inputs.test_run_id || needs.build-macos.result == 'success') }}
+    name: Stream test
+    timeout-minutes: 20
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-aarch64
+          path: macos/dist-dmg
+          run-id: ${{ inputs.test_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: bash scripts/macos-stream-test.sh dist-dmg/*.dmg evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stream-test
           path: macos/evidence

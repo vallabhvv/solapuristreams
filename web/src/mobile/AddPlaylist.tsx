@@ -7,9 +7,10 @@ import { ProviderBlocksWebsites } from '../net';
 import { normaliseBaseUrl, syncPlaylist } from '../tv/services/clients';
 import { savePlaylistData } from '../tv/services/storage';
 import { useLibrary } from './library';
+import { SingleStreamForm } from './SingleStream';
 
-type Mode = 'xtream' | 'm3u' | 'file';
-const MODES: Array<[Mode, string]> = [['xtream', 'Xtream'], ['m3u', 'M3U link'], ['file', 'M3U file']];
+type Mode = 'xtream' | 'm3u' | 'file' | 'single';
+const MODES: Array<[Mode, string]> = [['xtream', 'Xtream'], ['m3u', 'M3U link'], ['file', 'M3U file'], ['single', 'Stream']];
 
 export function AddPlaylistScreen({ first = false, onDone, onCancel }: { first?: boolean; onDone: () => void; onCancel?: () => void }) {
   const { open, notify } = useLibrary();
@@ -80,7 +81,8 @@ export function AddPlaylistScreen({ first = false, onDone, onCancel }: { first?:
             <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? 'is-on' : ''} disabled={busy} onClick={() => (setMode(id), setError(null), setListFile(null))}>{label}</button>
           ))}
         </div>
-        {field('name', 'Name (optional)', { autoCapitalize: 'words' })}
+        {mode === 'single' && <SingleStreamForm />}
+        {mode !== 'single' && field('name', 'Name (optional)', { autoCapitalize: 'words' })}
         {mode === 'xtream' && (
           <>
             {field('server', 'Server address', { inputMode: 'url', placeholder: 'http://example.com:8080' })}
@@ -95,15 +97,15 @@ export function AddPlaylistScreen({ first = false, onDone, onCancel }: { first?:
             <input type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </label>
         )}
-        <div className="m-checks">
+        {mode !== 'single' && <div className="m-checks">
           <label><input type="checkbox" checked={live} disabled={busy} onChange={(e) => setLive(e.target.checked)} /> Include TV channels</label>
           <label><input type="checkbox" checked={vod} disabled={busy} onChange={(e) => setVod(e.target.checked)} /> Include VOD</label>
-        </div>
+        </div>}
         <LoadingCard />
         {error && <p className="m-error" role="alert">{error}</p>}
         {listFile && <a className="m-secondary" href={listFile} target="_blank" rel="noopener noreferrer" download>1. Download the playlist file</a>}
         {listFile && <p className="m-dim">2. Choose that file above, then Add playlist.</p>}
-        <button type="submit" className="m-primary" disabled={busy || !ready}>{busy ? 'Loading…' : 'Add playlist'}</button>
+        {mode !== 'single' && <button type="submit" className="m-primary" disabled={busy || !ready}>{busy ? 'Loading…' : 'Add playlist'}</button>}
         {onCancel && <button type="button" className="m-text-btn" disabled={busy} onClick={onCancel}>Cancel</button>}
         <p className="m-small">
           Solapuri Streams is a player only and provides no channels or playlists. Your playlists are saved in this browser, which connects

@@ -455,7 +455,12 @@
     "resultsCount_many": "{{count}} kết quả",
     "resultsCount_two": "{{count}} kết quả",
     "resultsCount_zero": "{{count}} kết quả",
-    "syncPerformanceNote": "Trong khi đồng bộ, hiệu suất có thể chậm hơn."
+    "syncPerformanceNote": "Trong khi đồng bộ, hiệu suất có thể chậm hơn.",
+    "oneStreamNotPlaylist": "Liên kết này là một luồng đơn, không phải danh sách phát. Hãy mở trong Luồng đơn.",
+    "noChannelsInAnswer": "Danh sách phát trả về trống. Các kênh của bạn được giữ nguyên.",
+    "downloadEmpty": "Máy chủ không gửi gì để lưu.",
+    "downloadIsPage": "Máy chủ gửi một trang web thay vì video.",
+    "downloadContinues": "Mất kết nối. Đang tự động tiếp tục…"
   },
   "dvr": {
     "resetTitle": "Đặt lại",
@@ -1203,7 +1208,30 @@
       "fetching": "Đang tải thông tin...",
       "dismissHintEsc": "Tự động đóng sau {{seconds}}s · Nhấn Esc để đóng",
       "dismissHint": "Tự động đóng sau {{seconds}}s · Nhấn Esc hoặc {{key}} để đóng"
-    }
+    },
+    "protectedStream": "Luồng này được bảo vệ và không thể phát ở đây.",
+    "smoothStream": "Loại luồng này (SmoothStreaming) không thể phát ở đây.",
+    "noInternet": "Không có kết nối Internet",
+    "noInternetAdvice": "Sẽ tự phát lại khi có Internet.",
+    "serverBusy": "Máy chủ đang bận",
+    "serverBusyAdvice": "Quá nhiều người xem hoặc nhà cung cấp gặp lỗi. Hãy thử lại sau giây lát.",
+    "notPlayable": "Không thể phát luồng này",
+    "notPlayableAdvice": "Có thể kênh đang ngừng phát hoặc có định dạng mà ứng dụng không mở được.",
+    "capSound": "Âm thanh",
+    "capSubtitles": "Phụ đề",
+    "capFullScreen": "Toàn màn hình",
+    "capGuide": "Lịch",
+    "capInfo": "Thông tin",
+    "capConnection": "Kết nối",
+    "capPicture": "Hình ảnh",
+    "capSmallWindow": "Cửa sổ nhỏ",
+    "capSpeed": "Tốc độ",
+    "chooseChannel": "Chọn kênh",
+    "layout3x2": "6 cửa sổ",
+    "layout3x2Desc": "3 ngang, 2 dọc",
+    "layout3x3": "9 cửa sổ",
+    "layout3x3Desc": "3 ngang, 3 dọc",
+    "connectionLimit": "Số kết nối danh sách này cho phép: {{count}}. Các cửa sổ khác có thể không mở được."
   },
   "subtitles": {
     "header": "Phụ Đề",
@@ -1331,7 +1359,8 @@
       "movies": "Phim",
       "series": "Phim Bộ",
       "liveTv": "TV Trực tiếp",
-      "settings": "Cài đặt"
+      "settings": "Cài đặt",
+      "stream": "Luồng đơn"
     }
   },
   "time": {
@@ -3749,7 +3778,8 @@
     "stalkerServerSearchTab": "Stalker Tìm kiếm trên máy chủ",
     "stalkerServerSearchLoadAllResults": "Tải tất cả kết quả",
     "stalkerServerSearchAllSources": "Tất cả nguồn Stalker",
-    "stalkerServerSearchProgressSources": "Đang tìm kiếm máy chủ ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Đang tìm kiếm máy chủ ({{current}}/{{total}})...",
+    "continueWatching": "Xem tiếp"
   },
   "probe": {
     "title": "Kiểm tra luồng phát kênh và trình kiểm tra IPTV",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Tất cả danh sách phát",
     "pickChannel": "Chọn một kênh để xem các chương trình đã phát",
     "noChannels": "Không có danh sách phát nào của bạn hỗ trợ xem lại"
+  },
+  "singleStream": {
+    "url": "Địa chỉ luồng",
+    "hint": "Phát các liên kết HLS, DASH, TS, MP4. Luồng không được lưu thành danh sách phát.",
+    "keys": "Khóa ClearKey (kid:key)",
+    "ownAgent": "User-Agent riêng",
+    "history": "Lịch sử",
+    "saveHistory": "Lưu lịch sử",
+    "sortNewest": "Mới nhất trước",
+    "sortOldest": "Cũ nhất trước",
+    "sortName": "Theo tên",
+    "deleteAll": "Xóa tất cả",
+    "deleteAllAsk": "Xóa toàn bộ lịch sử?",
+    "noHistory": "Chưa phát gì.",
+    "errEmpty": "Nhập địa chỉ.",
+    "errAddress": "Địa chỉ phải bắt đầu bằng http://, https://, rtmp:// hoặc rtsp://",
+    "errAgent": "Nhập User-Agent.",
+    "errKeys": "Khóa có dạng: kid:key, mỗi phần 32 ký tự."
+  },
+  "playlistCard": {
+    "validUntil": "Có hiệu lực đến",
+    "never": "Không có ngày hết hạn",
+    "expired": "Đã hết hạn",
+    "daysLeft": "Số ngày còn lại: {{count}}",
+    "connections": "Kết nối",
+    "activeOfMax": "Đang dùng {{active}} trên {{max}}",
+    "atMost": "Tối đa {{max}}",
+    "allInUse": "Đã dùng hết",
+    "channels": "Kênh",
+    "updated": "Cập nhật lần cuối",
+    "choose": "Chọn một kênh để bắt đầu xem."
   }
 }

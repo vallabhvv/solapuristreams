@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} sonuç",
     "resultsCount_two": "{{count}} sonuç",
     "resultsCount_zero": "{{count}} sonuç",
-    "syncPerformanceNote": "Senkronizasyon sırasında performans daha yavaş olabilir."
+    "syncPerformanceNote": "Senkronizasyon sırasında performans daha yavaş olabilir.",
+    "oneStreamNotPlaylist": "Bu bağlantı tek bir yayın, oynatma listesi değil. Tek yayın bölümünde açın.",
+    "noChannelsInAnswer": "Oynatma listesi boş geldi. Kanallarınız korundu.",
+    "downloadEmpty": "Sunucu kaydedilecek bir şey göndermedi.",
+    "downloadIsPage": "Sunucu video yerine bir web sayfası gönderdi.",
+    "downloadContinues": "Bağlantı koptu. Kendiliğinden devam ediyor…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Filmler",
       "series": "Diziler",
       "liveTv": "Canlı TV",
-      "settings": "Ayarlar"
+      "settings": "Ayarlar",
+      "stream": "Tek yayın"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Sunucuda arama",
     "stalkerServerSearchLoadAllResults": "Tüm sonuçları yükle",
     "stalkerServerSearchAllSources": "Tüm Stalker Kaynakları",
-    "stalkerServerSearchProgressSources": "Sunucular aranıyor ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Sunucular aranıyor ({{current}}/{{total}})...",
+    "continueWatching": "İzlemeye devam et"
   },
   "dvr": {
     "resetTitle": "Sıfırla",
@@ -3194,7 +3201,30 @@
       "fetching": "Sağlayıcı bilgileri alınıyor...",
       "dismissHintEsc": "{{seconds}} sn içinde otomatik kapanır · Kapatmak için Esc tuşuna basın",
       "dismissHint": "{{seconds}} sn içinde otomatik kapanır · Kapatmak için Esc veya {{key}} tuşuna basın"
-    }
+    },
+    "protectedStream": "Bu yayın korumalı ve burada oynatılamaz.",
+    "smoothStream": "Bu yayın türü (SmoothStreaming) burada oynatılamaz.",
+    "noInternet": "İnternet bağlantısı yok",
+    "noInternetAdvice": "İnternet geri gelince oynatma kendiliğinden başlar.",
+    "serverBusy": "Sunucu meşgul",
+    "serverBusyAdvice": "Çok fazla izleyici var ya da sağlayıcıda arıza var. Birazdan yeniden deneyin.",
+    "notPlayable": "Bu yayın oynatılamıyor",
+    "notPlayableAdvice": "Yayında olmayabilir veya uygulamanın açamadığı bir biçimde olabilir.",
+    "capSound": "Ses",
+    "capSubtitles": "Altyazı",
+    "capFullScreen": "Tam ekran",
+    "capGuide": "Rehber",
+    "capInfo": "Bilgi",
+    "capConnection": "Bağlantı",
+    "capPicture": "Görüntü",
+    "capSmallWindow": "Küçük pencere",
+    "capSpeed": "Hız",
+    "chooseChannel": "Kanal seç",
+    "layout3x2": "6 pencere",
+    "layout3x2Desc": "Yan yana 3, alt alta 2",
+    "layout3x3": "9 pencere",
+    "layout3x3Desc": "Yan yana 3, alt alta 3",
+    "connectionLimit": "Bu listenin izin verdiği bağlantı: {{count}}. Daha fazla pencere açılmayabilir."
   },
   "cast": {
     "disabledTitle": "Google Cast (devre dışı)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Tüm oynatma listeleri",
     "pickChannel": "Geçmiş programlarını görmek için bir kanal seçin",
     "noChannels": "Oynatma listelerinizin hiçbiri tekrar izleme sunmuyor"
+  },
+  "singleStream": {
+    "url": "Yayın adresi",
+    "hint": "HLS, DASH, TS, MP4, RTMP ve RTSP bağlantılarını oynatır. Yayın oynatma listesi olarak kaydedilmez.",
+    "keys": "ClearKey anahtarları (kid:key)",
+    "ownAgent": "Kendi User-Agent'ınız",
+    "history": "Geçmiş",
+    "saveHistory": "Geçmişi kaydet",
+    "sortNewest": "Önce en yeni",
+    "sortOldest": "Önce en eski",
+    "sortName": "Ada göre",
+    "deleteAll": "Tümünü sil",
+    "deleteAllAsk": "Tüm geçmiş silinsin mi?",
+    "noHistory": "Henüz bir şey oynatılmadı.",
+    "errEmpty": "Bir adres girin.",
+    "errAddress": "Adres http://, https://, rtmp:// veya rtsp:// ile başlamalı",
+    "errAgent": "Bir User-Agent girin.",
+    "errKeys": "Anahtarlar şöyle görünür: kid:key, her biri 32 karakter."
+  },
+  "playlistCard": {
+    "validUntil": "Geçerlilik sonu",
+    "never": "Bitiş tarihi yok",
+    "expired": "Süresi doldu",
+    "daysLeft": "Kalan gün: {{count}}",
+    "connections": "Bağlantılar",
+    "activeOfMax": "{{max}} bağlantıdan {{active}} kullanımda",
+    "atMost": "En fazla {{max}}",
+    "allInUse": "Tümü kullanımda",
+    "channels": "Kanallar",
+    "updated": "Son güncelleme",
+    "choose": "İzlemeye başlamak için bir kanal seçin."
   }
 }

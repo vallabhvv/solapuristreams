@@ -129,7 +129,7 @@ export function buildPlayerChoiceConfig(params: {
   } = params;
   switch (activeChoice) {
     case 'record':
-      return { title: 'Record', options: params.recordOptions ?? [], empty: '' };
+      return { title: 'Record', options: (params.recordOptions ?? []).map((o) => ({ ...o, action: true })), empty: '' };
     case 'video':
       return {
         title: 'Video quality',
@@ -186,6 +186,7 @@ export function buildPlayerChoiceConfig(params: {
             label: isLive ? 'Apply to all channels' : 'Apply to all movies and episodes',
             detail: `Use ${formatDisplayModeLabel(displayMode)} by default`,
             selected: false,
+            action: true,
             dividerBefore: true,
             onPick: () => onApplyDisplayModeToAll(displayMode),
           },
@@ -221,6 +222,7 @@ export function buildPlayerChoiceConfig(params: {
           label: paused ? 'Resume playback' : 'Pause playback',
           detail: paused ? 'Stream is paused' : 'Pause the video picture',
           selected: false,
+          action: true,
           onPick: onTogglePause,
         },
         {
@@ -228,6 +230,7 @@ export function buildPlayerChoiceConfig(params: {
           label: 'Reload stream',
           detail: 'Reconnect to the provider',
           selected: false,
+          action: true,
           onPick: onReload,
         },
       ];

@@ -1,3 +1,4 @@
+import './styles/order';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 
 // Auto-sync check interval: 10 minutes
@@ -10,9 +11,9 @@ import { checkForUpdates, checkForUpdatesSilent } from './services/updater';
 import { getCachedSettings } from './services/settings-cache';
 import { startAutoBackupScheduler, stopAutoBackupScheduler } from './services/autoBackup';
 import { pruneLogoCache } from './services/logoCache';
-import { Settings } from './components/Settings';
 import type { SettingsTabId } from './components/settings/SettingsSidebar';
 import { useModal } from './components/Modal';
+import { later } from './components/later';
 
 import { NowPlayingBar } from './components/NowPlayingBar';
 import { PiPMediaBar } from './components/PiPMediaBar';
@@ -24,11 +25,6 @@ import { SubtitleControlModal } from './components/SubtitleControlModal';
 import { StalkerSubtitleModal } from './components/StalkerSubtitleModal';
 import { CategoryStrip } from './components/CategoryStrip';
 import { ChannelPanel } from './components/ChannelPanel';
-import { MoviesPage } from './components/MoviesPage';
-import { SeriesPage } from './components/SeriesPage';
-import { DownloadsPage } from './components/DownloadsPage';
-import { CatchupPage } from './components/CatchupPage';
-import { TVCalendarPage } from './components/TVCalendarPage';
 import { RecentChannelsWidget } from './components/RecentChannelsWidget';
 import { FavoritesWidget } from './components/FavoritesWidget';
 import { WidgetBar } from './components/WidgetBar';
@@ -101,7 +97,6 @@ import { WatchlistNotificationContainer } from './components/WatchlistNotificati
 import { ToastContainer } from './components/Toast';
 import { SyncStatusToast } from './components/SyncStatusToast';
 import { useToastStore } from './stores/toastStore';
-import { MultiviewLayout } from './components/MultiviewLayout/MultiviewLayout';
 import { LayoutPicker } from './components/LayoutPicker/LayoutPicker';
 import './styles/themes.css';
 import './styles/ModernThemeBase.css'; // Modern UI shared base (fonts, keyframes, unscoped rules)
@@ -110,22 +105,18 @@ import './styles/ModernThemeBase.css'; // Modern UI shared base (fonts, keyframe
 import { useTimeshift } from './hooks/useTimeshift';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
-import { UpdateModal } from './components/UpdateModal';
 import { registerUpdateModal } from './services/updater';
-import { WhatsNewModal } from './components/WhatsNewModal/WhatsNewModal';
 import { getVersion } from '@tauri-apps/api/app';
 import changelogContent from '@root/CHANGELOG.md?raw';
 import { LAST_SEEN_VERSION_KEY, LEGACY_LAST_SEEN_VERSION_KEY, shouldShowWhatsNew } from './utils/changelog';
 import { useLayoutPersistence, type LayoutMode } from './hooks/useLayoutPersistence';
 import { useMpvListeners } from './hooks/useMpvListeners';
-import { AdvancedSearchModal, type AdvancedSearchConfig } from './components/AdvancedSearchModal';
-import { ChannelProbeModal } from './components/ChannelProbeModal';
+import { type AdvancedSearchConfig } from './components/AdvancedSearchModal';
 import { useUIStore } from './stores/uiStore';
 import { toSubSourceLang, fromSubSourceLang } from './services/subsource';
 import { SkipIntroButton } from './components/SkipIntroButton';
 import { useSkipIntro } from './hooks/useSkipIntro';
 import { BackButtonOverlay } from './components/BackButtonOverlay';
-import { PlaybackDetailsModal } from './components/PlaybackDetailsModal';
 import type { RecommendationItem } from './hooks/useLazyTmdbRecommendations';
 import { initUiDesign } from './utils/uiDesign';
 
@@ -137,11 +128,29 @@ initUiDesign();
 // NEW: Extracted hooks
 import { useSettingsStore } from './stores/settingsStore';
 import { usePlayback } from './hooks/usePlayback';
-import { useNavigation } from './hooks/useNavigation';
+import { useNavigation, type SourceView, type View } from './hooks/useNavigation';
+import { gridOf, type SlotId } from './hooks/useMultiview';
+import { takeSound, useOtherSound } from './components/MultiviewCell/multiviewSound';
+import { parseStreamAddress } from '@solapuri/local-adapter';
 import { useWatchlist } from './hooks/useWatchlist';
 import { useWindowManager } from './hooks/useWindowManager';
 import { usePopoutPlayer } from './hooks/usePopoutPlayer';
 import { usePipMode } from './hooks/usePipMode';
+const Settings = later(() => import('./components/Settings').then((m) => m.Settings));
+const MoviesPage = later(() => import('./components/MoviesPage').then((m) => m.MoviesPage));
+const SeriesPage = later(() => import('./components/SeriesPage').then((m) => m.SeriesPage));
+const DownloadsPage = later(() => import('./components/DownloadsPage').then((m) => m.DownloadsPage));
+const CatchupPage = later(() => import('./components/CatchupPage').then((m) => m.CatchupPage));
+const TVCalendarPage = later(() => import('./components/TVCalendarPage').then((m) => m.TVCalendarPage));
+const SingleStreamPage = later(() => import('./components/SingleStreamPage').then((m) => m.SingleStreamPage));
+const MultiviewLayout = later(() => import('./components/MultiviewLayout/MultiviewLayout').then((m) => m.MultiviewLayout));
+const ChannelSelectorModal = later(() => import('./components/ChannelSelectorModal').then((m) => m.ChannelSelectorModal));
+const AdvancedSearchModal = later(() => import('./components/AdvancedSearchModal').then((m) => m.AdvancedSearchModal), (p) => p.isOpen);
+const ChannelProbeModal = later(() => import('./components/ChannelProbeModal').then((m) => m.ChannelProbeModal), (p) => p.isOpen);
+const PlaybackDetailsModal = later(() => import('./components/PlaybackDetailsModal').then((m) => m.PlaybackDetailsModal), (p) => p.open);
+const UpdateModal = later(() => import('./components/UpdateModal').then((m) => m.UpdateModal), (p) => p.isOpen);
+const WhatsNewModal = later(() => import('./components/WhatsNewModal/WhatsNewModal').then((m) => m.WhatsNewModal), (p) => p.isOpen);
+
 
 // ============================================================================
 // Channel navigation helpers
@@ -784,7 +793,7 @@ function App() {
   }, []);
 
   // Playback source view state to know where to go back when stopped
-  const [playbackSourceView, setPlaybackSourceView] = useState<'movies' | 'series' | 'downloads' | 'catchup' | null>(null);
+  const [playbackSourceView, setPlaybackSourceView] = useState<SourceView | null>(null);
   const [showPlaybackDetailsModal, setShowPlaybackDetailsModal] = useState(false);
   const isPopoutModeLoadedRef = useRef(false);
 
@@ -1202,13 +1211,13 @@ function cleanEpisodeName(
   const connInfoShortcutKey = formatShortcutKey(rawConnShortcut);
 
   // Wrap handleStop to restore the source page if stopped from a media context.
-  const handleStop = useCallback(async (returnView?: 'movies' | 'series' | 'downloads' | 'catchup') => {
+  const handleStop = useCallback(async (returnView?: SourceView) => {
     // Prop wired via onBack/onStop/onClick hands React the click event as the
     // first argument. Only a known view name may be a destination: a stray
     // event used to become the activeView (`active-view-[object MouseEvent]`),
     // which matched no view and left the app on a black screen after stop.
     const dest =
-      returnView === 'movies' || returnView === 'series' || returnView === 'downloads' || returnView === 'catchup'
+      returnView === 'movies' || returnView === 'series' || returnView === 'downloads' || returnView === 'catchup' || returnView === 'stream'
         ? returnView
         : undefined;
 
@@ -1246,7 +1255,7 @@ function cleanEpisodeName(
     }
 
     // 3. Handle other active views that have onClose / exit logic
-    if (activeView === 'downloads' || activeView === 'catchup' || activeView === 'calendar') {
+    if (activeView === 'downloads' || activeView === 'catchup' || activeView === 'stream' || activeView === 'calendar') {
       setActiveView('none');
       return;
     }
@@ -1374,10 +1383,10 @@ function cleanEpisodeName(
 
   // Re-apply aspect ratio when a new video is loaded while on hero screen
   useEffect(() => {
-    if (mpvReady && currentChannel && activeView === 'none') {
+    if (mpvReady && currentChannel && activeView === 'none' && multiviewLayout === 'main') {
       applyAspectRatio(heroAspectRatio).catch(() => {});
     }
-  }, [currentChannel, mpvReady, heroAspectRatio, activeView]);
+  }, [currentChannel, mpvReady, heroAspectRatio, activeView, multiviewLayout]);
 
   // Switch to fit when leaving hero screen, restore hero ratio when returning
   useEffect(() => {
@@ -1529,7 +1538,7 @@ function cleanEpisodeName(
   }, []);
 
   useEffect(() => {
-    if (activeView === 'guide' || activeView === 'movies' || activeView === 'series' || activeView === 'downloads' || activeView === 'catchup' || activeView === 'calendar') {
+    if (activeView === 'guide' || activeView === 'movies' || activeView === 'series' || activeView === 'downloads' || activeView === 'catchup' || activeView === 'stream' || activeView === 'calendar') {
       const schemes = ['scheme-apple', 'scheme-sunset', 'scheme-aurora', 'scheme-forest'];
       const chosen = schemes[Math.floor(Math.random() * schemes.length)];
       setRandomScheme(chosen);
@@ -1547,8 +1556,6 @@ function cleanEpisodeName(
           'video-zoom': 0,
           'video-align-x': 0,
           'video-align-y': 0,
-          'video-aspect-override': -1,
-          'keepaspect': true,
         }).catch(() => { });
         invoke('mpv_set_geometry', { x: 0, y: 0, width: 0, height: 0 }).catch(() => { });
       } else {
@@ -1987,7 +1994,7 @@ function cleanEpisodeName(
         return;
       }
       playerPath = playerPath.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
-      const url = resolved.url;
+      const url = parseStreamAddress(resolved.url).url; // other players do not know the part after "|"
 
       if (playerReuse) {
         await invoke('spawn_external_player_reuse', { playerPath, url });
@@ -2008,6 +2015,8 @@ function cleanEpisodeName(
     }
   }, []);
 
+  // The search result that was opened (see `backToSearch`).
+  const searchReturnRef = useRef<{ from: View; to: View } | null>(null);
   const handlePlayChannelWrapper = useCallback(async (
     channel: StoredChannel,
     autoSwitched?: boolean,
@@ -2015,6 +2024,7 @@ function cleanEpisodeName(
     directPlay?: boolean
   ) => {
     setPlaybackSourceView(null);
+    searchReturnRef.current = null;
     // Same monotonic guard as handlePlayChannel: the failover-primary lookup
     // is async, so rapid channel picks must not resolve out of order.
     const playSeq = ++playChannelSeqRef.current;
@@ -2066,6 +2076,77 @@ function cleanEpisodeName(
   // ==========================================================================
   // Master search and Catch-up actions
   // ==========================================================================
+  // Where the viewer was when they picked a search result: Back brings them there, with the results open again.
+  const pickedFromSearch = (to: View) => { searchReturnRef.current = { from: activeViewRef.current, to }; };
+  useEffect(() => {
+    // Gone somewhere else meanwhile: Back has nothing to do with the search any more.
+    if (searchReturnRef.current && activeView !== 'none' && activeView !== searchReturnRef.current.to) searchReturnRef.current = null;
+  }, [activeView]);
+  const backToSearch = useCallback((): boolean => {
+    const picked = searchReturnRef.current;
+    if (picked === null) return false;
+    searchReturnRef.current = null;
+    setActiveView(picked.from);
+    setShowControls(true);
+    setMasterSearchOpen(true);
+    titleBarSearchRef.current?.focus();
+    return true;
+  }, [setActiveView, setShowControls, setMasterSearchOpen, titleBarSearchRef]);
+  // A film or show opened from the search was closed again.
+  const openedMovie = useUIStore((s) => s.moviesSelectedItem);
+  const openedSeries = useUIStore((s) => s.seriesSelectedItem);
+  const hadDetail = useRef(false);
+  useEffect(() => {
+    const has = activeView === 'movies' ? openedMovie !== null : activeView === 'series' ? openedSeries !== null : hadDetail.current;
+    if (hadDetail.current && !has && (activeView === 'movies' || activeView === 'series')) backToSearch();
+    hadDetail.current = has;
+  }, [openedMovie, openedSeries, activeView, backToSearch]);
+
+  // Multiview: an empty window asks for a channel; the main window gives up the sound when another one takes it.
+  const [choosingSlot, setChoosingSlot] = useState<SlotId | null>(null);
+  useOtherSound(1, () => { if (multiviewLayout !== 'main' && !muted) handleToggleMute(); });
+  const sendToWindow = async (slotId: SlotId, name: string, url: string, sourceName?: string | null) => {
+    await sendToSlot(slotId, name, url, sourceName);
+    // The provider allows fewer streams at a time than there are windows now: say why one stays black.
+    const source = ((await window.storage?.getSources())?.data ?? []).find((s: { id: string; name: string }) => s.name === sourceName);
+    const limit = Number(source && (await db.sourcesMeta.get(source.id))?.max_connections);
+    const open = multiviewSlots.filter((s) => s.active && s.id !== slotId && s.sourceName === sourceName).length + (currentChannel?.source_id === source?.id ? 2 : 1);
+    if (limit > 0 && open > limit) useToastStore.getState().addToast(i18n.t('player:connectionLimit', { count: limit }), 'error');
+  };
+  const openInWindow = async (slotId: SlotId, channel: StoredChannel) => {
+    try {
+      const resolved = await resolvePlayUrl(channel.source_id, channel.direct_url);
+      await sendToWindow(slotId, channel.name, resolved.url, resolved.sourceName);
+    } catch (err) {
+      console.error('[Multiview] Channel could not be opened:', err);
+      useToastStore.getState().addToast(i18n.t('player:failedToLoadStream'), 'error');
+    }
+  };
+
+  /**
+   * Back while a video fills the window: the player closes and the page it came from is there again. Live TV goes to
+   * the guide, where the channel is marked. False when nothing plays.
+   */
+  const leavePlayer = (): boolean => {
+    if (activeView === 'none' && multiviewLayout !== 'main') {
+      void switchLayout('main'); // the channel of window 1 goes on
+      return true;
+    }
+    if (activeView !== 'none' || !currentChannel) return false;
+    if (playbackSourceView) {
+      void handleStop();
+      return true;
+    }
+    if (backToSearch()) return true;
+    if (vodInfo) {
+      void handleStop();
+      return true;
+    }
+    setActiveView('guide');
+    setCategoriesOpen(!categoriesHidden);
+    return true;
+  };
+
   const openInLiveTv = (channel: StoredChannel) => {
     setSearchQuery('');
     setIsWatchlistMode(false);
@@ -2129,7 +2210,7 @@ function cleanEpisodeName(
         return;
       }
       playerPath = playerPath.replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
-      const url = resolved.url;
+      const url = parseStreamAddress(resolved.url).url; // other players do not know the part after "|"
 
       if (playerReuse) {
         await invoke('spawn_external_player_reuse', { playerPath, url });
@@ -2832,7 +2913,9 @@ function cleanEpisodeName(
     isTransparentGuideZapActive,
     onChannelChangeFlash: triggerChannelChangeFlash,
     onTransparentGuideZapFlash: triggerTransparentGuideZapFlash,
-    handleMouseBackNavigation,
+    handleMouseBackNavigation: () => { if (showSettingsPopup || !leavePlayer()) handleMouseBackNavigation(); },
+    leavePlayer,
+    backToSearch,
   });
 
   // ==========================================================================
@@ -3204,7 +3287,7 @@ function cleanEpisodeName(
         }
         quality={null}
         sourceName={headerSourceName}
-        onOpenDetails={playbackSourceView === 'catchup' ? undefined : () => setShowPlaybackDetailsModal(true)}
+        onOpenDetails={playbackSourceView === 'catchup' || playbackSourceView === 'stream' ? undefined : () => setShowPlaybackDetailsModal(true)}
       />
       <PlaybackDetailsModal
         open={showPlaybackDetailsModal}
@@ -3418,6 +3501,23 @@ function cleanEpisodeName(
                   <span>{i18n.t('nav:items.catchup')}</span>
                 </button>
               )}
+
+              {!navHiddenTabs.includes('stream') && (
+                <button
+                  className={`segmented-btn ${activeView === 'stream' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCategoriesOpen(false);
+                    setActiveView(activeView === 'stream' ? 'none' : 'stream');
+                  }}
+                  title={i18n.t('nav:items.stream')}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+                    <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                  </svg>
+                  <span>{i18n.t('nav:items.stream')}</span>
+                </button>
+              )}
             </div>
 
             <div className="unified-divider"></div>
@@ -3434,13 +3534,18 @@ function cleanEpisodeName(
               onOpenChange={setMasterSearchOpen}
               onAdvancedSearch={() => setShowAdvancedSearch(true)}
               onSeeAll={showAllResults}
-              onOpenChannel={openInLiveTv}
+              onOpenChannel={(channel) => {
+                openInLiveTv(channel);
+                pickedFromSearch('guide');
+              }}
               onOpenMovie={(movie) => {
+                pickedFromSearch('movies');
                 useUIStore.getState().setMoviesSelectedItem(movie);
                 setCategoriesOpen(false);
                 setActiveView('movies');
               }}
               onOpenSeries={(series) => {
+                pickedFromSearch('series');
                 useUIStore.getState().setSeriesSelectedItem(series);
                 setCategoriesOpen(false);
                 setActiveView('series');
@@ -3645,7 +3750,7 @@ function cleanEpisodeName(
         !(currentChannel?.stream_id === 'vod' || currentChannel?.stream_id === 'download') &&
         multiviewLayout !== 'sbs' &&
         multiviewLayout !== 'bigbottom' &&
-        multiviewLayout !== '2x2' && (
+        gridOf(multiviewLayout) === null && (
         <WidgetBar cioEnabled={channelInfoOverlayEnabled} playerControlDesign={playerControlDesign}>
           {(() => {
             const activeWidgets: string[] = [];
@@ -3753,7 +3858,7 @@ function cleanEpisodeName(
       )}
 
       {/* Hero Screen Widgets Sidebar Panel */}
-      {activeView === 'none' && !currentChannel && !error && !isRestoring && multiviewLayout !== 'sbs' && multiviewLayout !== 'bigbottom' && multiviewLayout !== '2x2' && (
+      {activeView === 'none' && !currentChannel && !error && !isRestoring && multiviewLayout !== 'sbs' && multiviewLayout !== 'bigbottom' && gridOf(multiviewLayout) === null && (
         <HeroWidgetsPanel
           recentWidget={recentOverlayWidget}
           favoritesWidget={favoritesOverlayWidget}
@@ -3805,7 +3910,7 @@ function cleanEpisodeName(
           !pipMode &&
           activeView === 'none' &&
           !categoriesOpen &&
-          multiviewLayout !== '2x2' &&
+          gridOf(multiviewLayout) === null &&
           multiviewLayout !== 'bigbottom'
         }
         channel={guideHighlightChannel}
@@ -3948,17 +4053,33 @@ function cleanEpisodeName(
           mainAspectRatio={heroAspectRatio}
           onMainSetAspectRatio={handleSetAspectRatio}
           onMainTogglePlayPause={handleTogglePlay}
-          onMainToggleMute={handleToggleMute}
+          onMainToggleMute={() => {
+            if (muted) takeSound(1);
+            handleToggleMute();
+          }}
           onMainSetVolume={(vol) => handleVolumeChange({ target: { value: vol.toString() } } as any)}
           onSwapWithMain={(slotId) => swapWithMain(slotId, multiviewSlots)}
           onMainStop={handleStop}
           onMainReload={currentChannel ? () => handlePlayChannelWrapper(currentChannel) : () => {}}
           onStop={stopSlot}
           onReload={reloadSlot}
+          onChoose={setChoosingSlot}
           onSetProperty={setSlotProperty}
           onSwitchLayout={switchLayout}
           activeView={activeView}
           syncMpvGeometry={syncMpvGeometry}
+        />
+      )}
+
+      {choosingSlot !== null && (
+        <ChannelSelectorModal
+          currentChannelName={null}
+          networkName={null}
+          onClose={() => setChoosingSlot(null)}
+          onSelect={(channel) => {
+            setChoosingSlot(null);
+            if (channel) void openInWindow(choosingSlot, channel);
+          }}
         />
       )}
 
@@ -4077,7 +4198,7 @@ function cleanEpisodeName(
         // main-preview hole, so the primary native video still shows) to close
         // that gap. Split layouts still render .guide-info-pane, so they stay
         // covered by the existing CSS rule and don't need this.
-        const isGridMultiview = multiviewLayout === '2x2' || multiviewLayout === 'bigbottom';
+        const isGridMultiview = gridOf(multiviewLayout) !== null || multiviewLayout === 'bigbottom';
         // The 3-column/alternate layout centers a 16:9 preview pane with space
         // around it. v1/v2 have no liquid-glass backdrop, so without a cover
         // that surrounding area is transparent and the desktop bleeds through.
@@ -4191,7 +4312,7 @@ function cleanEpisodeName(
         onWatchlistRefresh={refreshWatchlist}
         currentLayout={multiviewLayout}
         multiviewEngineMode={multiviewEngineMode}
-        onSendToSlot={sendToSlot}
+        onSendToSlot={sendToWindow}
         multiviewSlots={multiviewSlots}
         onSwapWithMain={(slotId) => swapWithMain(slotId, multiviewSlots)}
         onStopSlot={stopSlot}
@@ -4260,6 +4381,7 @@ function cleanEpisodeName(
       {/* Settings Panel - as popup overlay */}
       {showSettingsPopup && (
         <Settings
+          besideVideo={activeView === 'none' && currentChannel !== null}
           language={language}
           onLanguageChange={setLanguage}
           castEnabled={castEnabled}
@@ -4393,6 +4515,17 @@ function cleanEpisodeName(
       {/* Catch-up */}
       <TransitionView visible={activeView === 'catchup'}>
         <CatchupPage onPlay={playPastProgram} onClose={() => setActiveView('none')} />
+      </TransitionView>
+
+      {/* Single stream */}
+      <TransitionView visible={activeView === 'stream'}>
+        <SingleStreamPage
+          onPlay={(title, address) => {
+            setPlaybackSourceView('stream');
+            // Like a trailer it belongs to no playlist and leaves nothing in the watch history.
+            void handlePlayVod({ url: address, title, type: 'movie', source_id: 'stream' }, () => setActiveView('none'));
+          }}
+        />
       </TransitionView>
 
       {/* TV Calendar */}

@@ -10,6 +10,7 @@ declare global {
 
     interface ImportMeta {
         readonly env: ImportMetaEnv;
+        readonly glob: import('vite/types/importGlob.d.ts').ImportGlobFunction;
     }
 
     interface Window {

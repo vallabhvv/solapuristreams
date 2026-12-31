@@ -383,7 +383,7 @@ class EpgRepository(
         if (sources.isEmpty() && source is PlaylistSource.Xtream) {
             sources += OpenSource(null, "Provider guide (xmltv.php)") { get(XtreamUrls.xmltv(source.credentials).toString()) }
         }
-        if (sources.isEmpty()) throw UserFacingException("No guide source. Add a guide (XMLTV) link in Settings.")
+        if (sources.isEmpty()) return EpgState.NoSource
 
         val matcher = GuideMatcher()
         forEachPage({ after -> db.channels().epgRows(playlistId, after, CHANNEL_PAGE) }, { it.id }) { matcher.add(GuideMatcher.Row(it.id, it.name, it.epgChannelId)) }
@@ -409,6 +409,9 @@ class EpgRepository(
 
         for (s in sources) {
             var count = 0
+            var linked = false
+            val reached = HashSet<String>()
+            matcher.startGuide()
             try {
                 set(playlistId, EpgState.Running(total, s.label))
                 s.open().use { response ->
@@ -422,8 +425,14 @@ class EpgRepository(
                             is XmltvItem.Programme -> {
                                 val p = item.programme
                                 if (p.stopMs <= from || p.startMs >= to) continue
+                                if (!linked) {
+                                    // The guide's channels come before its programmes: now the channels it knows by name only.
+                                    linked = true
+                                    forEachPage({ after -> db.channels().epgRows(playlistId, after, CHANNEL_PAGE) }, { it.id }) { matcher.linkByName(GuideMatcher.Row(it.id, it.name, it.epgChannelId)) }
+                                }
                                 val keys = matcher.keysFor(p.channelId)
                                 if (keys.isEmpty()) continue
+                                reached += keys
                                 keys.forEach { key ->
                                     buffer += ProgrammeEntity(playlistId, key, p.startMs, p.stopMs, p.title, p.description, p.category, generation)
                                     count++
@@ -449,6 +458,7 @@ class EpgRepository(
                 warnings += "${s.label}: $message"
                 s.entity?.let { db.epgSources().update(it.copy(lastError = message)) }
             }
+            matcher.served += reached
         }
 
         matcher.assignedByName.forEach { (channelId, xmltvId) -> db.channels().setEpgChannelId(playlistId, channelId, xmltvId) }
@@ -458,7 +468,7 @@ class EpgRepository(
         // Archive listings added before this import were replaced: asked again when the past is browsed.
         archiveFetchedAt.keys.removeIf { it.startsWith("$playlistId|") }
         version.update { it + 1 }
-        return EpgState.Done(total, matcher.matchedKeyCount, System.currentTimeMillis(), warnings)
+        return EpgState.Done(total, matcher.served.size, System.currentTimeMillis(), warnings)
     }
 
     private fun get(url: String): Response {

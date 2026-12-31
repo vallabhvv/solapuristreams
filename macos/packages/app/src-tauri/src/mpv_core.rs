@@ -280,10 +280,18 @@ fn apply_common_options(
     Ok(())
 }
 
+/// Held while the player is being started, so a channel chosen meanwhile waits for it instead of starting a second one.
+static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn init_mpv_with_params<R: Runtime>(
     app: AppHandle<R>,
     custom_params: Vec<String>,
 ) -> Result<(), String> {
+    let _starting = STARTING.lock().await;
+    start_mpv(app, custom_params).await
+}
+
+async fn start_mpv<R: Runtime>(app: AppHandle<R>, custom_params: Vec<String>) -> Result<(), String> {
     let state = app.state::<MpvCoreState>();
 
     // Stop and teardown any existing MPV session
@@ -529,6 +537,8 @@ fn spawn_log_capture<R: Runtime>(
         // the same failure is announced once (mpv/ffmpeg can log the line several
         // times) and so the generic end-file error below can't replace it.
         let mut current_http_error: Option<String> = None;
+        // Set until the first picture or sound of the current file.
+        let mut opening = false;
 
         while !shutdown.load(std::sync::atomic::Ordering::Relaxed) {
             while let Some(ev) = ec.wait_event(0.0) {
@@ -567,14 +577,31 @@ fn spawn_log_capture<R: Runtime>(
                     Ok(Event::StartFile) => {
                         // A new file: the previous file's failure no longer applies.
                         current_http_error = None;
+                        opening = true;
                     }
-                    Ok(Event::EndFile(reason)) => {
-                        // mpv stopped on its own with an error (a failed load, a dead
-                        // live stream, a mid-playback HTTP failure). The sidecar engine
-                        // surfaces these from its JSON IPC end-file event; without this
-                        // the embedded engine reported nothing at all, so a VOD title
-                        // whose provider returned 403/404 just went quiet.
-                        if reason == libmpv2::mpv_end_file_reason::Error {
+                    // How the picture is decoded and whether deinterlacing is on: the launch test reads this line.
+                    Ok(Event::PlaybackRestart) if opening => {
+                        opening = false;
+                        let read = |name: &str| mpv.get_property::<String>(name).unwrap_or_else(|_| "-".into());
+                        log::info!(
+                            "[mpv_core] playing: {} {}x{} decoder={} deinterlacing={}",
+                            read("video-format"),
+                            read("width"),
+                            read("height"),
+                            read("hwdec-current"),
+                            read("deinterlace-active"),
+                        );
+                    }
+                    // mpv stopped on its own with an error (a failed load, a dead live
+                    // stream, a mid-playback HTTP failure). libmpv2 hands such an
+                    // end-file over as Err with mpv's error code, never as
+                    // Ok(EndFile(Error)), and nothing else asked for here ends as Raw.
+                    Err(libmpv2::Error::Raw(code)) => {
+                        {
+                            let reason = unsafe { std::ffi::CStr::from_ptr(libmpv2_sys::mpv_error_string(code)) }
+                                .to_string_lossy()
+                                .into_owned();
+                            log::warn!("[mpv_core] file ended with an error: {}", reason);
                             let position: f64 = mpv.get_property("time-pos").unwrap_or(0.0);
                             let duration: f64 = mpv.get_property("duration").unwrap_or(0.0);
 
@@ -583,7 +610,7 @@ fn spawn_log_capture<R: Runtime>(
                             // one, and the frontend overlay keys its title off it.
                             if current_http_error.is_none() {
                                 if let Some(error_msg) =
-                                    crate::mpv_error_parse::end_file_error_message("error", "")
+                                    crate::mpv_error_parse::end_file_error_message("error", &reason)
                                 {
                                     let _ = app.emit("mpv-end-file-error", error_msg);
                                 }
@@ -593,7 +620,7 @@ fn spawn_log_capture<R: Runtime>(
                                 "mpv-end-file",
                                 json!({
                                     "reason": "error",
-                                    "fileError": "",
+                                    "fileError": reason,
                                     "position": position,
                                     "duration": duration,
                                 }),
@@ -680,8 +707,25 @@ pub fn log_tail<R: Runtime>(app: &AppHandle<R>, max_lines: usize) -> String {
     buf.iter().skip(start).cloned().collect::<Vec<_>>().join("\n")
 }
 
+/// Opens a stream with its own headers and keys. `Mpv::command` writes the command as one line of text, so an address
+/// with a space broke and one with ";" could add commands of its own: here every argument stays one argument.
+pub fn load_stream(mpv: &Mpv, address: &str) -> Result<(), String> {
+    let args = std::iter::once("loadfile".to_string())
+        .chain(crate::stream_address::parse(address).loadfile_args())
+        .map(std::ffi::CString::new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut argv: Vec<*const std::os::raw::c_char> = args.iter().map(|a| a.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    match unsafe { libmpv2_sys::mpv_command(mpv.ctx.as_ptr(), argv.as_mut_ptr() as *mut *const std::os::raw::c_char) } {
+        0.. => Ok(()),
+        code => Err(format!("mpv error {}", code)),
+    }
+}
+
 pub async fn load_file<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<(), String> {
     let state = app.state::<MpvCoreState>();
+    let _starting = STARTING.lock().await;
     let mpv = {
         let guard = state.mpv.lock().unwrap();
         guard.clone()
@@ -692,14 +736,13 @@ pub async fn load_file<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<()
             log::info!("[mpv_core] MPV not initialized on load_file, auto-initializing with stored settings...");
             let params = crate::get_mpv_params_from_store(app).await;
             let safe_params = crate::sanitize_mpv_args(params);
-            init_mpv_with_params(app.clone(), safe_params).await?;
+            start_mpv(app.clone(), safe_params).await?;
             let guard = state.mpv.lock().unwrap();
             guard.clone().ok_or("Failed to auto-initialize MPV")?
         }
     };
 
-    mpv.command("loadfile", &[&url])
-        .map_err(|e| format!("loadfile error: {:?}", e))?;
+    load_stream(&mpv, &url).map_err(|e| format!("loadfile error: {}", e))?;
 
     let mut current = state.current_url.lock().unwrap();
     *current = Some(url);

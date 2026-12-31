@@ -110,19 +110,6 @@ internal fun rememberSavePermissions(): (() -> Unit) -> Unit {
     }
 }
 
-/** Shows the view model's last message (download started, or why it could not) as a toast. */
-@Composable
-internal fun MediaMessages(vm: MediaViewModel) {
-    val context = LocalContext.current
-    val message by vm.message.collectAsStateWithLifecycle()
-    LaunchedEffect(message) {
-        message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-            vm.clearMessage()
-        }
-    }
-}
-
 /** Asks before cancelling a download ([cancel]) and how to delete a finished one ([delete]: keep in gallery or not). */
 @Composable
 internal fun DownloadDialogs(vm: solapuri.streams.feature.catalog.MediaViewModel, cancel: androidx.compose.runtime.MutableState<MediaJob?>, delete: androidx.compose.runtime.MutableState<MediaJob?>) {
@@ -137,6 +124,13 @@ internal fun DownloadDialogs(vm: solapuri.streams.feature.catalog.MediaViewModel
     }
     delete.value?.let { job ->
         val done = job.status == MediaStatus.DONE
+        if (job.status == MediaStatus.SCHEDULED) return@let AlertDialog(
+            onDismissRequest = { delete.value = null },
+            title = { Text("Cancel this recording?") },
+            text = { Text("\"${job.title}\" will not be recorded.") },
+            confirmButton = { TextButton(onClick = { vm.remove(job.id, deleteFile = true); delete.value = null }) { Text("Cancel recording") } },
+            dismissButton = { TextButton(onClick = { delete.value = null }) { Text("Keep") } },
+        )
         AlertDialog(
             onDismissRequest = { delete.value = null },
             title = { Text("Delete \"${job.title}\"?") },
@@ -249,7 +243,6 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val confirmCancel = remember { mutableStateOf<MediaJob?>(null) }
     var folder by rememberSaveable { mutableStateOf<Folder?>(null) }
     BackHandler(enabled = folder != null) { folder = null }
-    MediaMessages(vm)
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Column(Modifier.fillMaxSize().background(extras.surfaces.background).windowInsetsPadding(WindowInsets.statusBars)) {
@@ -278,7 +271,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                         item {
                             EmptyMessage(
                                 "Nothing saved yet",
-                                "Download movies, episodes and catch-up from their pages, or record a live channel from the player (⋯ › Record).",
+                                "Download movies, episodes and catch-up from their pages, or record a live channel: play it, tap the picture, then Record.",
                             )
                         }
                     }
@@ -317,7 +310,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
 
 /** The four folders under Download/Solapuri. */
 private enum class Folder(val label: String, val diskName: String, val kind: MediaKind, val emptyHint: String) {
-    RECORDINGS("Recordings", "Recordings", MediaKind.RECORDING, "Record a live channel from the player: ⋯ › Record."),
+    RECORDINGS("Recordings", "Recordings", MediaKind.RECORDING, "Play a live channel, tap the picture, then Record."),
     MOVIES("Movies", "Movie", MediaKind.MOVIE, "Open a movie and tap Download."),
     SERIES("Series", "Series", MediaKind.EPISODE, "Open a series and tap the download icon next to an episode."),
     CATCH_UP("Catch-Up", "Catch-Up", MediaKind.CATCHUP, "Open Catch-up and tap the download icon next to a programme."),
@@ -328,6 +321,7 @@ private fun FolderRow(folder: Folder, jobs: List<MediaJob>, onOpen: () -> Unit) 
     val extras = StreamsThemeExtras.current
     val active = jobs.filter { it.active }
     val saved = jobs.filter { it.status == MediaStatus.DONE }
+    val scheduled = jobs.count { it.status == MediaStatus.SCHEDULED }
     Row(
         Modifier
             .fillMaxWidth()
@@ -349,7 +343,10 @@ private fun FolderRow(folder: Folder, jobs: List<MediaJob>, onOpen: () -> Unit) 
         Column(Modifier.weight(1f)) {
             Text(folder.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
-                if (saved.isEmpty()) "Empty" else "${saved.size} saved · ${Texts.bytes(saved.sumOf { it.bytes })}",
+                listOfNotNull(
+                    if (saved.isEmpty()) null else "${saved.size} saved · ${Texts.bytes(saved.sumOf { it.bytes })}",
+                    if (scheduled == 0) null else "$scheduled scheduled",
+                ).joinToString(" · ").ifEmpty { "Empty" },
                 style = MaterialTheme.typography.bodySmall,
                 color = extras.textSecondary,
             )
@@ -434,7 +431,8 @@ private fun JobRow(
             job.status == MediaStatus.PAUSED -> RowIcon(StreamsLineIcons.Play, "Resume download", onRetry)
             job.status == MediaStatus.FAILED && job.kind != MediaKind.RECORDING -> RowIcon(Icons.Filled.Refresh, "Retry", onRetry)
         }
-        if (!job.active) RowIcon(StreamsIcons.Delete, "Delete", onDelete)
+        if (job.status == MediaStatus.SCHEDULED) RowIcon(Icons.Filled.Close, "Cancel recording", onDelete)
+        else if (!job.active) RowIcon(StreamsIcons.Delete, "Delete", onDelete)
     }
 }
 
@@ -451,6 +449,7 @@ private fun kindLabel(kind: MediaKind) = when (kind) {
 }
 
 private fun statusText(job: MediaJob): String = when (job.status) {
+    MediaStatus.SCHEDULED -> Texts.scheduled(job)
     MediaStatus.QUEUED -> "Waiting…"
     MediaStatus.RUNNING -> when (job.kind) {
         MediaKind.RECORDING -> "Recording · ${Texts.bytes(job.bytes)}" + (job.stopAtMs?.let { " · until ${Texts.time(it)}" } ?: "")

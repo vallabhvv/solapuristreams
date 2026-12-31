@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { chooseLayout, currentLayout } from '../../device';
 import { APP_VERSION, PRIVACY_POLICY, SUPPORT_EMAIL, TERMS_OF_USE } from '../legal';
 import { SOURCE_CODE, openFile } from '../../net';
+import { canSave } from '../../downloads';
 import { canOpenOutside } from '../../externalPlayer';
 import { useParental } from '../../parental';
 import { moveFocusInList } from '../services/spatialNav';
@@ -361,7 +362,7 @@ export function TvSettingsPanel({
       <SettingLinkRow title="Appearance" linkPage="appearance" onClick={() => pushPage('appearance')} />
       <SettingLinkRow title="Playback" linkPage="playback" onClick={() => pushPage('playback')} />
       <SettingLinkRow title="Parental controls" subtitle={parental.pinSet ? 'On' : 'Off'} linkPage="parental" onClick={() => pushPage('parental')} />
-      <SettingLinkRow title="Other" subtitle="Search, reminders, recording, VOD" linkPage="other" onClick={() => pushPage('other')} />
+      <SettingLinkRow title="Other" subtitle={phone || canSave() ? 'Search, reminders, recording, VOD' : 'Search, reminders, VOD'} linkPage="other" onClick={() => pushPage('other')} />
       <SettingLinkRow title="About" subtitle={APP_VERSION} linkPage="about" onClick={() => pushPage('about')} />
     </>
   );
@@ -486,7 +487,7 @@ export function TvSettingsPanel({
         />
         <SettingLinkRow
           title="EPG sources"
-          subtitle={isActive ? (pl.customEpgUrl ? `Custom · ${pl.customEpgUrl}` : 'Provider XMLTV') : 'Switch to this playlist to edit EPG'}
+          subtitle={isActive ? (pl.customEpgUrl ? `Custom · ${pl.customEpgUrl}` : pl.kind === 'xtream' ? 'Provider XMLTV' : pl.guideUrls?.length ? `From the playlist · ${pl.guideUrls.length} link${pl.guideUrls.length === 1 ? '' : 's'}` : 'This playlist has no TV guide') : 'Switch to this playlist to edit EPG'}
           linkPage="epg"
           disabled={!isActive}
           onClick={() => pushPage('epg')}
@@ -829,7 +830,7 @@ export function TvSettingsPanel({
       />
       <SettingActionRow
         title="Custom XMLTV link"
-        subtitle={activePlaylist?.customEpgUrl || 'Not set (uses provider guide)'}
+        subtitle={activePlaylist?.customEpgUrl || (activePlaylist?.kind === 'm3u' && !activePlaylist.guideUrls?.length ? 'Not set' : 'Not set (uses the guide of the playlist)')}
         disabled={!activePlaylist}
         onClick={() => {
           if (!activePlaylist) return;
@@ -1398,7 +1399,8 @@ export function TvSettingsPanel({
         <>
           <SettingLinkRow title="Search" linkPage="other/search" onClick={() => pushPage('other/search')} />
           <SettingLinkRow title="Reminders" linkPage="other/reminders" onClick={() => pushPage('other/reminders')} />
-          <SettingLinkRow title="Recording" linkPage="other/recording" onClick={() => pushPage('other/recording')} />
+          {(phone || canSave()) && <SettingLinkRow title="Recording" linkPage="other/recording" onClick={() => pushPage('other/recording')} />}
+          <SettingLinkRow title="Single stream" linkPage="other/single" onClick={() => pushPage('other/single')} />
           <SettingLinkRow title="VOD" linkPage="other/vod" onClick={() => pushPage('other/vod')} />
         </>
       );
@@ -1472,6 +1474,7 @@ export function TvSettingsPanel({
           <SettingInfoRow title="hls.js" value="Apache 2.0 Licence" />
           <SettingInfoRow title="mpegts.js" value="Apache 2.0 Licence" />
           <SettingInfoRow title="mediabunny" value="MPL 2.0 Licence" />
+          <SettingInfoRow title="Shaka Player" value="Apache 2.0 Licence" />
           <SettingInfoRow title="mpg123-decoder" value="MIT Licence" />
           <SettingInfoRow title="lamejs" value="LGPL 3.0 Licence" />
           <SettingInfoRow title="AC3 decoder (FFmpeg)" value="MPL 2.0 and LGPL 2.1" />
@@ -1559,7 +1562,7 @@ export function TvSettingsPanel({
         }}
         style={{
           width: phone ? '100%' : 450,
-          maxWidth: phone ? 640 : '88vw',
+          maxWidth: phone ? 640 : '88%',
           height: '100%',
           background: `rgba(26, 25, 30, ${alpha})`,
           borderLeft: '1px solid var(--divider)',

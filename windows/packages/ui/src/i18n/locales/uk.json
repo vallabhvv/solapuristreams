@@ -400,7 +400,12 @@
     "daysCount_zero": "{{count}} дня",
     "resultsCount_two": "{{count}} результату",
     "resultsCount_zero": "{{count}} результату",
-    "syncPerformanceNote": "Під час синхронізації продуктивність може бути повільнішою."
+    "syncPerformanceNote": "Під час синхронізації продуктивність може бути повільнішою.",
+    "oneStreamNotPlaylist": "Це посилання веде на один потік, а не на плейлист. Відкрийте його в розділі «Один потік».",
+    "noChannelsInAnswer": "Плейлист надійшов порожнім. Ваші канали збережено.",
+    "downloadEmpty": "Сервер не надіслав нічого для збереження.",
+    "downloadIsPage": "Сервер надіслав вебсторінку замість відео.",
+    "downloadContinues": "З'єднання втрачено. Завантаження продовжиться саме…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Фільми",
       "series": "Серіали",
       "liveTv": "ТБ-гід",
-      "settings": "Налаштування"
+      "settings": "Налаштування",
+      "stream": "Один потік"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Пошук на сервері",
     "stalkerServerSearchLoadAllResults": "Завантажити всі результати",
     "stalkerServerSearchAllSources": "Усі джерела Stalker",
-    "stalkerServerSearchProgressSources": "Пошук по серверах ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Пошук по серверах ({{current}}/{{total}})...",
+    "continueWatching": "Продовжити перегляд"
   },
   "dvr": {
     "resetTitle": "Скинути",
@@ -3194,7 +3201,30 @@
       "fetching": "Отримання інформації провайдера...",
       "dismissHintEsc": "Закриється через {{seconds}}с · Натисніть Esc для закриття",
       "dismissHint": "Закриється через {{seconds}}с · Натисніть Esc або {{key}} для закриття"
-    }
+    },
+    "protectedStream": "Цей потік захищений, тут його відтворити не можна.",
+    "smoothStream": "Цей тип потоку (SmoothStreaming) тут не відтворюється.",
+    "noInternet": "Немає підключення до інтернету",
+    "noInternetAdvice": "Відтворення почнеться саме, коли інтернет повернеться.",
+    "serverBusy": "Сервер зайнятий",
+    "serverBusyAdvice": "Забагато глядачів або збій у провайдера. Спробуйте ще раз трохи згодом.",
+    "notPlayable": "Цей потік не відтворюється",
+    "notPlayableAdvice": "Можливо, він зараз не транслюється або має формат, який застосунок не відкриває.",
+    "capSound": "Звук",
+    "capSubtitles": "Субтитри",
+    "capFullScreen": "Весь екран",
+    "capGuide": "Програма",
+    "capInfo": "Інфо",
+    "capConnection": "З'єднання",
+    "capPicture": "Зображення",
+    "capSmallWindow": "Мале вікно",
+    "capSpeed": "Швидкість",
+    "chooseChannel": "Виберіть канал",
+    "layout3x2": "6 вікон",
+    "layout3x2Desc": "3 в ширину, 2 у висоту",
+    "layout3x3": "9 вікон",
+    "layout3x3Desc": "3 в ширину, 3 у висоту",
+    "connectionLimit": "Дозволено з'єднань у цьому плейлисті: {{count}}. Інші вікна можуть не відкритися."
   },
   "cast": {
     "disabledTitle": "Google Cast (вимкнено)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Усі плейлисти",
     "pickChannel": "Виберіть канал, щоб побачити минулі передачі",
     "noChannels": "Жоден із ваших плейлистів не підтримує архів"
+  },
+  "singleStream": {
+    "url": "Адреса потоку",
+    "hint": "Відтворює посилання HLS, DASH, TS, MP4, RTMP і RTSP. Потік не зберігається як плейлист.",
+    "keys": "Ключі ClearKey (kid:key)",
+    "ownAgent": "Власний User-Agent",
+    "history": "Історія",
+    "saveHistory": "Зберігати історію",
+    "sortNewest": "Спочатку нові",
+    "sortOldest": "Спочатку старі",
+    "sortName": "За назвою",
+    "deleteAll": "Видалити все",
+    "deleteAllAsk": "Видалити всю історію?",
+    "noHistory": "Ще нічого не відтворювалося.",
+    "errEmpty": "Введіть адресу.",
+    "errAddress": "Адреса має починатися з http://, https://, rtmp:// або rtsp://",
+    "errAgent": "Введіть User-Agent.",
+    "errKeys": "Ключі мають такий вигляд: kid:key, по 32 символи."
+  },
+  "playlistCard": {
+    "validUntil": "Діє до",
+    "never": "Без дати завершення",
+    "expired": "Термін минув",
+    "daysLeft": "Залишилося днів: {{count}}",
+    "connections": "З'єднання",
+    "activeOfMax": "Зайнято {{active}} з {{max}}",
+    "atMost": "До {{max}}",
+    "allInUse": "Усі зайняті",
+    "channels": "Канали",
+    "updated": "Останнє оновлення",
+    "choose": "Виберіть канал, щоб почати перегляд."
   }
 }

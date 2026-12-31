@@ -6,22 +6,22 @@ package solapuri.streams.feature.catalog
  * the same group with the same channel highlighted (and playing, if it was).
  */
 object LiveSpot {
-    class Spot(val playlistId: Long, val groupId: String, val channelId: String?, val playing: Boolean) {
-        val at: Long = System.currentTimeMillis()
-    }
+    class Spot(val playlistId: Long, val groupId: String, val channelId: String?, val playing: Boolean)
 
     @Volatile
     private var pending: Spot? = null
+    private var leftAt = 0L
 
     /** Called by a closing Live TV / guide screen when the activity is being recreated (the phone turned). */
     fun leave(spot: Spot) {
         pending = spot
+        leftAt = System.currentTimeMillis()
     }
 
     /** The spot left a moment ago by the turn, once (null otherwise). */
     fun take(): Spot? {
         val s = pending ?: return null
         pending = null
-        return s.takeIf { System.currentTimeMillis() - it.at < 10_000 }
+        return s.takeIf { System.currentTimeMillis() - leftAt < 10_000 }
     }
 }

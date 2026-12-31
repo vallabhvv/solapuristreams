@@ -1,8 +1,9 @@
+import type { SourceView } from '../hooks/useNavigation';
 import { PlaybackHeader } from './PlaybackHeader';
 
 interface BackButtonOverlayProps {
   visible: boolean;
-  sourceView: 'movies' | 'series' | 'downloads' | null;
+  sourceView: SourceView | null;
   onBack: () => void;
   title?: string | null;
   subtitle?: string | null;

@@ -4,6 +4,7 @@ import * as dialog from '@tauri-apps/plugin-dialog';
 import * as fs from '@tauri-apps/plugin-fs';
 import { Store } from '@tauri-apps/plugin-store';
 import { attachConsole } from '@tauri-apps/plugin-log';
+import { streamProblem } from '@solapuri/local-adapter';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { appLogDir, join } from '@tauri-apps/api/path';
 import { debug as logDebug, info as logInfo, warn as logWarn, error as logError } from '@tauri-apps/plugin-log';
@@ -135,6 +136,10 @@ let castLoadSeq = 0;
 // to control Chromecast instead of the local player. Kept here in case we want to re-enable.
 export const REDIRECT_CONTROLS_TO_CAST = true;
 
+// What the player was given last, and what was found out about addresses it could not open (until the app closes).
+let lastLoaded: { asked: string; userAgent?: string; inspected?: Promise<boolean> } | null = null;
+const inspectedAddresses = new Map<string, string>();
+
 export function rewriteTsToM3u8(url: string): string {
     if (!url) return url;
     try {
@@ -245,7 +250,30 @@ export const Bridge = {
         return invoke('init_mpv', { args });
     },
 
+    /**
+     * The player could not open the stream it was given last: looks once at what the server says about it and opens it
+     * again if that helps (see `inspect_stream`). True: do not show the error, the stream is on its way.
+     */
+    reloadInspected(): Promise<boolean> {
+        const failed = lastLoaded;
+        if (!failed || isCasting) return Promise.resolve(false);
+        failed.inspected ??= (async () => {
+            const found = await invoke<string>('inspect_stream', { url: failed.asked, userAgent: failed.userAgent }).catch(() => failed.asked);
+            if (lastLoaded !== failed) return true; // something else plays by now
+            if (found === failed.asked || found === inspectedAddresses.get(failed.asked)) return false;
+            inspectedAddresses.set(failed.asked, found);
+            lastLoaded = { ...failed, inspected: Promise.resolve(false) };
+            await invoke('mpv_load', { url: found });
+            return true;
+        })().catch(() => false);
+        return failed.inspected;
+    },
+
     async loadVideo(url: string, userAgent?: string) {
+        const problem = streamProblem(url);
+        if (problem) {
+            return { success: false, error: i18n.t(problem === 'drm' ? 'player:protectedStream' : 'player:smoothStream') };
+        }
         if (REDIRECT_CONTROLS_TO_CAST && isCasting) {
             const isLocal = url.startsWith('file://') || (!url.startsWith('http://') && !url.startsWith('https://'));
             if (isLocal) {
@@ -328,7 +356,8 @@ export const Bridge = {
         }
         try {
             activeSubtitleTrackId = null;
-            await invoke('mpv_load', { url });
+            lastLoaded = { asked: url, userAgent };
+            await invoke('mpv_load', { url: inspectedAddresses.get(url) ?? url });
             return { success: true };
         } catch (e: any) {
             return { success: false, error: typeof e === 'string' ? e : translateNativeError(e.message) || i18n.t('player:unknownError') };

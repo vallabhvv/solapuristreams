@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Clapperboard, Film, Heart, Search, Settings, Tv } from 'lucide-react';
+import { Clapperboard, Film, Heart, Link, Search, Settings, Tv } from 'lucide-react';
 import { moveFocusInList } from '../services/spatialNav';
 import type { ScreenTab } from '../types';
 
@@ -13,6 +13,7 @@ export const NAV_ITEMS: Array<{ id: ScreenTab; label: string; icon: typeof Tv }>
   { id: 'movies', label: 'Movies', icon: Film },
   { id: 'shows', label: 'Shows', icon: Clapperboard },
   { id: 'mylist', label: 'My list', icon: Heart },
+  { id: 'stream', label: 'Single stream', icon: Link },
 ];
 
 interface Props {

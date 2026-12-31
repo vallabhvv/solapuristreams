@@ -25,26 +25,62 @@ function hold(id, response) {
   }).then(() => ready.delete(id));
 }
 
-async function film({ id, url, name }, port) {
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Tries to go on this long after the connection broke, without anything coming. */
+const GIVE_UP_MS = 30 * 60000;
+
+async function film({ id, url, name, headers }, port) {
   const stop = new AbortController();
   running.set(id, stop);
+  const ask = (from) => fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal, headers: { ...headers, ...(from ? { range: `bytes=${from}-` } : {}) } });
   let res;
+  let first;
+  let reader;
   try {
-    res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal });
+    res = await ask(0);
+    reader = res.ok && res.body && res.body.getReader();
+    first = reader && (await reader.read());
   } catch {
     running.delete(id);
     port.postMessage({ status: 0 });
     return undefined;
   }
-  if (!res.ok || !res.body) {
+  // A message of the server (a web page) or nothing at all is no film.
+  const page = first && !first.done && (/text\/html|application\/json/.test(res.headers.get('content-type') || '') || /^\s*(<!doctype|<html|\{)/i.test(new TextDecoder().decode(first.value.subarray(0, 60))));
+  if (!reader || first.done || page) {
     running.delete(id);
-    port.postMessage({ status: res.status });
-    return res.body && res.body.cancel();
+    port.postMessage(res.ok ? { status: page ? 'page' : 'empty' } : { status: res.status });
+    stop.abort();
+    return undefined;
   }
   const size = Number(res.headers.get('content-length')) || 0;
-  const reader = res.body.getReader();
   let done = 0;
   let told = 0;
+  let alive = Date.now();
+  /** The connection broke: asks for the rest, a little later each time. A server that sends all of it again is read up to the same place. */
+  const goOn = async () => {
+    for (let wait = 1500; !stop.signal.aborted && Date.now() - alive < GIVE_UP_MS; wait = Math.min(wait * 2, 30000)) {
+      port.postMessage({ done, waiting: true });
+      await pause(wait);
+      try {
+        const more = await ask(done);
+        // Not 403: where one connection is allowed, the broken one counts for a while.
+        if ([401, 404, 410].includes(more.status)) return false;
+        if (!more.ok || !more.body) continue;
+        reader = more.body.getReader();
+        for (let skip = more.status === 206 ? 0 : done; skip > 0; ) {
+          const part = await reader.read();
+          if (part.done) return false;
+          if (part.value.length > skip) first = { done: false, value: part.value.subarray(skip) };
+          skip -= part.value.length;
+        }
+        return true;
+      } catch {
+        // still broken
+      }
+    }
+    return false;
+  };
   const end = (how) => {
     running.delete(id);
     port.postMessage({ done, end: how });
@@ -52,9 +88,17 @@ async function film({ id, url, name }, port) {
   const body = new ReadableStream({
     async pull(c) {
       try {
-        const part = await reader.read();
+        let part = first;
+        first = null;
+        while (!part || (part.done && size && done < size)) {
+          part = await reader.read().catch(() => null);
+          if (part && !(part.done && size && done < size)) break;
+          if (stop.signal.aborted || !(await goOn())) throw new Error('cut');
+          part = first;
+          first = null;
+        }
+        alive = Date.now();
         if (part.done) {
-          if (size && done < size) throw new Error('cut');
           c.close();
           end('saved');
           return;

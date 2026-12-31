@@ -12,6 +12,13 @@
   -webkit-app-region: no-drag !important;
 }
 
+/* The page buttons begin further left here: stay below them. */
+@media (max-width: 1540px) {
+  .playback-header-container {
+    top: 42px;
+  }
+}
+
 .playback-header-container * {
   -webkit-app-region: no-drag !important;
 }

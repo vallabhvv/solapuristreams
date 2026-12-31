@@ -71,7 +71,7 @@ import solapuri.streams.feature.catalog.graphViewModel
  * (Xtream Codes, Stalker portal, M3U link or M3U file; files are browsed in the app, see [TvFileChooser]).
  */
 @Composable
-fun TvOnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?) {
+fun TvOnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?, onSingleStream: (() -> Unit)? = null) {
     val vm = graphViewModel(key = "onboarding") { OnboardingViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     val extras = StreamsThemeExtras.current
@@ -114,6 +114,8 @@ fun TvOnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> U
                 ).forEach { (mode, label) ->
                     ModeTab(label, s.mode == mode, if (s.mode == mode) Modifier.focusRequester(tabFocus) else Modifier) { vm.setMode(mode) }
                 }
+                // No playlist needed: opens a page of its own.
+                if (onSingleStream != null) ModeTab("Single stream", false, onClick = onSingleStream)
             }
 
             when (s.mode) {
@@ -170,8 +172,8 @@ fun TvOnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> U
 
             run {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
-                    CheckTile("Include TV channels", s.includeLive, enabled) { vm.setIncludeLive(!s.includeLive) }
-                    CheckTile("Include VOD", s.includeVod, enabled) { vm.setIncludeVod(!s.includeVod) }
+                    CheckTile("TV channels", s.includeLive, enabled) { vm.setIncludeLive(!s.includeLive) }
+                    CheckTile("Movies and shows", s.includeVod, enabled) { vm.setIncludeVod(!s.includeVod) }
                 }
             }
 
@@ -230,7 +232,7 @@ fun TvOnboardingScreen(firstRun: Boolean, onDone: () -> Unit, onCancel: (() -> U
 private val FieldShape = RoundedCornerShape(8.dp)
 
 @Composable
-private fun FieldRow(left: @Composable () -> Unit, right: @Composable () -> Unit) {
+internal fun FieldRow(left: @Composable () -> Unit, right: @Composable () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.weight(1f)) { left() }
         Box(Modifier.weight(1f)) { right() }
@@ -302,7 +304,7 @@ private fun CheckTile(text: String, checked: Boolean, enabled: Boolean, onToggle
  * the keyboard opens on OK. [secret] hides the text.
  */
 @Composable
-private fun CompactField(
+internal fun CompactField(
     label: String,
     value: String,
     onChange: (String) -> Unit,

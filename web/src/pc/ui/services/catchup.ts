@@ -38,7 +38,8 @@ interface SourceLogin {
 
 /** Xtream login for catch-up: the playlist's catch-up login, its own, or the one inside the channel's address. */
 export function xtreamAccess(source: SourceLogin, directUrl: string, streamId: string) {
-  let baseUrl = source.xtream_catchup?.url || source.url || '';
+  // A playlist without a login of its own: its address is a file, the server is the one in the channel's address.
+  let baseUrl = source.xtream_catchup?.url || (source.username ? source.url : '') || '';
   let username = source.xtream_catchup?.username || source.username || '';
   let password = source.xtream_catchup?.password || source.password || '';
   let id = streamId;

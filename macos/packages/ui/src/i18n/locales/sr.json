@@ -302,7 +302,7 @@
     "exitFullscreen": "Изађи из целог екрана",
     "reminderMinutesBefore": "Подсетник: {{minutes}} мин пре",
     "autoSwitchSecondsBefore": "Аутоматско пребацивање {{seconds}}с пре",
-    "searchPlaceholder": "Претражи канале и EPG",
+    "searchPlaceholder": "Претражи све",
     "rec": "РЕЦ",
     "live": "УЖИВО",
     "running": "У току",
@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} резултата",
     "resultsCount_two": "{{count}} резултата",
     "resultsCount_zero": "{{count}} резултата",
-    "syncPerformanceNote": "Tokom sinhronizacije, performanse mogu biti sporije."
+    "syncPerformanceNote": "Tokom sinhronizacije, performanse mogu biti sporije.",
+    "oneStreamNotPlaylist": "Овај линк је један пренос, а не листа. Отворите га под Један пренос.",
+    "noChannelsInAnswer": "Листа је стигла празна. Ваши канали су сачувани.",
+    "downloadEmpty": "Сервер није послао ништа за чување.",
+    "downloadIsPage": "Сервер је послао веб страницу уместо видеа.",
+    "downloadContinues": "Веза је прекинута. Наставља се само…"
   },
   "nav": {
     "epgButtons": {
@@ -417,11 +422,13 @@
     "items": {
       "calendar": "Календар",
       "cast": "Cast",
+      "catchup": "Надокнада",
       "downloads": "Преузимања",
       "movies": "Филмови",
       "series": "Серије",
       "liveTv": "TV уживо",
-      "settings": "Подешавања"
+      "settings": "Подешавања",
+      "stream": "Један пренос"
     }
   },
   "settings": {
@@ -2617,7 +2624,8 @@
     "stalkerServerSearchTab": "Stalker Претрага на серверу",
     "stalkerServerSearchLoadAllResults": "Учитај све резултате",
     "stalkerServerSearchAllSources": "Сви Stalker извори",
-    "stalkerServerSearchProgressSources": "Претраживање сервера ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Претраживање сервера ({{current}}/{{total}})...",
+    "continueWatching": "Настави гледање"
   },
   "dvr": {
     "resetTitle": "Ресетуј",
@@ -3195,7 +3203,30 @@
       "fetching": "Preuzimanje informacija provajdera...",
       "dismissHintEsc": "Automatski se zatvara za {{seconds}}s · Pritisnite Esc za zatvaranje",
       "dismissHint": "Automatski se zatvara za {{seconds}}s · Pritisnite Esc ili {{key}} za zatvaranje"
-    }
+    },
+    "protectedStream": "Овај пренос је заштићен и не може се овде пустити.",
+    "smoothStream": "Ова врста преноса (SmoothStreaming) не може се овде пустити.",
+    "noInternet": "Нема интернет везе",
+    "noInternetAdvice": "Репродукција се сама наставља кад се интернет врати.",
+    "serverBusy": "Сервер је заузет",
+    "serverBusyAdvice": "Превише гледалаца или квар код провајдера. Покушајте поново за тренутак.",
+    "notPlayable": "Овај пренос се не може пустити",
+    "notPlayableAdvice": "Можда се тренутно не емитује или је у формату који апликација не може да отвори.",
+    "capSound": "Звук",
+    "capSubtitles": "Титлови",
+    "capFullScreen": "Цео екран",
+    "capGuide": "Водич",
+    "capInfo": "Инфо",
+    "capConnection": "Веза",
+    "capPicture": "Слика",
+    "capSmallWindow": "Мали прозор",
+    "capSpeed": "Брзина",
+    "chooseChannel": "Изаберите канал",
+    "layout3x2": "6 прозора",
+    "layout3x2Desc": "3 у ширину, 2 у висину",
+    "layout3x3": "9 прозора",
+    "layout3x3Desc": "3 у ширину, 3 у висину",
+    "connectionLimit": "Дозвољене везе ове листе: {{count}}. Додатни прозори се можда неће отворити."
   },
   "cast": {
     "disabledTitle": "Google Cast (онемогућено)",
@@ -3904,5 +3935,48 @@
     "uaRowSource": "User-agent извора",
     "uaRowNone": "Без user-agent",
     "uaRowBrowser": "User-agent прегледача"
+  },
+  "masterSearch": {
+    "seeAll": "Прикажи све",
+    "liveChannels": "Канали уживо",
+    "onGuide": "У ТВ водичу",
+    "searching": "Претрага…"
+  },
+  "catchup": {
+    "search": "Претражи емисије и канале",
+    "allPlaylists": "Све плејлисте",
+    "pickChannel": "Изаберите канал да видите протекле емисије",
+    "noChannels": "Ниједна од ваших плејлиста не нуди надокнаду"
+  },
+  "singleStream": {
+    "url": "Адреса преноса",
+    "hint": "Пушта HLS, DASH, TS, MP4, RTMP и RTSP линкове. Пренос се не чува као листа.",
+    "keys": "ClearKey кључеви (kid:key)",
+    "ownAgent": "Сопствени User-Agent",
+    "history": "Историја",
+    "saveHistory": "Чувај историју",
+    "sortNewest": "Прво најновије",
+    "sortOldest": "Прво најстарије",
+    "sortName": "По називу",
+    "deleteAll": "Обриши све",
+    "deleteAllAsk": "Обрисати целу историју?",
+    "noHistory": "Још ништа није пуштено.",
+    "errEmpty": "Унесите адресу.",
+    "errAddress": "Адреса мора почети са http://, https://, rtmp:// или rtsp://",
+    "errAgent": "Унесите User-Agent.",
+    "errKeys": "Кључеви изгледају овако: kid:key, сваки по 32 знака."
+  },
+  "playlistCard": {
+    "validUntil": "Важи до",
+    "never": "Без датума истека",
+    "expired": "Истекло",
+    "daysLeft": "Преостало дана: {{count}}",
+    "connections": "Везе",
+    "activeOfMax": "{{active}} од {{max}} у употреби",
+    "atMost": "Највише {{max}}",
+    "allInUse": "Све у употреби",
+    "channels": "Канали",
+    "updated": "Последње ажурирање",
+    "choose": "Изаберите канал за почетак гледања."
   }
 }

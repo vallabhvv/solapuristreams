@@ -63,6 +63,10 @@ export interface UseKeyboardShortcutsOptions {
     onTransparentGuideZapFlash?: () => void;
     // --- Built-in mouse back-button navigation (close popup / stop / exit view) ---
     handleMouseBackNavigation: () => void;
+    /** Closes a full-window player and returns to where it was opened from; false when nothing plays. */
+    leavePlayer: () => boolean;
+    /** Back to the open search results after a result was opened; false when the page was reached another way. */
+    backToSearch: () => boolean;
 }
 
 /**
@@ -270,9 +274,11 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
                 // Close settings popup first if open
                 if (showSettingsPopup) {
                     setShowSettingsPopup(false);
-                } else {
-                    setActiveView('none');
+                    return;
                 }
+                if (latestRefs.current.leavePlayer()) return;
+                if (activeView === 'guide' && latestRefs.current.backToSearch()) return;
+                setActiveView('none');
                 setCategoriesOpen(false);
                 setShowControls(false);
             } else if (matches('seekForward', key, code)) {
@@ -345,6 +351,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
         };
 
         const handleKeyDown = async (e: KeyboardEvent) => {
+            if (e.defaultPrevented) return; // used by what is open on top (useEscape)
             // Don't handle shortcuts when typing in inputs
             if (
                 e.target instanceof HTMLInputElement ||

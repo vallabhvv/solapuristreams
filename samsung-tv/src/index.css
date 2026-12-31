@@ -86,6 +86,37 @@ input {
   opacity: 0.78;
 }
 
+/* Lists with a drawn highlight (DrawnList): the list has the focus, the row shows it. */
+.tv-list:focus {
+  box-shadow: none;
+}
+.tv-list.tv-focusable:hover:not(:focus) {
+  background-color: transparent;
+}
+.tv-list-row {
+  cursor: pointer;
+}
+.tv-list-row:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+.tv-list:focus .tv-list-row[data-hl='true'] {
+  background: var(--primary) !important;
+  color: var(--on-primary) !important;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.tv-list:focus .tv-list-row[data-hl='true'] * {
+  color: var(--on-primary) !important;
+}
+.tv-list:focus .tv-list-row[data-hl='true'] .tv-row-dim {
+  opacity: 0.78;
+}
+
+/* Posters off screen cost nothing. */
+.tv-poster-cell:not(:focus) {
+  content-visibility: auto;
+  contain-intrinsic-size: 126px 213px;
+}
+
 .tv-poster-focus:focus,
 .tv-poster-focus.is-focused {
   box-shadow: none !important;
@@ -104,55 +135,101 @@ input {
   box-shadow: 0 0 0 2.5px var(--focus);
 }
 
-/* Android TV ActionButton (CircleShape 42px circular icon button that expands to reveal its label ONLY when focused or active) */
+/* Player buttons: a round icon with its name under it, so nothing moves when the highlight does. */
 .tv-action-btn {
-  height: 42px;
-  min-width: 42px;
-  padding: 0 11px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.52);
-  color: var(--text);
+  width: 82px;
+  padding: 5px 2px 4px;
   border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
   display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tv-action-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.52);
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
-  font-size: 14px;
+}
+
+.tv-action-label {
+  max-width: 100%;
+  font-size: 12px;
   font-weight: 500;
+  line-height: 15px;
   white-space: nowrap;
-  flex-shrink: 0;
-  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), padding 160ms ease, background-color 120ms ease, color 120ms ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.tv-action-btn .tv-action-label {
-  display: none;
-}
-
-.tv-action-btn[data-active="true"] {
-  background: rgba(164, 143, 216, 0.22);
+.tv-action-btn[data-active='true'] {
   color: var(--accent-text);
-  box-shadow: 0 0 0 1.5px var(--focus);
-  padding: 0 16px;
-  gap: 8px;
+}
+.tv-action-btn[data-active='true'] .tv-action-icon {
+  background: rgba(164, 143, 216, 0.3);
 }
 
-.tv-action-btn[data-active="true"] .tv-action-label {
-  display: inline;
+.tv-action-btn:focus {
+  box-shadow: none;
+}
+.tv-action-btn:focus .tv-action-icon {
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 0 0 2.5px var(--focus);
 }
 
-.tv-action-btn:focus,
-.tv-action-btn.is-focused {
-  background: var(--primary) !important;
+/* A choice card grows out of the button that opened it. */
+.tv-choice-card {
+  animation: choice-grow 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes choice-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+/* The chosen row under the highlight: dark on the light bar, like every other row. */
+.tv-choice-card .tv-row-focus:focus * {
   color: var(--on-primary) !important;
-  box-shadow: 0 0 0 2px var(--focus) !important;
-  transform: scale(1.04);
-  padding: 0 16px;
-  gap: 8px;
 }
-
-.tv-action-btn:focus .tv-action-label,
-.tv-action-btn.is-focused .tv-action-label {
-  display: inline;
+.tv-row-focus:focus .tv-radio {
+  border-color: var(--on-primary) !important;
+}
+.tv-row-focus:focus .tv-radio > div {
+  background: var(--on-primary) !important;
+}
+/* More rows below. */
+.tv-choice-more {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34px;
+  background: linear-gradient(180deg, transparent, rgba(26, 25, 30, 0.98));
+  pointer-events: none;
+}
+/* What is chosen: glides to the new choice. */
+.tv-choice-mark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-radius: 12px;
+  background: var(--selected-bg);
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
 }
 
 .tv-focusable:hover:not(:focus):not(.is-focused) {
@@ -170,7 +247,10 @@ input {
 /* Start animation (BrandIntro): logo, name, tagline and a filling accent line, then a smooth exit. */
 .brand-intro {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 200;
   display: flex;
   align-items: center;
@@ -189,7 +269,7 @@ input {
   align-items: center;
   text-align: center;
   padding: 0 32px;
-  transition: opacity 700ms cubic-bezier(0.4, 0, 0.2, 1), transform 700ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 500ms cubic-bezier(0.4, 0, 0.2, 1), transform 500ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .brand-intro--exit .brand-intro__content,
@@ -202,7 +282,7 @@ input {
   width: 128px;
   height: 128px;
   border-radius: 50%;
-  animation: intro-logo 800ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: intro-logo 550ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .brand-intro__name {
@@ -210,14 +290,14 @@ input {
   font-size: 34px;
   font-weight: 700;
   color: var(--text);
-  animation: intro-rise 750ms cubic-bezier(0.4, 0, 0.2, 1) 350ms both;
+  animation: intro-rise 500ms cubic-bezier(0.4, 0, 0.2, 1) 200ms both;
 }
 
 .brand-intro__tagline {
   margin-top: 10px;
   font-size: 18px;
   color: var(--accent-text);
-  animation: intro-rise-small 750ms cubic-bezier(0.4, 0, 0.2, 1) 700ms both;
+  animation: intro-rise-small 500ms cubic-bezier(0.4, 0, 0.2, 1) 400ms both;
 }
 
 .brand-intro__track {
@@ -227,7 +307,7 @@ input {
   border-radius: 99px;
   overflow: hidden;
   background: rgba(241, 239, 244, 0.1);
-  animation: intro-fade 750ms cubic-bezier(0.4, 0, 0.2, 1) 700ms both;
+  animation: intro-fade 500ms cubic-bezier(0.4, 0, 0.2, 1) 400ms both;
 }
 
 .brand-intro__fill {
@@ -235,7 +315,7 @@ input {
   height: 100%;
   background: var(--primary);
   transform-origin: left center;
-  animation: intro-fill var(--intro-fill-ms, 3400ms) linear 900ms both;
+  animation: intro-fill var(--intro-fill-ms, 2000ms) linear 500ms both;
 }
 
 @keyframes intro-logo {

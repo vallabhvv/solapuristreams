@@ -370,9 +370,9 @@ fun TvGuideScreen(
     var keyHint by remember { mutableStateOf<String?>(null) }
     val hintFor = when {
         !active || state.rows.isEmpty() || menuLevel == 2 -> null
-        menuLevel == 1 -> "groups" to "Hold ◀ first group"
-        selection.value?.onName == false -> "programmes" to "◀ ▶ earlier and later programmes  ·  Back to the channel name"
-        else -> "channels" to "▶ programmes  ·  Hold ◀ first channel  ·  Hold OK options  ·  Hold Back full screen"
+        menuLevel == 1 -> "groups" to "Hold ◀︎ first group"
+        selection.value?.onName == false -> "programmes" to "◀︎ ▶︎ earlier and later programmes  ·  Back to the channel name"
+        else -> "channels" to "▶︎ programmes  ·  Hold ◀︎ first channel  ·  Hold OK options  ·  Hold Back full screen"
     }
     LaunchedEffect(hintFor?.first) {
         keyHint = null
@@ -782,7 +782,7 @@ fun TvGuideScreen(
                     onFocusGroup = { pid, id ->
                         groupJob[0]?.cancel()
                         groupJob[0] = scope.launch {
-                            delay(220)
+                            delay(320) // longer than the gap between key presses: groups passed on the way are not loaded
                             vm.selectIn(pid, id)
                         }
                     },
@@ -792,7 +792,7 @@ fun TvGuideScreen(
         }
 
         val hint = when {
-            movingKey != null -> "Reorder channels:  ▲ ▼ move  ·  Hold ◀ to the top  ·  Hold ▶ to the bottom  ·  OK to drop it"
+            movingKey != null -> "Reorder channels:  ▲ ▼ move  ·  Hold ◀︎ to the top  ·  Hold ▶︎ to the bottom  ·  OK to drop it"
             favMode -> "Manage favourites:  OK adds or removes a channel  ·  Back to finish"
             else -> keyHint
         }
@@ -905,24 +905,24 @@ private fun GuideActionsDialog(
     val favourites by liveVm.favoriteIds.collectAsStateWithLifecycle()
     val saveWithPermission = rememberTvSavePermissions()
     val timeFormat = remember { DateFormat.getTimeFormat(context) }
+    val graph = solapuri.streams.feature.catalog.LocalAppGraph.current
+    val jobs by media.jobs.collectAsStateWithLifecycle()
+    val canRecord by androidx.compose.runtime.produceState(false, channel.playlistId, channel.id) { value = graph.playback.canSave(channel.playlistId, channel.id) }
     val now = System.currentTimeMillis()
     val catchUp = p?.takeIf { it.stopMs <= now }?.let { vm.actionFor(channel, it) as? GuideAction.Play }
     val items = buildList {
         if (p == null || p.stopMs > now) add(TvMenuItem(if (p != null && p.startMs > now) "Watch channel" else "Watch", Icons.Filled.PlayArrow, onClick = onWatch))
         if (catchUp != null) add(TvMenuItem("Watch catch-up", StreamsIcons.CatchUp) { Playback.start(context, catchUp.request) })
-        if (p == null || p.isOnAt(now)) {
+        if (canRecord && (p == null || p.isOnAt(now))) {
             val stopAt = p?.stopMs ?: (now + 60 * 60_000L)
             add(TvMenuItem("Record until ${timeFormat.format(Date(stopAt))}", dot = solapuri.streams.core.designsystem.StreamsPalette.live) {
                 saveWithPermission { media.recordLive(channel.playlistId, channel.id, stopAt, p?.title) }
             })
         }
-        if (p != null && p.startMs > now) {
-            add(TvMenuItem("Schedule recording", dot = solapuri.streams.core.designsystem.StreamsPalette.live) {
-                saveWithPermission {
-                    val graph = (context.applicationContext as solapuri.streams.core.data.AppGraphOwner).graph
-                    solapuri.streams.core.data.ScheduledRecording.schedule(context, channel.playlistId, channel.id, p.title, p.startMs, p.stopMs, graph.options.options.value)
-                    android.widget.Toast.makeText(context, "Recording scheduled for ${timeFormat.format(Date(p.startMs))}", android.widget.Toast.LENGTH_SHORT).show()
-                }
+        if (canRecord && p != null && p.startMs > now) {
+            val scheduled = media.scheduled(jobs, channel, p) != null
+            add(TvMenuItem(if (scheduled) "Cancel scheduled recording" else "Schedule recording", dot = solapuri.streams.core.designsystem.StreamsPalette.live) {
+                saveWithPermission { media.toggleSchedule(channel, p) }
             })
         }
         if (reminderTarget != null) {
@@ -1110,7 +1110,7 @@ private fun GuideChannelCell(channel: Channel, playing: Boolean, look: GuideLook
             Spacer(Modifier.weight(1f))
         }
         if (look.catchupIcon && channel.catchupDays > 0) Text("⟲", style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(end = 4.dp))
-        if (playing) Text("▶", style = MaterialTheme.typography.labelSmall, color = accent ?: text)
+        if (playing) Text("▶︎", style = MaterialTheme.typography.labelSmall, color = accent ?: text)
     }
 }
 
@@ -1124,7 +1124,7 @@ private val GUIDE_ROW_HEIGHT = 32.dp
 private const val HINT_TIMES = 4
 private const val HINT_MS = 7_000L
 /** A held key's repeats older than this are dropped (the guide stops as soon as the key is released). */
-private const val STALE_REPEAT_MS = 90L
+internal const val STALE_REPEAT_MS = 90L
 
 /** Settings › Appearance › TV guide, read once per change. */
 internal data class GuideLook(

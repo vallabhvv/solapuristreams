@@ -5,17 +5,19 @@
  * Because the canvas is part of the React DOM, overlays, context menus, badges,
  * hover cards, and modals render naturally on top using standard CSS z-index stacking.
  */
+import type { SlotId } from '../../hooks/useMultiview';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { PlayIcon, PauseIcon, ReloadIcon, StopIcon, VolumeIcon, AspectRatioIcon } from './MultiviewIcons';
 import { type AspectRatioMode, getAspectRatioLabel } from '../../services/tauri-bridge';
+import { takeSound, useOtherSound } from './multiviewSound';
 import './multiviewCellShared.css';
 import './CanvasMultiviewCell.css';
 
 interface CanvasMultiviewCellProps {
-    slotId: 2 | 3 | 4;
+    slotId: SlotId;
     channelName: string | null;
     channelUrl: string | null;
     sourceName: string | null;
@@ -208,8 +210,15 @@ export function CanvasMultiviewCell({
         e.stopPropagation();
         const next = !muted;
         setMuted(next);
+        if (!next) takeSound(slotId);
         invoke('multiview_canvas_set_property', { slotId, property: 'mute', value: next }).catch(() => {});
     }, [slotId, muted]);
+
+    // One window has the sound: it goes when another one takes it.
+    useOtherSound(slotId, () => {
+        setMuted(true);
+        invoke('multiview_canvas_set_property', { slotId, property: 'mute', value: true }).catch(() => {});
+    });
 
     const handleTogglePlayPause = useCallback((e: React.MouseEvent) => {
         e.stopPropagation();

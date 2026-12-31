@@ -73,6 +73,9 @@ class PlaylistRepository(
 
     suspend fun setActive(id: Long) = settings.setActivePlaylist(id)
 
+    /** A new playlist starts with the default settings (an earlier one may have had its number). */
+    private suspend fun insertNew(entity: PlaylistEntity): Long = dao.insert(entity).also { options.clearPlaylist(it) }
+
     /** Validates the account against the server before saving it. */
     suspend fun addXtream(name: String, server: String, username: String, password: String): AddedPlaylist {
         if (server.isBlank()) throw UserFacingException("Enter the server address.")
@@ -84,6 +87,8 @@ class PlaylistRepository(
         return AddedPlaylist(saveXtream(name, credentials), convertedToXtream = false)
     }
 
+    /** Address of a playlist link (its headers may follow after a "|"), or null when it is not one. */
+    private fun playlistAddress(link: String) = solapuri.streams.core.model.StreamAddress.decode(link).url.toHttpUrlOrNull()
     /** M3U link. Xtream-style `get.php?username=&password=` links are saved as Xtream accounts (richer catalogue). */
     suspend fun addM3uUrl(name: String, url: String): AddedPlaylist {
         val trimmed = url.trim()
@@ -92,12 +97,13 @@ class PlaylistRepository(
             val id = runCatching { saveXtream(name, credentials) }.getOrNull()
             if (id != null) return AddedPlaylist(id, convertedToXtream = true)
         }
-        val parsed = trimmed.toHttpUrlOrNull() ?: throw UserFacingException("The playlist URL is not valid.")
-        val id = dao.insert(
+        if (solapuri.streams.core.model.StreamAddress.isSingleStream(solapuri.streams.core.model.StreamAddress.decode(trimmed).url)) throw UserFacingException(ONE_STREAM)
+        val address = playlistAddress(trimmed) ?: throw UserFacingException("The playlist URL is not valid.")
+        val id = insertNew(
             PlaylistEntity(
-                name = name.trim().ifEmpty { parsed.host },
+                name = name.trim().ifEmpty { address.host },
                 type = PlaylistType.M3U.name,
-                serverUrl = "${parsed.scheme}://${parsed.host}",
+                serverUrl = "${address.scheme}://${address.host}",
                 username = null,
                 secret = vault.encrypt(trimmed),
                 localFile = null,
@@ -123,7 +129,7 @@ class PlaylistRepository(
         if (mac.isBlank()) throw UserFacingException("Enter the MAC address.")
         val account = stalker.login(portal, mac, extras.toAccountTemplate())
         val info = runCatching { stalker.accountInfo(account) }.getOrNull()
-        val id = dao.insert(
+        val id = insertNew(
             PlaylistEntity(
                 name = name.trim().ifEmpty { account.apiUrl.host },
                 type = PlaylistType.STALKER.name,
@@ -179,7 +185,7 @@ class PlaylistRepository(
     suspend fun restoreStalker(name: String, apiUrl: String, mac: String, extras: StalkerExtras = StalkerExtras()): Long {
         val api = apiUrl.toHttpUrlOrNull() ?: throw UserFacingException("Invalid portal address in backup.")
         val account = (extras.toAccountTemplate() ?: solapuri.streams.core.data.stalker.StalkerAccount(api, mac)).copy(apiUrl = api, mac = mac)
-        val id = dao.insert(
+        val id = insertNew(
             PlaylistEntity(
                 name = name, type = PlaylistType.STALKER.name, serverUrl = api.toString(), username = account.login,
                 secret = vault.encrypt(encodeStalker(account)), localFile = null, liveFormat = StreamFormat.TS.name,
@@ -204,7 +210,7 @@ class PlaylistRepository(
             target.delete()
             throw UserFacingException("The playlist file is empty.")
         }
-        val id = dao.insert(
+        val id = insertNew(
             PlaylistEntity(
                 name = name.trim().ifEmpty { displayName?.substringBeforeLast('.') ?: "My playlist" },
                 type = PlaylistType.M3U.name,
@@ -227,7 +233,7 @@ class PlaylistRepository(
     private suspend fun saveXtream(name: String, credentials: XtreamCredentials): Long {
         val account = xtream.authenticate(credentials)
         val format = if (account.allowedOutputFormats.isEmpty() || "ts" in account.allowedOutputFormats) StreamFormat.TS else StreamFormat.HLS
-        val id = dao.insert(
+        val id = insertNew(
             PlaylistEntity(
                 name = name.trim().ifEmpty { credentials.baseUrl.host },
                 type = PlaylistType.XTREAM.name,
@@ -251,7 +257,7 @@ class PlaylistRepository(
     /** Backup restore: saves an Xtream account without contacting the server (the following sync validates it). */
     suspend fun restoreXtream(name: String, server: String, username: String, password: String, liveFormat: StreamFormat): Long {
         val base = XtreamUrls.normalizeServer(server) ?: throw UserFacingException("Invalid server address in backup.")
-        return dao.insert(
+        return insertNew(
             PlaylistEntity(
                 name = name, type = PlaylistType.XTREAM.name, serverUrl = base.toString(), username = username,
                 secret = vault.encrypt(password), localFile = null, liveFormat = liveFormat.name,
@@ -262,10 +268,10 @@ class PlaylistRepository(
 
     /** Backup restore: saves an M3U link playlist. */
     suspend fun restoreM3uUrl(name: String, url: String): Long {
-        val parsed = url.toHttpUrlOrNull() ?: throw UserFacingException("Invalid playlist URL in backup.")
-        return dao.insert(
+        val address = playlistAddress(url) ?: throw UserFacingException("Invalid playlist URL in backup.")
+        return insertNew(
             PlaylistEntity(
-                name = name, type = PlaylistType.M3U.name, serverUrl = "${parsed.scheme}://${parsed.host}", username = null,
+                name = name, type = PlaylistType.M3U.name, serverUrl = "${address.scheme}://${address.host}", username = null,
                 secret = vault.encrypt(url), localFile = null, liveFormat = StreamFormat.TS.name,
                 createdAt = System.currentTimeMillis(), lastSyncedAt = null, expiresAt = null, maxConnections = null, accountStatus = null,
             ),
@@ -367,6 +373,7 @@ class PlaylistRepository(
     suspend fun delete(id: Long) {
         val entity = dao.get(id) ?: return
         db.maintenance().deletePlaylist(id)
+        options.clearPlaylist(id)
         sourceCache.remove(id)
         entity.localFile?.let { runCatching { File(it).delete() } }
         if (settings.activePlaylistId.first() == id) {

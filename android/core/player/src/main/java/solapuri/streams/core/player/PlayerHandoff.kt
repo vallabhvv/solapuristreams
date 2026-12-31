@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import solapuri.streams.core.model.Channel
+import solapuri.streams.core.model.ContentKind
 import solapuri.streams.core.model.PlaybackRequest
 
 /**
@@ -27,7 +28,38 @@ object PlayerHandoff {
     private val releaseUnclaimed = Runnable {
         parked?.player?.release()
         parked = null
+        forMultiview = null
     }
+
+    /**
+     * The channel on its way from the full-screen player to Multiview (its running player is parked with it): previews
+     * neither take that player nor open a stream of their own meanwhile.
+     */
+    var forMultiview: Channel? = null
+        private set
+
+    /** Gives [channel] (and [player], when it plays) to Multiview, which takes it with [takeForMultiview]. */
+    fun giveToMultiview(channel: Channel, player: ExoPlayer?) {
+        handler.removeCallbacks(releaseUnclaimed)
+        parked?.takeIf { it.player !== player }?.player?.release()
+        parked = player?.let { Parked(it, mediaIdFor(requestOf(channel)), channel) }
+        forMultiview = channel
+        handler.postDelayed(releaseUnclaimed, UNCLAIMED_MS)
+    }
+
+    /** TV: the channel that had the sound when Multiview was left; the guide's preview plays it. */
+    @Volatile
+    var fromMultiview: Channel? = null
+
+    fun takeForMultiview(): Pair<Channel, ExoPlayer?>? {
+        val channel = forMultiview ?: return null
+        forMultiview = null
+        return channel to take()?.player
+    }
+
+    /** What plays [channel]; a single stream is given to Multiview as a channel without a playlist. */
+    fun requestOf(channel: Channel): PlaybackRequest =
+        PlaybackRequest(channel.playlistId, if (channel.playlistId == NO_PLAYLIST) ContentKind.STREAM else ContentKind.LIVE, channel.id, titleHint = channel.name)
 
     private val _fullPlayerOpen = MutableStateFlow(false)
 
@@ -54,6 +86,7 @@ object PlayerHandoff {
     /** Takes the parked player if it plays [mediaId] (any parked player when [mediaId] is null). */
     fun take(mediaId: String? = null): Parked? {
         val p = parked ?: return null
+        if (forMultiview != null) return null
         if (mediaId != null && p.mediaId != mediaId) return null
         handler.removeCallbacks(releaseUnclaimed)
         parked = null
@@ -80,4 +113,5 @@ object PlayerHandoff {
         "${request.kind}:${request.itemId}" + (request.startMs?.let { "@$it" } ?: "")
 
     private const val UNCLAIMED_MS = 4_000L
+    const val NO_PLAYLIST = 0L
 }

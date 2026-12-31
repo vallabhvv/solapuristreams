@@ -1,3 +1,4 @@
+import { slotsOf, type SlotId, type LayoutMode } from '../hooks/useMultiview';
 import { memo, useState, useCallback } from 'react';
 import { FavoriteButton } from './FavoriteButton';
 import { MetadataBadge } from './MetadataBadge';
@@ -23,8 +24,8 @@ interface SearchResultRowProps {
   visibleHours: number;
   onPlay: () => void;
   onFavoriteToggle?: () => void;
-  currentLayout?: string;
-  onSendToSlot?: (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName?: string | null) => void;
+  currentLayout?: LayoutMode;
+  onSendToSlot?: (slotId: SlotId, channelName: string, channelUrl: string, sourceName?: string | null) => void;
   onPlayInPopout?: (channel: StoredChannel) => void;
   onPlayInExternal?: (channel: StoredChannel) => void;
   includeSourceInSearch?: boolean;
@@ -160,22 +161,13 @@ export const SearchResultRow = memo(function SearchResultRow({
 
   const showMultiviewButtons = Boolean(onSendToSlot && currentLayout && currentLayout !== 'main');
 
-  const isSlotActive = useCallback((slotId: 1 | 2 | 3 | 4) => {
-    if (slotId === 1) return true;
-    if (!currentLayout) return false;
-    if (currentLayout === 'pip' || currentLayout === 'sbs') {
-      return slotId === 2;
-    }
-    return slotId === 2 || slotId === 3 || slotId === 4;
-  }, [currentLayout]);
-
   const handlePlayMain = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
     onPlay();
   }, [onPlay]);
 
-  const handleSendToSlot = useCallback(async (slotId: 2 | 3 | 4, e: React.MouseEvent) => {
+  const handleSendToSlot = useCallback(async (slotId: SlotId, e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
     if (!onSendToSlot) return;
@@ -261,17 +253,13 @@ export const SearchResultRow = memo(function SearchResultRow({
         </div>
         {showMultiviewButtons && (
           <div className="multiview-slots-container">
-            {[1, 2, 3, 4].map((slotId) => {
-              const active = isSlotActive(slotId as 1 | 2 | 3 | 4);
+            {[1 as const, ...slotsOf(currentLayout)].map((slotId) => {
               return (
                 <button
                   key={slotId}
-                  className={`multiview-slot-btn ${active ? 'active' : 'disabled'}`}
-                  disabled={!active}
-                  onClick={(slotId === 1) ? handlePlayMain : (e) => handleSendToSlot(slotId as 2 | 3 | 4, e)}
-                  title={active
-                    ? (slotId === 1 ? i18n.t('player:sendToViewerMain', { slot: slotId }) : i18n.t('player:sendToViewerSlot', { slot: slotId }))
-                    : i18n.t('player:viewerNotAvailable', { slot: slotId })}
+                  className="multiview-slot-btn active"
+                  onClick={(slotId === 1) ? handlePlayMain : (e) => handleSendToSlot(slotId, e)}
+                  title={slotId === 1 ? i18n.t('player:sendToViewerMain', { slot: slotId }) : i18n.t('player:sendToViewerSlot', { slot: slotId })}
                 >
                   {slotId}
                 </button>

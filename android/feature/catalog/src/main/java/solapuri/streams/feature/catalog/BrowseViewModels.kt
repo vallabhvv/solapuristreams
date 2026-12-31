@@ -249,6 +249,7 @@ class LiveViewModel(graph: AppGraph) : BrowseViewModel<Channel>(graph, ContentKi
                 }
                 return
             }
+            if (StreamsPlayers.rejoinLive(previewEngine, error)) return
             // Providers often refuse a new connection while the previous one is still closing (fast
             // channel switching). Network/HTTP errors are retried twice with a short pause before showing them.
             val current = _preview.value.channel
@@ -260,10 +261,18 @@ class LiveViewModel(graph: AppGraph) : BrowseViewModel<Channel>(graph, ContentKi
                 }
                 return
             }
+            // An address that does not say what it is: look at it once, then play it as what it is (DASH, HLS…).
+            if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && failedItem != null && current != null) {
+                viewModelScope.launch {
+                    val known = graph.playback.learnType(failedItem)
+                    if (_preview.value.channel?.id != current.id) return@launch
+                    if (known) preview(current, previewAttempt) else _preview.update { it.copy(loading = false, error = StreamsPlayers.describe(error)) }
+                }
+                return
+            }
             _preview.update { it.copy(loading = false, error = StreamsPlayers.describe(error)) }
         }
     }
-
     init {
         // When the full-screen player closes, the preview continues with the stream it hands back.
         viewModelScope.launch {
@@ -349,7 +358,7 @@ class LiveViewModel(graph: AppGraph) : BrowseViewModel<Channel>(graph, ContentKi
             kotlinx.coroutines.delay(15_000)
             val s = _preview.value
             if (s.loading && !s.elsewhere && s.channel?.id == channel.id) {
-                _preview.update { it.copy(loading = false, error = "No signal: this channel isn't sending a picture right now.") }
+                _preview.update { it.copy(loading = false, error = solapuri.streams.core.data.noInternet() ?: "No signal: this channel isn't sending a picture right now.") }
             }
         }
     }
@@ -411,6 +420,10 @@ class LiveViewModel(graph: AppGraph) : BrowseViewModel<Channel>(graph, ContentKi
      */
     fun resumePreview() {
         active = true
+        // For the first page with a preview after Multiview only, never for a later one.
+        val fromMultiview = PlayerHandoff.fromMultiview
+        PlayerHandoff.fromMultiview = null
+        if (PlayerHandoff.forMultiview != null) return
         if (PlayerHandoff.fullPlayerOpen.value) {
             _preview.update { it.copy(elsewhere = true, channel = it.channel ?: PlayerHandoff.channelInPlayer.value) }
             return
@@ -436,6 +449,10 @@ class LiveViewModel(graph: AppGraph) : BrowseViewModel<Channel>(graph, ContentKi
             return
         }
         _preview.update { it.copy(elsewhere = false) }
+        if (fromMultiview != null) {
+            preview(fromMultiview)
+            return
+        }
         val channel = _preview.value.channel ?: return
         if (previewEngine == null || previewEngine?.playbackState == Player.STATE_IDLE) preview(channel)
     }

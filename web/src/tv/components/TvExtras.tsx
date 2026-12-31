@@ -1,14 +1,15 @@
 // What the Android TV app has and the TV app for LG does not: multi-screen, recordings and downloads, reminders from the menus.
 import { Bell, BellOff, Circle, CircleStop, Download, Pencil, RotateCw, Trash2, Volume2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { canSave, download, getDownloads, record, recordingOf, removeSaved, saveAgain, stopSaving, useDownloads, type Saved } from '../../downloads';
 import { loadingLine, percent, useGuideLoading, useLoading } from '../../loading';
 import { getReminders, hasReminder, removeReminder, setReminder } from '../../reminders';
-import { clockTime, downloadSeries, overLimit, recordAddress, remindLater, SAVED_PARTS, savedText, useWindows } from '../../shared';
+import { canRecord, clockTime, downloadSeries, MAX_WINDOWS, overLimit, recordAddress, remindLater, SAVED_PARTS, savedText, useWindows, WINDOW_COUNTS } from '../../shared';
+import { saveable } from '../services/streamAddress';
 import { createHeldOkState, heldOkHandlers } from '../services/heldOk';
 import type { AppSettings, Channel, Movie, NowNextEpg, Playlist, Programme, Series } from '../types';
 import { ChannelsSheet } from './ChannelsSheet';
-import { LiveVideoPlayer } from './LiveVideoPlayer';
+import { LiveVideoPlayer } from './LazyPlayer';
 import type { PlayerChoiceOption } from './PlayerChoiceCard';
 import type { GuideGroupItem } from './TvGuideScreen';
 import { TvOptionsMenu, type TvMenuItem } from './TvOptionsMenu';
@@ -19,9 +20,9 @@ export const tv = { tell: (_text: string): void => {}, playlist: null as Playlis
 // ---- Menu entries ------------------------------------------------------------------------------------------------------
 
 /** Record and Set reminder, for the menu of a channel. */
-export function channelExtras(channel: Channel, epg?: NowNextEpg): TvMenuItem[] {
+export function channelExtras(channel: Channel, epg?: NowNextEpg, notNow = false): TvMenuItem[] {
   const items: TvMenuItem[] = [];
-  if (canSave()) {
+  if (canSave() && !notNow && canRecord(channel)) {
     const url = recordAddress(channel);
     const running = recordingOf(getDownloads(), url);
     const until = epg?.now ? epg.now.stopMs + tv.recordAfterMin * 60_000 : Date.now() + 3600_000;
@@ -43,7 +44,7 @@ export function vodExtras(kind: 'movie' | 'series', item: Movie | Series): TvMen
   const items: TvMenuItem[] = [
     { id: 'remind', label: 'Set reminder', icon: Bell, items: remindLater(kind, item).map((r) => ({ id: r.label, label: r.label, icon: Bell, onClick: () => tv.tell(r.set()) })), onClick: () => {} },
   ];
-  if (canSave()) {
+  if (canSave() && (kind === 'series' || saveable(item as Movie))) {
     items.push(kind === 'movie'
       ? { id: 'download', label: 'Download', icon: Download, onClick: () => tv.tell(download((item as Movie).streamUrl, item.name)) }
       : { id: 'download', label: 'Download all episodes', icon: Download, onClick: () => tv.playlist && void downloadSeries(tv.playlist, item as Series, tv.tell) });
@@ -83,7 +84,11 @@ export function TvLoadingLine() {
 
 // ---- Multi-screen (TvMultiScreen.kt) -------------------------------------------------------------------------------------
 
-export function TvMultiScreen({ settings, playlist, allChannels, channels, groups, selectedGroupId, programmes, epgMap, onSelectGroup }: {
+export function TvMultiScreen({ first, onSound, settings, playlist, allChannels, channels, groups, selectedGroupId, programmes, epgMap, onSelectGroup }: {
+  /** The channel that was playing: it becomes window 1. */
+  first: Channel | null;
+  /** The channel with the sound: the guide goes on with it. */
+  onSound: (c: Channel | null) => void;
   settings: AppSettings;
   playlist: Playlist | null;
   allChannels: Channel[];
@@ -99,6 +104,12 @@ export function TvMultiScreen({ settings, playlist, allChannels, channels, group
   const [picking, setPicking] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (first) w.put(0, first);
+    w.setSound(0);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const heard = w.shown[w.sound];
+  useEffect(() => onSound(heard ?? null), [heard?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const held = useRef(createHeldOkState());
   const slots = useRef<Array<HTMLButtonElement | null>>([]);
   const focus = (i: number) => window.setTimeout(() => slots.current[i]?.focus(), 60);
@@ -108,17 +119,17 @@ export function TvMultiScreen({ settings, playlist, allChannels, channels, group
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '18px 24px 22px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, fontSize: 14, color: 'var(--text2)' }}>
         Windows
-        {[2, 3, 4].map((n) => (
+        {WINDOW_COUNTS.filter((n) => n <= MAX_WINDOWS).map((n) => (
           <button key={n} type="button" aria-pressed={w.count === n} className="tv-focusable tv-pill-focus" onClick={() => w.setCount(n)} style={{ width: 44, height: 34, borderRadius: 999, border: '1px solid var(--divider)', background: w.count === n ? 'var(--selected-bg)' : 'var(--raised)', color: w.count === n ? 'var(--accent-text)' : 'var(--text2)', fontWeight: 600 }}>
             {n}
           </button>
         ))}
         <span style={{ marginLeft: 8, color: limit ? 'var(--live)' : undefined }}>{limit ?? 'OK: sound on this window · Hold OK: change channel'}</span>
       </div>
-      <div style={{ flex: 1, minHeight: 0, display: 'grid', gap: 8, gridTemplateColumns: '1fr 1fr', gridTemplateRows: w.count > 2 ? '1fr 1fr' : '1fr' }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gap: 8, gridTemplateColumns: `repeat(${w.count > 4 ? 3 : 2}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${Math.ceil(w.count / (w.count > 4 ? 3 : 2))}, minmax(0, 1fr))` }}>
         {w.shown.map((c, i) => (
           <div key={i} style={{ position: 'relative', minHeight: 0, borderRadius: 10, overflow: 'hidden', background: '#000' }}>
-            {c && <LiveVideoPlayer channel={w.away ? null : c} displayMode="normal" fullscreen muted={w.sound !== i} paused={false} bufferSize={settings.bufferSize} reloadKey={again} />}
+            {c && <Suspense fallback={null}><LiveVideoPlayer channel={w.away ? null : c} displayMode="normal" fullscreen muted={w.sound !== i} paused={false} bufferSize={settings.bufferSize} reloadKey={again} /></Suspense>}
             <button
               ref={(el) => void (slots.current[i] = el)}
               type="button"
@@ -158,7 +169,7 @@ export function TvMultiScreen({ settings, playlist, allChannels, channels, group
           epgMap={epgMap}
           onSelectGroup={onSelectGroup}
           onSelectChannel={(c) => {
-            w.put(picking, c.id);
+            w.put(picking, c);
             focus(picking);
             setPicking(null);
           }}

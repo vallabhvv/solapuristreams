@@ -400,7 +400,12 @@
     "daysCount_zero": "{{count}} дня",
     "resultsCount_two": "{{count}} результата",
     "resultsCount_zero": "{{count}} результата",
-    "syncPerformanceNote": "Во время синхронизации производительность может быть ниже."
+    "syncPerformanceNote": "Во время синхронизации производительность может быть ниже.",
+    "oneStreamNotPlaylist": "Эта ссылка ведёт на один поток, а не на плейлист. Откройте её в разделе «Один поток».",
+    "noChannelsInAnswer": "Плейлист пришёл пустым. Ваши каналы сохранены.",
+    "downloadEmpty": "Сервер не прислал ничего для сохранения.",
+    "downloadIsPage": "Сервер прислал веб-страницу вместо видео.",
+    "downloadContinues": "Соединение потеряно. Загрузка продолжится сама…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Фильмы",
       "series": "Сериалы",
       "liveTv": "ТВ-гид",
-      "settings": "Настройки"
+      "settings": "Настройки",
+      "stream": "Один поток"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Поиск на сервере",
     "stalkerServerSearchLoadAllResults": "Загрузить все результаты",
     "stalkerServerSearchAllSources": "Все источники Stalker",
-    "stalkerServerSearchProgressSources": "Поиск по серверам ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Поиск по серверам ({{current}}/{{total}})...",
+    "continueWatching": "Продолжить просмотр"
   },
   "dvr": {
     "resetTitle": "Сбросить",
@@ -3194,7 +3201,30 @@
       "fetching": "Получение данных провайдера...",
       "dismissHintEsc": "Закроется через {{seconds}}с · Нажмите Esc для выхода",
       "dismissHint": "Закроется через {{seconds}}с · Нажмите Esc или {{key}} для выхода"
-    }
+    },
+    "protectedStream": "Этот поток защищён, здесь его воспроизвести нельзя.",
+    "smoothStream": "Этот тип потока (SmoothStreaming) здесь не воспроизводится.",
+    "noInternet": "Нет подключения к интернету",
+    "noInternetAdvice": "Воспроизведение начнётся само, когда интернет вернётся.",
+    "serverBusy": "Сервер занят",
+    "serverBusyAdvice": "Слишком много зрителей или сбой у провайдера. Попробуйте ещё раз чуть позже.",
+    "notPlayable": "Этот поток не воспроизводится",
+    "notPlayableAdvice": "Возможно, он сейчас не вещает или его формат приложение открыть не может.",
+    "capSound": "Звук",
+    "capSubtitles": "Субтитры",
+    "capFullScreen": "Весь экран",
+    "capGuide": "Программа",
+    "capInfo": "Инфо",
+    "capConnection": "Соединение",
+    "capPicture": "Картинка",
+    "capSmallWindow": "Малое окно",
+    "capSpeed": "Скорость",
+    "chooseChannel": "Выберите канал",
+    "layout3x2": "6 окон",
+    "layout3x2Desc": "3 по ширине, 2 по высоте",
+    "layout3x3": "9 окон",
+    "layout3x3Desc": "3 по ширине, 3 по высоте",
+    "connectionLimit": "Разрешено соединений в этом плейлисте: {{count}}. Остальные окна могут не открыться."
   },
   "cast": {
     "disabledTitle": "Google Cast (отключён)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Все плейлисты",
     "pickChannel": "Выберите канал, чтобы увидеть прошедшие передачи",
     "noChannels": "Ни один из ваших плейлистов не поддерживает архив"
+  },
+  "singleStream": {
+    "url": "Адрес потока",
+    "hint": "Воспроизводит ссылки HLS, DASH, TS, MP4. Поток не сохраняется как плейлист.",
+    "keys": "Ключи ClearKey (kid:key)",
+    "ownAgent": "Свой User-Agent",
+    "history": "История",
+    "saveHistory": "Сохранять историю",
+    "sortNewest": "Сначала новые",
+    "sortOldest": "Сначала старые",
+    "sortName": "По названию",
+    "deleteAll": "Удалить всё",
+    "deleteAllAsk": "Удалить всю историю?",
+    "noHistory": "Пока ничего не воспроизводилось.",
+    "errEmpty": "Введите адрес.",
+    "errAddress": "Адрес должен начинаться с http://, https://, rtmp:// или rtsp://",
+    "errAgent": "Введите User-Agent.",
+    "errKeys": "Ключи выглядят так: kid:key, по 32 символа."
+  },
+  "playlistCard": {
+    "validUntil": "Действует до",
+    "never": "Без срока окончания",
+    "expired": "Срок истёк",
+    "daysLeft": "Осталось дней: {{count}}",
+    "connections": "Соединения",
+    "activeOfMax": "Занято {{active}} из {{max}}",
+    "atMost": "До {{max}}",
+    "allInUse": "Все заняты",
+    "channels": "Каналы",
+    "updated": "Последнее обновление",
+    "choose": "Выберите канал, чтобы начать просмотр."
   }
 }

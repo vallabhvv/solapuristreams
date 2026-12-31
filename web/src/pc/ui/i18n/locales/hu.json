@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} találat",
     "resultsCount_two": "{{count}} találat",
     "resultsCount_zero": "{{count}} találat",
-    "syncPerformanceNote": "A szinkronizálás alatt a teljesítmény lassabb lehet."
+    "syncPerformanceNote": "A szinkronizálás alatt a teljesítmény lassabb lehet.",
+    "oneStreamNotPlaylist": "Ez a link egyetlen adás, nem lejátszási lista. Nyissa meg az Egyetlen adás oldalon.",
+    "noChannelsInAnswer": "A lejátszási lista üresen érkezett. A csatornái megmaradtak.",
+    "downloadEmpty": "A szerver nem küldött semmit, amit menteni lehetne.",
+    "downloadIsPage": "A szerver videó helyett weboldalt küldött.",
+    "downloadContinues": "Megszakadt a kapcsolat. Magától folytatódik…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Filmek",
       "series": "Sorozatok",
       "liveTv": "Élő TV",
-      "settings": "Beállítások"
+      "settings": "Beállítások",
+      "stream": "Egyetlen adás"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Szerverkeresés",
     "stalkerServerSearchLoadAllResults": "Összes találat betöltése",
     "stalkerServerSearchAllSources": "Minden Stalker forrás",
-    "stalkerServerSearchProgressSources": "Kiszolgálók keresése ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Kiszolgálók keresése ({{current}}/{{total}})...",
+    "continueWatching": "Megtekintés folytatása"
   },
   "dvr": {
     "resetTitle": "Visszaállítás",
@@ -3194,7 +3201,30 @@
       "fetching": "Szolgáltatói adatok lekérése...",
       "dismissHintEsc": "Automatikusan bezárul {{seconds}} mp múlva · Nyomja meg az Esc gombot",
       "dismissHint": "Automatikusan bezárul {{seconds}} mp múlva · Nyomja meg az Esc vagy {{key}} gombot"
-    }
+    },
+    "protectedStream": "Ez az adás védett, itt nem játszható le.",
+    "smoothStream": "Ez az adástípus (SmoothStreaming) itt nem játszható le.",
+    "noInternet": "Nincs internetkapcsolat",
+    "noInternetAdvice": "A lejátszás magától újraindul, amint visszatér az internet.",
+    "serverBusy": "A szerver foglalt",
+    "serverBusyAdvice": "Túl sok néző vagy hiba a szolgáltatónál. Próbálja újra kicsit később.",
+    "notPlayable": "Ez az adás nem játszható le",
+    "notPlayableAdvice": "Lehet, hogy éppen nem sugároz, vagy olyan formátumú, amelyet az alkalmazás nem tud megnyitni.",
+    "capSound": "Hang",
+    "capSubtitles": "Felirat",
+    "capFullScreen": "Teljes képernyő",
+    "capGuide": "Műsor",
+    "capInfo": "Infó",
+    "capConnection": "Kapcsolat",
+    "capPicture": "Kép",
+    "capSmallWindow": "Kis ablak",
+    "capSpeed": "Sebesség",
+    "chooseChannel": "Csatorna választása",
+    "layout3x2": "6 ablak",
+    "layout3x2Desc": "3 egymás mellett, 2 egymás alatt",
+    "layout3x3": "9 ablak",
+    "layout3x3Desc": "3 egymás mellett, 3 egymás alatt",
+    "connectionLimit": "A lista engedélyezett kapcsolatai: {{count}}. További ablakok talán nem nyílnak meg."
   },
   "cast": {
     "disabledTitle": "Google Cast (letiltva)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Minden lejátszási lista",
     "pickChannel": "Válassz csatornát a korábbi műsorok megtekintéséhez",
     "noChannels": "Egyik lejátszási listád sem kínál utólagos lejátszást"
+  },
+  "singleStream": {
+    "url": "Az adás címe",
+    "hint": "HLS-, DASH-, TS-, MP4-linkeket játszik le. Az adás nem lesz lejátszási listaként mentve.",
+    "keys": "ClearKey-kulcsok (kid:key)",
+    "ownAgent": "Saját User-Agent",
+    "history": "Előzmények",
+    "saveHistory": "Előzmények mentése",
+    "sortNewest": "Legújabb elöl",
+    "sortOldest": "Legrégebbi elöl",
+    "sortName": "Név szerint",
+    "deleteAll": "Összes törlése",
+    "deleteAllAsk": "Törli az összes előzményt?",
+    "noHistory": "Még semmi sem lett lejátszva.",
+    "errEmpty": "Adjon meg egy címet.",
+    "errAddress": "A cím így kezdődjön: http://, https://, rtmp:// vagy rtsp://",
+    "errAgent": "Adjon meg egy User-Agentet.",
+    "errKeys": "A kulcsok így néznek ki: kid:key, egyenként 32 karakter."
+  },
+  "playlistCard": {
+    "validUntil": "Érvényes eddig",
+    "never": "Nincs lejárat",
+    "expired": "Lejárt",
+    "daysLeft": "Hátralévő napok: {{count}}",
+    "connections": "Kapcsolatok",
+    "activeOfMax": "{{active}} / {{max}} használatban",
+    "atMost": "Legfeljebb {{max}}",
+    "allInUse": "Mind használatban",
+    "channels": "Csatornák",
+    "updated": "Utolsó frissítés",
+    "choose": "Válasszon csatornát a nézéshez."
   }
 }

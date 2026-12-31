@@ -23,6 +23,7 @@ export function WhatsNewModal({ isOpen, onClose, version }: WhatsNewModalProps) 
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         onClose();
       }
     };

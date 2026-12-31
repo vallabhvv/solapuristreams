@@ -20,6 +20,7 @@ import type { StoredSeries, StoredEpisode } from '../../db';
 import { db, recordVodWatch, recordEpisodeWatch, setVodEpisodeWatchedState } from '../../db';
 import type { VodPlayInfo } from '../../types/media';
 import { resolvePlayUrl } from '../../services/stream-resolver';
+import { isSaveable } from '@solapuri/local-adapter';
 import { useDownloadStore } from '../../stores/downloadStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useVodFavoritesStore } from '../../stores/vodFavoritesStore';
@@ -41,6 +42,7 @@ import {
   applyVodMetadataOverride,
 } from '../../stores/vodMetadataOverridesStore';
 import './SeriesDetail.css';
+import { useEscape } from '../../hooks/useEscape';
 
 export interface SeriesDetailProps {
   series: StoredSeries;
@@ -225,7 +227,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
 
       // 2. Queue all episodes
       for (const episode of episodes) {
-        if (!episode.direct_url) continue;
+        if (!episode.direct_url || !isSaveable(episode.direct_url)) continue;
 
         try {
           const resolved = await resolvePlayUrl(series.source_id, episode.direct_url);
@@ -306,7 +308,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
           : cleanBase;
 
         for (const episode of episodes) {
-          if (!episode.direct_url) continue;
+          if (!episode.direct_url || !isSaveable(episode.direct_url)) continue;
 
           try {
             const resolved = await resolvePlayUrl(series.source_id, episode.direct_url);
@@ -361,17 +363,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
     }
   }, [seasonNumbers, selectedSeason]);
 
-  // Handle escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useEscape(true, onClose);
 
   // Lazy-load backdrop, plot, genre, rating, and credits from TMDB/TVMaze if available
   const tmdbBackdropUrl = useLazyBackdrop(series, apiKey);
@@ -1005,7 +997,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
                       )}
 
                       {/* Download button */}
-                      {episode.direct_url && (
+                      {episode.direct_url && isSaveable(episode.direct_url) && (
                         <button
                           className={`series-detail__episode-card-download ${downloadingId === episode.id ? 'downloading' : ''}`}
                           onClick={(e) => handleDownloadEpisode(episode, e)}

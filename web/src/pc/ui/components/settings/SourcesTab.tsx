@@ -25,7 +25,8 @@ import {
 import { useToastStore } from '../../stores/toastStore';
 import { releasePinsForFeed } from '../../services/epg-overrides';
 import { forgetDeletedSource } from '../../services/sourceRemoval';
-import { DEFAULT_USER_AGENT, parseM3U, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
+import { DEFAULT_USER_AGENT, isSingleStream, isStreamManifest, parseM3U, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { CategoryManager } from './CategoryManager';
 import { DataRefreshTab } from './DataRefreshTab';
 import { StalkerPrefsTab } from './StalkerPrefsTab';
@@ -177,6 +178,24 @@ function isExpiryWarning(dateString?: string): boolean {
   if (isNaN(d.getTime())) return false;
   const daysLeft = (d.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
   return daysLeft <= 30;
+}
+
+/** Whether the link opens one stream. .m3u8 is used for both, so its beginning decides; no answer means no. */
+async function isOneStream(url: string): Promise<boolean> {
+  if (isSingleStream(url)) return true;
+  if (!/\.m3u8$/i.test(url.split(/[?#|]/)[0])) return false;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 10_000);
+  try {
+    const answer = await tauriFetch(url, { signal: stop.signal });
+    const first = await answer.body?.getReader().read();
+    return answer.ok && isStreamManifest(new TextDecoder().decode(first?.value));
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
 }
 
 // Helper to detect LAN URLs (RFC 1918 private IPs, localhost, etc)
@@ -1071,6 +1090,10 @@ export function SourcesTab({
     }
     if (formData.type === 'stalker' && !formData.mac.trim()) {
       setError(i18n.t('settings:sources.errMacRequired'));
+      return;
+    }
+    if (formData.type === 'm3u' && !importedM3U && (await isOneStream(formData.url.trim()))) {
+      setError(i18n.t('common:oneStreamNotPlaylist'));
       return;
     }
 

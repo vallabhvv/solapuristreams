@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { APP_VERSION, SUPPORT_EMAIL } from '../legal';
+import { guideSources } from '../services/clients';
 import { isBackKey } from '../services/tizen';
 import { moveFocusInList } from '../services/spatialNav';
 import {
   clearAllWatchProgress,
   DEFAULT_SETTINGS,
-  getPlaylistContent,
+  getPlaylistGroups,
   loadPlaylistGroupCustom,
   savePlaylistGroupCustom,
 } from '../services/storage';
@@ -86,6 +88,7 @@ interface Props {
   onGroupCustomChanged: () => void;
   onRefreshEpg: () => void;
   onClearEpg: () => void;
+  onClearStreams: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -120,6 +123,7 @@ function pageTitle(id: string, playlists: Playlist[]): string {
   if (id === 'other') return 'Other';
   if (id === 'other/search') return 'Search';
   if (id === 'other/vod') return 'VOD';
+  if (id === 'other/stream') return 'Single stream';
   if (id === 'about') return 'About';
   if (id === 'about/licences') return 'Open-source licences';
   if (id.startsWith('playlist/')) {
@@ -163,6 +167,7 @@ export function TvSettingsPanel({
   onGroupCustomChanged,
   onRefreshEpg,
   onClearEpg,
+  onClearStreams,
   onNotify,
 }: Props) {
   const [stack, setStack] = useState<string[]>(['root']);
@@ -243,7 +248,7 @@ export function TvSettingsPanel({
     if (!pid) return;
     setGroupCustom(loadPlaylistGroupCustom(pid));
     if (loadedGroups?.pid === pid) return;
-    void getPlaylistContent(pid).then((c) => {
+    void getPlaylistGroups(pid).then((c) => {
       setLoadedGroups({
         pid,
         live: c.groups.map((g) => ({ id: g.id, name: g.name })),
@@ -333,8 +338,8 @@ export function TvSettingsPanel({
       <SettingLinkRow title="EPG" subtitle="TV guide" linkPage="epg" onClick={() => pushPage('epg')} />
       <SettingLinkRow title="Appearance" linkPage="appearance" onClick={() => pushPage('appearance')} />
       <SettingLinkRow title="Playback" linkPage="playback" onClick={() => pushPage('playback')} />
-      <SettingLinkRow title="Other" subtitle="Search, VOD" linkPage="other" onClick={() => pushPage('other')} />
-      <SettingLinkRow title="About" subtitle="1.0.1" linkPage="about" onClick={() => pushPage('about')} />
+      <SettingLinkRow title="Other" subtitle="Search, VOD, single stream" linkPage="other" onClick={() => pushPage('other')} />
+      <SettingLinkRow title="About" subtitle={APP_VERSION} linkPage="about" onClick={() => pushPage('about')} />
     </>
   );
 
@@ -468,7 +473,7 @@ export function TvSettingsPanel({
         />
         <SettingLinkRow
           title="EPG sources"
-          subtitle={isActive ? (pl.customEpgUrl ? `Custom · ${pl.customEpgUrl}` : 'Provider XMLTV') : 'Switch to this playlist to edit EPG'}
+          subtitle={isActive ? (pl.customEpgUrl ? `Custom · ${pl.customEpgUrl}` : guideSources(pl).length > 0 ? 'From the playlist' : 'None') : 'Switch to this playlist to edit EPG'}
           linkPage="epg"
           disabled={!isActive}
           onClick={() => pushPage('epg')}
@@ -486,7 +491,7 @@ export function TvSettingsPanel({
         />
         <SettingLinkRow
           title="Account information"
-          subtitle="Connections, expiry, status"
+          subtitle={pl.kind === 'xtream' ? 'Connections, expiry, content' : 'Address and content'}
           linkPage={`playlist/${pid}/account`}
           onClick={() => pushPage(`playlist/${pid}/account`)}
         />
@@ -719,10 +724,11 @@ export function TvSettingsPanel({
               moveId={g.id}
               title={hiddenSet.has(g.id) ? `${g.name} (hidden)` : g.name}
               active={movingGroupId === g.id}
+              listSize={orderedList.length}
               onTogglePick={() => setMovingGroupId((m) => (m === g.id ? null : g.id))}
               onMove={(delta) => {
-                const targetIdx = idx + delta;
-                if (targetIdx < 0 || targetIdx >= orderedList.length) return;
+                const targetIdx = Math.max(0, Math.min(orderedList.length - 1, idx + delta));
+                if (targetIdx === idx) return;
                 const nextIds = orderedList.map((x) => x.id);
                 const [moved] = nextIds.splice(idx, 1);
                 nextIds.splice(targetIdx, 0, moved);
@@ -810,8 +816,8 @@ export function TvSettingsPanel({
         <SettingInfoRow title="Type" value={pl.kind.toUpperCase()} />
         <SettingInfoRow title="Server" value={pl.serverUrl} />
         {pl.username && <SettingInfoRow title="Username" value={pl.username} />}
-        <SettingInfoRow title="Expires" value={pl.expiresAt ?? '–'} />
-        <SettingInfoRow title="Connections" value={conn} />
+        {pl.expiresAt && <SettingInfoRow title="Expires" value={pl.expiresAt} />}
+        {pl.maxConnections && <SettingInfoRow title="Connections" value={conn} />}
         <SettingInfoRow title="Content" value={`${pl.channelCount} ch · ${pl.movieCount ?? 0} mov · ${pl.seriesCount ?? 0} tv`} />
       </>
     );
@@ -825,7 +831,9 @@ export function TvSettingsPanel({
         value={
           programmeCount > 0
             ? `${programmeCount} programmes${activePlaylist?.epgUpdatedAt ? ` · ${new Date(activePlaylist.epgUpdatedAt).toLocaleString()}` : ''}`
-            : 'Not imported yet'
+            : activePlaylist && guideSources(activePlaylist).length === 0
+              ? 'This playlist brings no TV guide. You can add a link below.'
+              : 'Not imported yet'
         }
       />
       <SettingActionRow
@@ -1322,7 +1330,7 @@ export function TvSettingsPanel({
           />
           <SettingToggleRow
             title="Show media properties"
-            subtitle="Resolution, frame rate, audio"
+            subtitle="Resolution"
             checked={settings.infoMedia}
             onToggle={() => onUpdateSettings({ infoMedia: !settings.infoMedia })}
           />
@@ -1380,6 +1388,7 @@ export function TvSettingsPanel({
         <>
           <SettingLinkRow title="Search" linkPage="other/search" onClick={() => pushPage('other/search')} />
           <SettingLinkRow title="VOD" linkPage="other/vod" onClick={() => pushPage('other/vod')} />
+          <SettingLinkRow title="Single stream" linkPage="other/stream" onClick={() => pushPage('other/stream')} />
         </>
       );
     }
@@ -1405,6 +1414,35 @@ export function TvSettingsPanel({
         </>
       );
     }
+    if (currentPage === 'other/stream') {
+      return (
+        <>
+          <SettingToggleRow
+            title="Save history"
+            subtitle="Remember the single streams played (kept encrypted where the TV can)"
+            checked={settings.streamHistory}
+            onToggle={() => onUpdateSettings({ streamHistory: !settings.streamHistory })}
+          />
+          <SettingActionRow
+            title="Delete history"
+            subtitle="Every stream in the list"
+            danger
+            onClick={() =>
+              setConfirmModal({
+                title: 'Delete history',
+                message: 'Delete the whole single stream history?',
+                confirmLabel: 'Delete',
+                danger: true,
+                onConfirm: () => {
+                  onClearStreams();
+                  onNotify('Single stream history deleted');
+                },
+              })
+            }
+          />
+        </>
+      );
+    }
     if (currentPage === 'other/vod') {
       return (
         <SettingToggleRow
@@ -1417,8 +1455,8 @@ export function TvSettingsPanel({
     if (currentPage === 'about') {
       return (
         <>
-          <SettingInfoRow title="Version" value="1.0.1 (Samsung Tizen)" />
-          <SettingInfoRow title="Support" value="solapuristreams@gmail.com" />
+          <SettingInfoRow title="Version" value={`${APP_VERSION} (Samsung Tizen)`} />
+          <SettingInfoRow title="Support" value={SUPPORT_EMAIL} />
           <SettingLinkRow title="Open-source licences" linkPage="about/licences" onClick={() => pushPage('about/licences')} />
         </>
       );
@@ -1452,7 +1490,7 @@ export function TvSettingsPanel({
     return renderRoot();
   };
 
-  const alpha = Math.max(0.6, Math.min(1, settings.uiOpacity / 100));
+  const alpha = Math.max(0.1, Math.min(1, settings.uiOpacity / 100));
 
   return (
     <div
@@ -1461,7 +1499,10 @@ export function TvSettingsPanel({
       }}
       style={{
         position: 'fixed',
-        inset: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
         zIndex: 55,
         display: 'flex',
         justifyContent: 'flex-end',

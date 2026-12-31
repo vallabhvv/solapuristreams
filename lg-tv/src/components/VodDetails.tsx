@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchMovieDetails, fetchSeriesDetails } from '../services/clients';
+import { isUnfinished } from '../services/progress';
 import type {
   Episode,
   Movie,
@@ -82,8 +83,7 @@ export function MovieDetailsScreen({
     };
   }, [movie, playlist]);
 
-  const canResume =
-    progress && progress.positionMs > 10_000 && (!progress.durationMs || progress.positionMs < progress.durationMs * 0.92);
+  const canResume = isUnfinished(progress);
 
   const metaChips = [
     details.releaseDate?.slice(0, 4),
@@ -222,6 +222,7 @@ export function SeriesDetailsScreen({
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
+  const favBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -236,9 +237,10 @@ export function SeriesDetailsScreen({
       .finally(() => {
         if (active) setLoading(false);
       });
-    setTimeout(() => playBtnRef.current?.focus(), 60);
+    const t = window.setTimeout(() => (playBtnRef.current ?? favBtnRef.current)?.focus(), 60);
     return () => {
       active = false;
+      window.clearTimeout(t);
     };
   }, [playlist, series]);
 
@@ -265,6 +267,12 @@ export function SeriesDetailsScreen({
     }
     return details.episodes[0] ?? null;
   }, [details.episodes, progressMap]);
+
+  // The highlight waits on "Add to favourites" until the episodes are there, then goes to Play (unless it was moved).
+  const hasNext = nextUp !== null;
+  useEffect(() => {
+    if (hasNext && document.activeElement === favBtnRef.current) playBtnRef.current?.focus();
+  }, [hasNext]);
 
   const episodeFallback = details.series.cover ?? details.backdrop;
 
@@ -331,10 +339,7 @@ export function SeriesDetailsScreen({
                 type="button"
                 onClick={() => {
                   const wp = progressMap.get(nextUp.id);
-                  const resumeMs =
-                    wp && wp.positionMs > 10_000 && (!wp.durationMs || wp.positionMs < wp.durationMs * 0.92)
-                      ? wp.positionMs
-                      : 0;
+                  const resumeMs = isUnfinished(wp) ? wp.positionMs : 0;
                   onPlayEpisode(nextUp, details.episodes, resumeMs);
                 }}
                 className="tv-focusable tv-pill-focus"
@@ -353,6 +358,7 @@ export function SeriesDetailsScreen({
             )}
 
             <button
+              ref={favBtnRef}
               type="button"
               onClick={onToggleFavourite}
               className="tv-focusable tv-pill-focus"
@@ -418,7 +424,7 @@ export function SeriesDetailsScreen({
                   key={ep.id}
                   type="button"
                   onClick={() => {
-                    const resumeMs = wp && wp.positionMs > 10_000 && frac < 0.92 ? wp.positionMs : 0;
+                    const resumeMs = isUnfinished(wp) ? wp.positionMs : 0;
                     onPlayEpisode(ep, details.episodes, resumeMs);
                   }}
                   className="tv-focusable"

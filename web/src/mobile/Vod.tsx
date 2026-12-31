@@ -1,11 +1,13 @@
 // Movies, Series, their details, Search and My list (Android VodScreens, DetailsScreens, SearchScreen, MyListScreen).
 import { ArrowLeft, Bell, Download, Heart, Info, Mic, Play, RefreshCw, RotateCcw, Search as SearchIcon, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { download as save } from '../downloads';
 import { downloadSeries, remindLater } from '../shared';
+import { FEW, findTitles } from '../titleSearch';
 import { canListen, listen } from '../voice';
 import { Artwork } from '../tv/components/Artwork';
 import { fetchMovieDetails, fetchSeriesDetails } from '../tv/services/clients';
+import { saveable } from '../tv/services/streamAddress';
 import type { Channel, Episode, Movie, MovieDetails, Series, SeriesDetails, VodPlaybackRequest, WatchProgress } from '../tv/types';
 import { ALL, FAVOURITES, RECENT, useLibrary } from './library';
 import { ChannelRow, ChannelSheet, GroupList } from './Live';
@@ -35,8 +37,10 @@ export function useContinue(): Array<Title & { progress: WatchProgress }> {
   const { progress, movies, series } = useLibrary();
   return useMemo(() => {
     const started = [...progress.values()].filter((w) => w.positionMs > 10_000 && !finished(w)).sort((a, b) => b.updatedAt - a.updatedAt);
-    const byMovie = new Map(movies.map((m) => [m.id, m]));
-    const bySeries = new Map(series.map((s) => [s.id, s]));
+    if (!started.length) return [];
+    const wanted = new Set(started.map((w) => w.seriesId ?? w.id));
+    const byMovie = new Map(movies.filter((m) => wanted.has(m.id)).map((m) => [m.id, m]));
+    const bySeries = new Map(series.filter((s) => wanted.has(s.id)).map((s) => [s.id, s]));
     const seen = new Set<string>();
     const out: Array<Title & { progress: WatchProgress }> = [];
     for (const w of started) {
@@ -73,7 +77,7 @@ export function TitleSheet({ title, onOpen, onClose }: { title: Title; onOpen: (
   if (title.kind === 'movie') items.unshift({ label: started.length ? 'Resume' : 'Play', icon: Play, onClick: () => playVod(movieRequest(title.item)) });
   items.push({ label: favouriteSet.has(id) ? 'Remove from My list' : 'Add to My list', icon: Heart, onClick: () => toggleFavourite(id) });
   items.push({ label: 'Set reminder', icon: Bell, keepOpen: true, onClick: () => setRemind(true) });
-  items.push(title.kind === 'movie' ? { label: 'Download', icon: Download, onClick: () => download(title.item.streamUrl, name) } : { label: 'Download all episodes', icon: Download, onClick: () => title.kind === 'series' && playlist && void downloadSeries(playlist, title.item, notify) });
+  if (title.kind === 'series' || saveable(title.item)) items.push(title.kind === 'movie' ? { label: 'Download', icon: Download, onClick: () => download(title.item.streamUrl, name) } : { label: 'Download all episodes', icon: Download, onClick: () => title.kind === 'series' && playlist && void downloadSeries(playlist, title.item, notify) });
   if (started.length) items.push({ label: 'Remove from Continue watching', icon: Trash2, onClick: () => forgetProgress(started) });
   return <Sheet title={name} subtitle={title.kind === 'movie' ? 'Movie' : 'Show'} items={items} onClose={onClose} />;
 }
@@ -117,7 +121,7 @@ export function VodScreen({ kind, onHome, onOpen }: { kind: Title['kind']; onHom
   const what = kind === 'movie' ? 'movies' : 'series';
   const grid =
     titles.length === 0 ? (
-      <Empty title={group === RECENT ? 'Nothing started yet' : `No ${what} here`} body={group === FAVOURITES ? 'Long-press a poster and choose Add to My list.' : undefined} />
+      <Empty title={lib.vodLoading ? 'Loading…' : group === RECENT ? 'Nothing started yet' : `No ${what} here`} body={group === FAVOURITES ? 'Long-press a poster and choose Add to My list.' : undefined} />
     ) : (
       <PosterGrid
         key={group}
@@ -257,9 +261,11 @@ export function MovieScreen({ movie, onBack }: { movie: Movie; onBack: () => voi
           <RotateCcw size={18} /> Play from the start
         </button>
       )}
-      <button type="button" className="m-secondary" onClick={() => download(movie.streamUrl, movie.name)}>
-        <Download size={18} /> Download
-      </button>
+      {saveable(movie) && (
+        <button type="button" className="m-secondary" onClick={() => download(movie.streamUrl, movie.name)}>
+          <Download size={18} /> Download
+        </button>
+      )}
       <About text={d.plot} />
       <Credit label="Director" text={d.director} />
       <Credit label="Cast" text={d.cast} />
@@ -326,7 +332,7 @@ export function SeriesScreen({ series, onBack }: { series: Series; onBack: () =>
                 {e.plot && <small className="m-episode__plot">{e.plot}</small>}
               </span>
             </button>
-            <IconButton icon={Download} label={`Download episode ${e.number}`} onClick={() => download(e.streamUrl, `${series.name} S${e.season} E${e.number}`, true)} />
+            {saveable(e) && <IconButton icon={Download} label={`Download episode ${e.number}`} onClick={() => download(e.streamUrl, `${series.name} S${e.season} E${e.number}`, true)} />}
           </div>
         ))}
       </div>
@@ -352,7 +358,7 @@ function Results({ channels, movies, series, onOpen }: { channels: Channel[]; mo
       </section>
     );
   return (
-    <div className="m-scroll">
+    <div className="m-scroll" onTouchMove={() => (document.activeElement as HTMLElement | null)?.matches?.('input') && (document.activeElement as HTMLElement).blur()}>
       {channels.length > 0 && (
         <section>
           <h2 className="m-section">Channels</h2>
@@ -387,10 +393,17 @@ export function SearchScreen({ onHome, onOpen }: { onHome: () => void; onOpen: (
   const lib = useLibrary();
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
+  const [close, setClose] = useState(false);
   const [hearing, setHearing] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // The keyboard opens by itself, and goes away while the results are looked through. Not again when Back returns here.
+  useEffect(() => input.current?.focus(), []);
   const [history, setHistory] = useState(loadSearches);
   useEffect(() => {
-    const id = window.setTimeout(() => setQuery(text.trim().toLowerCase()), 220);
+    setQuery(text.trim().toLowerCase());
+    // The closest titles need longer: they follow when the typing rests.
+    setClose(false);
+    const id = window.setTimeout(() => setClose(true), 180);
     // What was searched and left standing is remembered.
     const keep = window.setTimeout(() => text.trim().length > 2 && lib.settings.searchShowHistory && setHistory(keepSearch(text.trim())), 2500);
     return () => (window.clearTimeout(id), window.clearTimeout(keep));
@@ -400,41 +413,39 @@ export function SearchScreen({ onHome, onOpen }: { onHome: () => void; onOpen: (
     listen().then((said) => said && setText(said), (err: unknown) => lib.notify(err instanceof Error ? err.message : 'Nothing was heard')).finally(() => setHearing(false));
   };
   const found = useMemo(() => {
-    const pick = <T extends { name: string }>(list: T[]): T[] => {
-      const out: T[] = [];
-      if (query.length < 2) return out;
-      for (const x of list) {
-        if (x.name.toLowerCase().includes(query)) out.push(x);
-        if (out.length >= MAX_RESULTS) break;
-      }
-      return out;
-    };
-    const favouritesFirst = lib.settings.searchFavoritesFirst ? [...lib.channels.filter((c) => lib.favouriteSet.has(c.id)), ...lib.channels.filter((c) => !lib.favouriteSet.has(c.id))] : lib.channels;
-    return { channels: pick(favouritesFirst), movies: pick(lib.movies), series: pick(lib.series) };
-  }, [lib.channels, lib.favouriteSet, lib.movies, lib.series, lib.settings.searchFavoritesFirst, query]);
+    if (query.length < 2) return { channels: [], movies: [], series: [] };
+    const pick = <T extends { name: string }>(list: T[], near: boolean): T[] => findTitles(list, query, MAX_RESULTS, near);
+    const exact = { channels: pick(lib.channels, false), movies: pick(lib.movies, false), series: pick(lib.series, false) };
+    // Misspelt: only when there is little as typed, over all three lists.
+    const few = close && exact.channels.length + exact.movies.length + exact.series.length < FEW;
+    const out = few ? { channels: pick(lib.channels, true), movies: pick(lib.movies, true), series: pick(lib.series, true) } : exact;
+    if (lib.settings.searchFavoritesFirst) out.channels.sort((a, b) => Number(lib.favouriteSet.has(b.id)) - Number(lib.favouriteSet.has(a.id)));
+    return out;
+  }, [close, lib.channels, lib.favouriteSet, lib.movies, lib.series, lib.settings.searchFavoritesFirst, query]);
   const none = found.channels.length + found.movies.length + found.series.length === 0;
+  const clear = () => (localStorage.removeItem(SEARCHES), setHistory([]));
   return (
     <div className="m-page">
       <TopBar title="Search" subtitle={lib.playlist?.name} home onBack={onHome} />
       <label className="m-search">
         <SearchIcon size={20} />
-        <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder={hearing ? 'Listening…' : 'Channels, movies, series'} aria-label="Search" enterKeyHint="search" />
+        <input ref={input} type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder={hearing ? 'Listening…' : 'Channels, movies, series'} aria-label="Search" enterKeyHint="search" />
         {canListen() && <IconButton icon={Mic} label="Search by voice" active={hearing} onClick={speak} />}
       </label>
       {query.length < 2 ? (lib.settings.searchShowHistory && history.length > 0 ? (
         <div className="m-scroll">
-          <h2 className="m-section">Recent searches</h2>
+          <div className="m-single__head"><h2 className="m-section">Recent searches</h2><button type="button" className="m-text-btn" onClick={clear}>Clear</button></div>
           <div className="m-chiprow m-chiprow--wrap">
             {history.map((h) => <button key={h} type="button" className="m-chip" onClick={() => setText(h)}>{h}</button>)}
           </div>
         </div>
-      ) : <Empty title="Search your playlist" body="Type at least 2 letters." />) : none ? <Empty title={`Nothing found for "${text.trim()}"`} body="Try another word or check the spelling." /> : <Results {...found} onOpen={onOpen} />}
+      ) : <Empty title="Search your playlist" body="Type at least 2 letters." />) : none && !close ? null : none ? <Empty title={`Nothing found for "${text.trim()}"`} body="Try another word or check the spelling." /> : <Results {...found} onOpen={onOpen} />}
     </div>
   );
 }
 
 export function MyListScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (t: Title) => void }) {
-  const { channels, movies, series, favouriteSet } = useLibrary();
+  const { channels, movies, series, favouriteSet, vodLoading } = useLibrary();
   const mine = useMemo(() => {
     const own = <T extends { id: string }>(list: T[]) => list.filter((x) => favouriteSet.has(x.id));
     return { channels: own(channels), movies: own(movies), series: own(series) };
@@ -443,7 +454,7 @@ export function MyListScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (
   return (
     <div className="m-page">
       <TopBar title="My list" onBack={onBack} />
-      {none ? <Empty title="Your list is empty" body="Long-press a channel, movie or show and choose Add to My list." /> : <Results {...mine} onOpen={onOpen} />}
+      {none ? !vodLoading && <Empty title="Your list is empty" body="Long-press a channel, movie or show and choose Add to My list." /> : <Results {...mine} onOpen={onOpen} />}
     </div>
   );
 }

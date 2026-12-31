@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SettingsTabId } from '../components/settings/SettingsSidebar';
 import { Bridge } from '../services/tauri-bridge';
 
-export type View = 'none' | 'guide' | 'movies' | 'series' | 'downloads' | 'catchup' | 'calendar' | 'settings';
+export type View = 'none' | 'guide' | 'movies' | 'series' | 'downloads' | 'catchup' | 'stream' | 'calendar' | 'settings';
+/** The pages a full-window player returns to. */
+export type SourceView = Extract<View, 'movies' | 'series' | 'downloads' | 'catchup' | 'stream'>;
 
 // Auto-hide controls after this many milliseconds of inactivity
 const CONTROLS_AUTO_HIDE_MS = 3000;

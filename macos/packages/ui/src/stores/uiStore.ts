@@ -27,6 +27,12 @@ interface UIState {
   seriesSelectedSeason: number | undefined;  // Selected season for series detail
   setSeriesSelectedSeason: (season: number | undefined) => void;
 
+  // Catch-up and Downloads page searches (the master search opens these pages with a search)
+  catchupSearchQuery: string;
+  setCatchupSearchQuery: (query: string) => void;
+  downloadsSearchQuery: string;
+  setDownloadsSearchQuery: (query: string) => void;
+
   // Sync state - persists across Settings open/close
   channelSyncing: boolean;
   vodSyncing: boolean;
@@ -149,6 +155,11 @@ export const useUIStore = create<UIState>((set) => ({
   setSeriesSearchQuery: (query) => set({ seriesSearchQuery: query }),
   seriesSelectedSeason: undefined,
   setSeriesSelectedSeason: (season) => set({ seriesSelectedSeason: season }),
+
+  catchupSearchQuery: '',
+  setCatchupSearchQuery: (query) => set({ catchupSearchQuery: query }),
+  downloadsSearchQuery: '',
+  setDownloadsSearchQuery: (query) => set({ downloadsSearchQuery: query }),
 
   // Sync state
   channelSyncing: false,

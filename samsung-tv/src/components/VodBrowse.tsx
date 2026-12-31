@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Play, Trash2 } from 'lucide-react';
 import { fetchMovieDetails } from '../services/clients';
-import { createHeldOkState, heldOkHandlers } from '../services/heldOk';
-import { moveFocusInList, moveSpatialFocus } from '../services/spatialNav';
+import { createHeldOkState, heldOkHandlers, type HeldOkState } from '../services/heldOk';
+import { continueWatching } from '../services/progress';
 import { isBackKey, mapRemoteKey } from '../services/tizen';
 import type { Movie, MovieDetails, Playlist, Series, VodGroup, WatchProgress } from '../types';
 import { Artwork } from './Artwork';
+import { GroupList } from './DrawnList';
 import { MarqueeText } from './MarqueeText';
 import { TvOptionsMenu } from './TvOptionsMenu';
 
@@ -38,7 +39,8 @@ interface Props {
   onReturnToRail: () => void;
 }
 
-const PAGE_STEP = 35;
+const PAGE_STEP = 70;
+const NONE: VodItem[] = [];
 
 function formatMovieDuration(secs?: number): string | null {
   if (!secs || secs <= 0) return null;
@@ -46,6 +48,117 @@ function formatMovieDuration(secs?: number): string | null {
   const m = Math.floor((secs % 3600) / 60);
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
+
+interface PosterProps {
+  entry: VodItem;
+  index: number;
+  favourite: boolean;
+  highlighted: boolean;
+  held: HeldOkState;
+  onHighlight: (index: number, byPointer: boolean) => void;
+  onOpen: (index: number) => void;
+  onOptions: (index: number) => void;
+}
+
+/** One poster. Moving the highlight redraws two of these, not the whole grid. */
+const PosterCell = memo(function PosterCell({ entry, index, favourite, highlighted, held, onHighlight, onOpen, onOptions }: PosterProps) {
+  const pointerRef = useRef(false);
+  const { name: title, rating } = entry.item;
+  const keys = heldOkHandlers(
+    held,
+    () => onOpen(index),
+    () => onOptions(index),
+    (e) => {
+      // The Menu key opens the poster's options, like a held OK.
+      if (mapRemoteKey(e.nativeEvent) === 'MENU') {
+        e.preventDefault();
+        e.stopPropagation();
+        onOptions(index);
+      }
+    },
+  );
+  return (
+    <button
+      type="button"
+      onPointerDown={() => {
+        pointerRef.current = true;
+        window.setTimeout(() => {
+          pointerRef.current = false;
+        }, 300);
+      }}
+      onFocus={() => onHighlight(index, pointerRef.current)}
+      {...keys}
+      className="tv-focusable tv-poster-focus tv-poster-cell"
+      style={{
+        background: 'transparent',
+        border: 'none',
+        borderRadius: 8,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        textAlign: 'left',
+        padding: 0,
+      }}
+    >
+      <div
+        className="tv-poster-box"
+        style={{
+          position: 'relative',
+          width: '100%',
+          // 2:3; 2022 TVs do not know aspect-ratio.
+          paddingBottom: '150%',
+          borderRadius: 8,
+          overflow: 'hidden',
+          background: 'var(--raised)',
+          transition: 'transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 140ms ease',
+        }}
+      >
+        <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
+          <Artwork url={entry.kind === 'movie' ? entry.item.poster : entry.item.cover} title={title} />
+        </div>
+        {rating && (
+          <div
+            style={{
+              position: 'absolute',
+              left: 6,
+              bottom: 6,
+              background: 'var(--primary)',
+              color: 'var(--on-primary)',
+              borderRadius: 5,
+              padding: '2px 6px',
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            {rating}
+          </div>
+        )}
+        {favourite && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 6,
+              right: 6,
+              background: 'rgba(0,0,0,0.78)',
+              color: 'var(--accent-text)',
+              borderRadius: 999,
+              padding: '1px 6px',
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            ♥
+          </div>
+        )}
+      </div>
+      <MarqueeText
+        text={title}
+        active={highlighted}
+        style={{ fontSize: 12, fontWeight: 500, color: 'var(--text)', padding: '0 2px' }}
+      />
+    </button>
+  );
+});
 
 /**
  * Matches Android TV TvVodBrowse:
@@ -78,13 +191,10 @@ export function VodBrowse({
   const [gridHasFocus, setGridHasFocus] = useState(false);
 
   const heroTimerRef = useRef<number | null>(null);
-  const groupTimerRef = useRef<number | null>(null);
-  const groupRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const groupsRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const firstPosterRef = useRef<HTMLButtonElement | null>(null);
   const groupsPillRef = useRef<HTMLButtonElement | null>(null);
   const movieCacheRef = useRef<Map<string, MovieDetails>>(new Map());
-  const pointerDownInGridRef = useRef(false);
 
   const rawItems: VodItem[] = useMemo(
     () =>
@@ -96,41 +206,36 @@ export function VodBrowse({
 
   const favSet = useMemo(() => new Set(favourites), [favourites]);
 
-  const progressIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const w of progressMap.values()) {
-      if (w.positionMs > 10_000) {
-        if (mode === 'movie' && w.kind === 'movie') ids.add(w.id);
-        if (mode === 'series' && w.kind === 'episode' && w.seriesId) ids.add(w.seriesId);
-      }
-    }
-    return ids;
-  }, [mode, progressMap]);
+  // Started and not finished, newest first.
+  const progressIds = useMemo(() => continueWatching(progressMap.values(), mode), [mode, progressMap]);
 
-  const categoryRows = useMemo(() => {
-    const relevant = groups.filter((g) => g.kind === mode);
-    const counts = new Map<string, number>();
-    let favCount = 0;
-    let continueCount = 0;
+  const byGroup = useMemo(() => {
+    const map = new Map<string, VodItem[]>();
     for (const entry of rawItems) {
-      counts.set(entry.item.groupId, (counts.get(entry.item.groupId) ?? 0) + 1);
-      if (favSet.has(entry.item.id)) favCount += 1;
-      if (progressIds.has(entry.item.id)) continueCount += 1;
+      const list = map.get(entry.item.groupId);
+      if (list) list.push(entry);
+      else map.set(entry.item.groupId, [entry]);
     }
-    return [
-      { id: '__all__', name: 'All', count: rawItems.length },
-      { id: '__fav__', name: 'Favourites', count: favCount },
-      { id: '__continue__', name: 'Continue watching', count: continueCount },
-      ...relevant.map((g) => ({ id: g.id, name: g.name, count: counts.get(g.id) ?? 0 })),
-    ];
-  }, [favSet, groups, mode, progressIds, rawItems]);
+    return map;
+  }, [rawItems]);
+  const favItems = useMemo(() => rawItems.filter((e) => favSet.has(e.item.id)), [favSet, rawItems]);
+  const continueItems = useMemo(() => {
+    const place = new Map(progressIds.map((id, i) => [id, i]));
+    return rawItems.filter((e) => place.has(e.item.id)).sort((a, b) => place.get(a.item.id)! - place.get(b.item.id)!);
+  }, [progressIds, rawItems]);
 
-  const filteredItems = useMemo(() => {
-    if (selectedGroupId === '__all__') return rawItems;
-    if (selectedGroupId === '__fav__') return rawItems.filter((e) => favSet.has(e.item.id));
-    if (selectedGroupId === '__continue__') return rawItems.filter((e) => progressIds.has(e.item.id));
-    return rawItems.filter((e) => e.item.groupId === selectedGroupId);
-  }, [favSet, progressIds, rawItems, selectedGroupId]);
+  const categoryRows = useMemo(
+    () => [
+      { id: '__all__', name: 'All', count: rawItems.length },
+      { id: '__fav__', name: 'Favourites', count: favItems.length },
+      { id: '__continue__', name: 'Continue watching', count: continueItems.length },
+      ...groups.filter((g) => g.kind === mode).map((g) => ({ id: g.id, name: g.name, count: byGroup.get(g.id)?.length ?? 0 })),
+    ],
+    [byGroup, continueItems.length, favItems.length, groups, mode, rawItems.length],
+  );
+
+  const filteredItems =
+    selectedGroupId === '__all__' ? rawItems : selectedGroupId === '__fav__' ? favItems : selectedGroupId === '__continue__' ? continueItems : (byGroup.get(selectedGroupId) ?? NONE);
 
   useEffect(() => {
     setSelectedGroupId('__all__');
@@ -144,20 +249,26 @@ export function VodBrowse({
     setFocusedItem(first);
   }, [mode, selectedGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const posterAt = (i: number) => gridRef.current?.children[i] as HTMLElement | undefined;
+
   // Focus transition between Groups panel and Poster grid (just like TvVodBrowse.kt).
   useEffect(() => {
     const t = window.setTimeout(() => {
       if (entered) {
         if (!gridRef.current?.contains(document.activeElement)) {
-          (firstPosterRef.current ?? groupsPillRef.current)?.focus();
+          (posterAt(0) ?? groupsPillRef.current)?.focus();
         }
       } else {
-        const grp = groupRefs.current.get(selectedGroupId);
-        grp?.focus();
+        groupsRef.current?.focus();
       }
     }, 70);
     return () => window.clearTimeout(t);
   }, [entered]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Nothing (left) in the group, for example after the last started film was finished: back to the groups.
+  useEffect(() => {
+    if (entered && filteredItems.length === 0) setEntered(false);
+  }, [entered, filteredItems.length]);
 
   // Debounced Hero spotlight + movie backdrop/plot enrichment (150ms settle delay).
   useEffect(() => {
@@ -231,6 +342,27 @@ export function VodBrowse({
     };
   }, [focusedItem, playlist]);
 
+  // Stable for the posters; they always see the list of now.
+  const nowRef = useRef({ items: filteredItems, entered, visibleCount });
+  nowRef.current = { items: filteredItems, entered, visibleCount };
+  const highlight = useCallback((i: number, byPointer: boolean) => {
+    const { items, entered: inside, visibleCount: shown } = nowRef.current;
+    setFocusedIndex(i);
+    setFocusedItem(items[i] ?? null);
+    if (!inside && !byPointer) setEntered(true);
+    if (i >= shown - 14 && shown < items.length) setVisibleCount(Math.min(items.length, shown + PAGE_STEP));
+  }, []);
+  const openRef = useRef({ onOpenMovie, onOpenSeries });
+  openRef.current = { onOpenMovie, onOpenSeries };
+  const openAt = useCallback((i: number) => {
+    const entry = nowRef.current.items[i];
+    if (!entry) return;
+    setEntered(true);
+    if (entry.kind === 'movie') openRef.current.onOpenMovie(entry.item);
+    else openRef.current.onOpenSeries(entry.item);
+  }, []);
+  const optionsAt = useCallback((i: number) => setMenuEntry(nowRef.current.items[i] ?? null), []);
+
   const shownItems = useMemo(() => filteredItems.slice(0, visibleCount), [filteredItems, visibleCount]);
   const activeGroupName = categoryRows.find((r) => r.id === selectedGroupId)?.name ?? 'All';
 
@@ -260,75 +392,17 @@ export function VodBrowse({
           >
             {mode === 'movie' ? 'Movies' : 'Shows'}
           </div>
-          <div
-            className="no-scrollbar"
-            onKeyDown={(e) => {
-              if (e.keyCode === 40 || e.keyCode === 38) {
-                e.preventDefault();
-                e.stopPropagation();
-                moveFocusInList(e.currentTarget, e.keyCode === 40 ? 'DOWN' : 'UP');
-              }
+          <GroupList
+            groups={categoryRows}
+            selectedId={selectedGroupId}
+            listRef={groupsRef}
+            onSettle={setSelectedGroupId}
+            onEnter={(id) => {
+              setSelectedGroupId(id);
+              setEntered(true);
             }}
-            style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, padding: 2 }}
-          >
-            {categoryRows.map((g) => {
-              const inUse = g.id === selectedGroupId;
-              return (
-                <button
-                  key={g.id}
-                  ref={(el) => {
-                    if (el) groupRefs.current.set(g.id, el);
-                    else groupRefs.current.delete(g.id);
-                  }}
-                  type="button"
-                  onFocus={() => {
-                    if (groupTimerRef.current !== null) window.clearTimeout(groupTimerRef.current);
-                    groupTimerRef.current = window.setTimeout(() => {
-                      if (g.id !== selectedGroupId) setSelectedGroupId(g.id);
-                    }, 150);
-                  }}
-                  onClick={() => {
-                    if (groupTimerRef.current !== null) window.clearTimeout(groupTimerRef.current);
-                    setSelectedGroupId(g.id);
-                    setEntered(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.keyCode === 39) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setSelectedGroupId(g.id);
-                      setEntered(true);
-                    } else if (e.keyCode === 37) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onReturnToRail();
-                    }
-                  }}
-                  className="tv-focusable tv-row-focus"
-                  style={{
-                    width: '100%',
-                    height: 36,
-                    padding: '0 12px',
-                    borderRadius: 8,
-                    border: 'none',
-                    background: inUse ? 'var(--selected-bg)' : 'transparent',
-                    color: inUse ? 'var(--accent-text)' : 'var(--text2)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    fontSize: 14,
-                    fontWeight: inUse ? 600 : 500,
-                    textAlign: 'left',
-                    flexShrink: 0,
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
-                  <span className="tv-row-dim" style={{ fontSize: 11, color: 'var(--text3)' }}>{g.count}</span>
-                </button>
-              );
-            })}
-          </div>
+            onLeft={onReturnToRail}
+          />
         </div>
       )}
 
@@ -342,17 +416,29 @@ export function VodBrowse({
             setEntered(false);
             return;
           }
-          if (e.keyCode === 37) {
-            e.preventDefault();
-            e.stopPropagation();
-            const movedLeft =
-              gridRef.current && gridRef.current.contains(document.activeElement)
-                ? moveSpatialFocus('LEFT', gridRef.current)
-                : false;
-            if (!movedLeft) {
-              setEntered(false);
+          const dir = e.keyCode;
+          if (dir < 37 || dir > 40) return;
+          // By place in the grid: looking at every poster's position took longer the more of them were loaded.
+          const grid = gridRef.current;
+          const inGrid = grid?.contains(document.activeElement) ?? false;
+          if (!inGrid) {
+            if (dir === 37) setEntered(false);
+            else if (dir === 40) (posterAt(focusedIndex) ?? posterAt(0))?.focus();
+            else return;
+          } else if (grid) {
+            const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+            const col = focusedIndex % cols;
+            if (dir === 37 && col === 0) setEntered(false);
+            else if (dir === 38 && focusedIndex < cols) groupsPillRef.current?.focus();
+            else {
+              const to = dir === 37 ? focusedIndex - 1 : dir === 38 ? focusedIndex - cols : dir === 39 ? (col === cols - 1 ? focusedIndex : focusedIndex + 1) : Math.min(focusedIndex + cols, grid.children.length - 1);
+              const next = posterAt(to);
+              next?.focus({ preventScroll: true });
+              next?.scrollIntoView({ block: 'nearest' });
             }
           }
+          e.preventDefault();
+          e.stopPropagation();
         }}
         style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >
@@ -364,14 +450,20 @@ export function VodBrowse({
               <div
                 style={{
                   position: 'absolute',
-                  inset: 0,
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  left: 0,
                   background: 'linear-gradient(90deg, var(--bg) 0%, rgba(18,17,21,0.18) 45%, transparent 100%)',
                 }}
               />
               <div
                 style={{
                   position: 'absolute',
-                  inset: 0,
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  left: 0,
                   background: 'linear-gradient(180deg, transparent 55%, var(--bg) 100%)',
                 }}
               />
@@ -481,119 +573,19 @@ export function VodBrowse({
                   alignContent: 'start',
                 }}
               >
-                {shownItems.map((entry, idx) => {
-                  const id = entry.item.id;
-                  const title = entry.item.name;
-                  const image = entry.kind === 'movie' ? entry.item.poster : entry.item.cover;
-                  const rating = entry.item.rating;
-                  const fav = favSet.has(id);
-                  const held = heldOkHandlers(
-                    heldOkRef.current,
-                    () => {
-                      pointerDownInGridRef.current = false;
-                      if (!entered) setEntered(true);
-                      if (entry.kind === 'movie') onOpenMovie(entry.item);
-                      else onOpenSeries(entry.item);
-                    },
-                    () => setMenuEntry(entry),
-                    (e) => {
-                      // The Menu key opens the poster's options, like a held OK.
-                      if (mapRemoteKey(e.nativeEvent) === 'MENU') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setMenuEntry(entry);
-                      }
-                    },
-                  );
-
-                  return (
-                    <button
-                      key={id}
-                      ref={idx === 0 ? firstPosterRef : undefined}
-                      type="button"
-                      onPointerDown={() => {
-                        pointerDownInGridRef.current = true;
-                        window.setTimeout(() => {
-                          pointerDownInGridRef.current = false;
-                        }, 300);
-                      }}
-                      onFocus={() => {
-                        setFocusedIndex(idx);
-                        setFocusedItem(entry);
-                        if (!entered && !pointerDownInGridRef.current) setEntered(true);
-                        if (idx >= shownItems.length - 14 && visibleCount < filteredItems.length) {
-                          setVisibleCount((v) => Math.min(filteredItems.length, v + PAGE_STEP));
-                        }
-                      }}
-                      {...held}
-                      className="tv-focusable tv-poster-focus"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        borderRadius: 8,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                        textAlign: 'left',
-                        padding: 0,
-                      }}
-                    >
-                      <div
-                        className="tv-poster-box"
-                        style={{
-                          position: 'relative',
-                          width: '100%',
-                          aspectRatio: '2 / 3',
-                          borderRadius: 8,
-                          overflow: 'hidden',
-                          background: 'var(--raised)',
-                          transition: 'transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 140ms ease',
-                        }}
-                      >
-                        <Artwork url={image} title={title} />
-                        {rating && (
-                          <div
-                            style={{
-                              position: 'absolute',
-                              left: 6,
-                              bottom: 6,
-                              background: 'var(--primary)',
-                              color: 'var(--on-primary)',
-                              borderRadius: 5,
-                              padding: '2px 6px',
-                              fontSize: 11,
-                              fontWeight: 700,
-                            }}
-                          >
-                            {rating}
-                          </div>
-                        )}
-                        {fav && (
-                          <div
-                            style={{
-                              position: 'absolute',
-                              top: 6,
-                              right: 6,
-                              background: 'rgba(0,0,0,0.78)',
-                              color: 'var(--accent-text)',
-                              borderRadius: 999,
-                              padding: '1px 6px',
-                              fontSize: 11,
-                              fontWeight: 700,
-                            }}
-                          >
-                            ♥
-                          </div>
-                        )}
-                      </div>
-                      <MarqueeText
-                        text={title}
-                        active={focusedIndex === idx && focusedItem?.item.id === id && gridHasFocus}
-                        style={{ fontSize: 12, fontWeight: 500, color: 'var(--text)', padding: '0 2px' }}
-                      />
-                    </button>
-                  );
-                })}
+                {shownItems.map((entry, idx) => (
+                  <PosterCell
+                    key={entry.item.id}
+                    entry={entry}
+                    index={idx}
+                    favourite={favSet.has(entry.item.id)}
+                    highlighted={focusedIndex === idx && gridHasFocus}
+                    held={heldOkRef.current}
+                    onHighlight={highlight}
+                    onOpen={openAt}
+                    onOptions={optionsAt}
+                  />
+                ))}
               </div>
 
               {visibleCount < filteredItems.length && (

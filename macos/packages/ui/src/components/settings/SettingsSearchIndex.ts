@@ -199,6 +199,7 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchResult[] = [
   { id: 'navigation-tab', label: 'Navigation', tabId: 'navigation', tabLabel: 'Navigation', section: 'Navigation' },
   { id: 'nav-movies', label: 'Show Movies in titlebar', tabId: 'navigation', tabLabel: 'Navigation', subTabId: 'titlebar', section: 'Titlebar Navigation' },
   { id: 'nav-series', label: 'Show Series in titlebar', tabId: 'navigation', tabLabel: 'Navigation', subTabId: 'titlebar', section: 'Titlebar Navigation' },
+  { id: 'nav-catchup', label: 'Show Catch-up in titlebar', tabId: 'navigation', tabLabel: 'Navigation', subTabId: 'titlebar', section: 'Titlebar Navigation' },
   { id: 'titlebar-navigation', label: 'Titlebar Navigation', description: 'Show or hide navigation buttons in the titlebar.', tabId: 'navigation', tabLabel: 'Navigation', subTabId: 'titlebar', section: 'Titlebar Navigation' },
 
   // Navigation > Category

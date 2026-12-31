@@ -1,7 +1,7 @@
 // How the web app reaches playlist servers: always straight from the viewer's browser. Nothing goes through this website,
 // so its server pays for the page only. In return the browser's rules apply (see whyNot).
 
-export const WEB_VERSION = '1.0.0';
+export const WEB_VERSION = '1.0.2';
 /** The licence of the PC layout (AGPL-3.0) asks for this: visitors can get the code of the version they use (server/pack.mjs). */
 export const SOURCE_CODE = '/solapuri-streams-web-source.zip';
 
@@ -104,7 +104,7 @@ async function whyNot(url: string): Promise<Error> {
     report(`LIST REFUSED for websites: ${new URL(url).pathname.split('/').pop()}`);
     return blocked();
   } catch {
-    return new Error('Unable to reach the playlist server. Check your internet connection and the address.');
+    return new Error(navigator.onLine === false ? 'No internet connection' : 'Unable to reach the playlist server. Check your internet connection and the address.');
   } finally {
     clearTimeout(timer);
     stop.abort();
@@ -148,10 +148,13 @@ export function whyNotPlaying(url: string, tried: string[]): string {
 }
 
 function reasonFor(url: string, tried: string[]): string {
+  if (/^(?!https?:)[a-z][\w+.-]*:\/\//i.test(url)) return 'Browsers cannot play this kind of address (RTSP, RTMP, UDP). The Solapuri Streams app can.';
   const details = tried.map((t) => t.replace(/https?:\S+/g, '')).join(' · ');
   const status = /HTTP (\d{3})/.exec(details)?.[1];
   let reason = 'This browser does not know the picture or sound format of this stream. The Solapuri Streams app can play it.';
   if (status) reason = `Your provider refused this stream (HTTP ${status}). Often the account is in use on another device, or the channel is off.`;
+  else if (/protected \(DRM\)/.test(details)) reason = 'This stream is protected (DRM) and cannot be played in a browser.';
+  else if (/web page/.test(details)) reason = 'Your provider sent a message instead of the stream. Often the account has ended or is in use on another device.';
   else if (/refused for websites/.test(details)) {
     reason = 'Your provider sends this stream from a server that does not allow websites, and the browser\'s own player could not open it either. The Solapuri Streams app can play it.';
   } else if (/timed out/.test(details)) reason = 'Your provider did not send this stream in time.';

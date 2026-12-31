@@ -9,6 +9,7 @@ import type { VodPlayInfo } from '../types/media';
 import { Bridge, registerOnAppClose, unregisterOnAppClose, resolveSubAssOverride } from '../services/tauri-bridge';
 import { resolvePlayUrl } from '../services/stream-resolver';
 import { rawStreamId as catchupStreamId } from '../services/catchup';
+import { DEFAULT_USER_AGENT } from '@solapuri/local-adapter';
 import { addToRecentChannels } from '../utils/recentChannels';
 import { db, recordVodWatch, updateVodWatchProgress, getVodWatchProgress, recordEpisodeWatch, getEpisodeProgress } from '../db';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -102,6 +103,9 @@ function isLocalUrl(urlString: string): boolean {
   }
 }
 
+/** Opened by its address (Single stream): belongs to no playlist and leaves no watch history. */
+const isSingleStream = (info: VodPlayInfo) => info.source_id === 'stream';
+
 /**
  * Checks if a URL is a YouTube video URL (trailers, streams).
  */
@@ -110,6 +114,8 @@ function isYouTubeUrl(urlString?: string | null): boolean {
   return /^(https?:\/\/)?(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(urlString);
 }
 
+/** While somebody presses through the channels, only the one they stop at is opened. */
+const ZAP_SETTLE_MS = 250;
 const HEALTH_POLL_INTERVAL_MS = 1000;
 const MIN_LOAD_GRACE_MS = 5000;
 const MIN_BUFFER_STARVATION_MS = 3500;
@@ -145,17 +151,13 @@ async function tryLoadWithFallbacks(
   userAgent?: string,
   onError?: (msg: string) => void
 ): Promise<{ success: boolean; url: string; error?: string }> {
-  logInfo('[Playback] Setting User-Agent:', userAgent || '(using default)');
-
-  if (userAgent) {
-    try {
-      await Bridge.setProperty('user-agent', userAgent);
-    } catch (e) {
-      logWarn('Failed to set user-agent:', e);
-    }
+  // Always: the player keeps the last one, and another provider must not see this playlist's name.
+  try {
+    await Bridge.setProperty('user-agent', userAgent || DEFAULT_USER_AGENT);
+  } catch (e) {
+    logWarn('Failed to set user-agent:', e);
   }
 
-  logInfo('[Playback] Loading URL:', primaryUrl);
   const result = await Bridge.loadVideo(primaryUrl, userAgent);
 
   if (result.success) {
@@ -183,6 +185,8 @@ async function tryLoadWithFallbacks(
   }
 
   logError('[Playback] All URLs failed. Final error:', errorMsg);
+  // Otherwise the last channel goes on under the new one's name, and its progress takes the message away.
+  await Bridge.stop().catch(() => {});
   return { success: false, url: primaryUrl, error: errorMsg };
 }
 
@@ -803,7 +807,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
         // DB history written below.
         snapshotPlaylistProgress(currentVodInfo, currentPosition, currentDuration);
 
-        const mediaId = currentVodInfo.mediaId || (currentVodInfo.source_id && currentVodInfo.url
+        const mediaId = isSingleStream(currentVodInfo) ? null : currentVodInfo.mediaId || (currentVodInfo.source_id && currentVodInfo.url
           ? `${currentVodInfo.source_id}_${currentVodInfo.url}`
           : null);
         
@@ -893,11 +897,19 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
     };
   }, [vodInfo, playing, duration]); // Dependencies control when to start/stop the interval
 
-  // Playback handlers
+  // The newest thing asked to play. A stream whose address arrives later than the next choice is dropped.
+  const loadSeqRef = useRef(0);
+  const lastZapAtRef = useRef(0);
+
+  // Playback handlers. True also when a newer choice took over: the caller has nothing left to do then.
   const handleLoadStream = useCallback(async (
     channel: StoredChannel,
     options: { recoveryMode?: boolean } = {}
   ): Promise<boolean> => {
+    const seq = ++loadSeqRef.current;
+    const quick = !options.recoveryMode && Date.now() - lastZapAtRef.current < 700;
+    lastZapAtRef.current = Date.now();
+
     // Clear error immediately - stale errors from old channel will be ignored
     setError(null);
 
@@ -927,20 +939,23 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
     resetHealthTracking();
 
     try {
+      if (quick) {
+        await new Promise((resolve) => setTimeout(resolve, ZAP_SETTLE_MS));
+        if (seq !== loadSeqRef.current) return true;
+      }
       logInfo('[Playback] Loading channel:', channel.name);
-      logInfo('[Playback] Raw URL:', channel.direct_url);
 
       let resolved;
       try {
         resolved = await resolvePlayUrl(channel.source_id, channel.direct_url);
       } catch (e) {
+        if (seq !== loadSeqRef.current) return true;
         logError('Stalker resolution failed:', e);
         setError(i18n.t('player:failedToResolveStalkerLink'));
         return false;
       }
+      if (seq !== loadSeqRef.current) return true;
 
-      logInfo('[Playback] Resolved URL:', resolved.url);
-      logInfo('[Playback] User-Agent:', resolved.userAgent || '(default)');
       logInfo('[Playback] Source:', resolved.sourceName || channel.source_id);
 
       let sourceData: { type?: string } | undefined;
@@ -952,6 +967,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
           logWarn('Failed to look up source type for error suppression:', e);
         }
       }
+      if (seq !== loadSeqRef.current) return true;
 
       const isStalker = sourceData?.type === 'stalker';
       const isLocal = isLocalUrl(resolved.url);
@@ -968,6 +984,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
         resolved.userAgent,
         (msg) => setError(msg)
       );
+      if (seq !== loadSeqRef.current) return true;
 
       if (!result.success) {
         setIgnoreHttpErrors(false);
@@ -1022,7 +1039,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
         return true;
       }
     } finally {
-      setLoadInFlight(false);
+      if (seq === loadSeqRef.current) setLoadInFlight(false);
     }
   }, [notifyMainLoaded, resetHealthTracking, setIgnoreHttpErrors, suppressStatusUpdates]);
 
@@ -1705,7 +1722,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
 
     // Save local VOD progress before switching to Live TV.
     if (vodInfo && position > 0 && duration > 0) {
-      const mediaId = vodInfo.mediaId || (vodInfo.source_id && vodInfo.url
+      const mediaId = isSingleStream(vodInfo) ? null : vodInfo.mediaId || (vodInfo.source_id && vodInfo.url
         ? `${vodInfo.source_id}_${vodInfo.url}`
         : null);
       if (mediaId && vodInfo.type !== 'download') {
@@ -2107,7 +2124,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
     }
     // Save local VOD progress before switching to catchup.
     if (vodInfo && position > 0 && duration > 0) {
-      const mediaId = vodInfo.mediaId || (vodInfo.source_id && vodInfo.url
+      const mediaId = isSingleStream(vodInfo) ? null : vodInfo.mediaId || (vodInfo.source_id && vodInfo.url
         ? `${vodInfo.source_id}_${vodInfo.url}`
         : null);
       if (mediaId && vodInfo.type !== 'download') {
@@ -2155,21 +2172,12 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
         }
       }
     }
+    const seq = ++loadSeqRef.current;
+    setLoadInFlight(false);
     setError(null);
     setVodInfo(null);
 
     const rawStreamId = catchupStreamId(channel);
-
-    console.log(`[Catchup] Channel:`, {
-      name: channel.name,
-      source_id: channel.source_id,
-      stream_id: channel.stream_id,
-      xtream_stream_id: (channel as any).xtream_stream_id,
-      rawStreamId,
-      direct_url: channel.direct_url,
-      tv_archive: channel.tv_archive,
-    });
-    console.log(`[Catchup] Program:`, { programTitle, startTimeMs: new Date(adjustedStartTimeMs).toISOString(), durationMinutes: adjustedDurationMinutes });
 
     let resolved;
     // Web: the same recording from a later minute, for jumps (bridge/player.ts).
@@ -2190,6 +2198,8 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
       setError(i18n.t('player:failedToResolveCatchupStream'));
       return;
     }
+
+    if (seq !== loadSeqRef.current) return;
 
     // Catchup/timeshift is a stream transition like any other: reset the progress
     // latch and any deferred HTTP error so a fresh failure on a local URL isn't
@@ -2223,6 +2233,8 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
   }, [handlePlayCatchup, clearPendingSeeks]);
 
   const handlePlayVod = useCallback(async (info: VodPlayInfo, onCloseView?: () => void) => {
+    const seq = ++loadSeqRef.current;
+    setLoadInFlight(false);
     setError(null);
     setCatchupInfo(null);
     clearPendingSeeks();
@@ -2255,6 +2267,11 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
     } catch (err) {
       logError('Failed to resolve Source info:', err);
       setError(i18n.t('common:contextMenu.failedResolveStreamUrl'));
+      setVodLoadingInfo(null);
+      return false;
+    }
+
+    if (seq !== loadSeqRef.current) {
       setVodLoadingInfo(null);
       return false;
     }
@@ -2297,7 +2314,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
       const workingUrl = result.url;
       
       // Use mediaId from info for progress tracking, fallback to generated ID
-      const mediaId = info.mediaId || (info.source_id && info.url 
+      const mediaId = isSingleStream(info) ? null : info.mediaId || (info.source_id && info.url 
         ? `${info.source_id}_${info.url}`
         : null);
       
@@ -2437,7 +2454,32 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
     setVodInfo(next);
   }, []);
 
+  // The internet is back: go on by itself instead of waiting for the next try or a click.
+  const errorRef = useRef(error);
+  useEffect(() => { errorRef.current = error; }, [error]);
+  useEffect(() => {
+    const onOnline = () => {
+      if (Bridge.getIsCasting?.() || userPausedRef.current || (!errorRef.current && !isRetryingRef.current)) return;
+      const vod = vodInfoRef.current;
+      if (vod) {
+        if (vod.type !== 'download') void handlePlayVod(vod);
+        return;
+      }
+      const channel = currentChannelRef.current;
+      if (!channel || catchupInfoRef.current) return;
+      clearRetryTimers();
+      setRetryState(null);
+      isRetryingRef.current = false;
+      retryAttemptRef.current = 0;
+      void handleLoadStream(channel, { recoveryMode: true });
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [handlePlayVod, handleLoadStream, clearRetryTimers]);
+
   const handlePlayDownload = useCallback(async (file: { path: string; title: string }, onCloseView?: () => void) => {
+    loadSeqRef.current += 1;
+    setLoadInFlight(false);
     setError(null);
     clearPendingSeeks();
 
@@ -2511,6 +2553,8 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
   }, [clearPendingSeeks, suppressStatusUpdates]);
 
   const handleStop = useCallback(async () => {
+    loadSeqRef.current += 1;
+    setLoadInFlight(false);
     // Save progress before stopping if playing VOD and initial seek is not pending
     if (isInitialSeekPendingRef.current) {
       console.log('[Playback] Initial seek was still pending on stop, skipping progress save');
@@ -2519,7 +2563,7 @@ export function usePlayback(options: UsePlaybackOptions): PlaybackState {
         console.log('[Playback] Saving progress for download on stop:', position, '/', duration);
         useDownloadStore.getState().saveDownloadProgress(vodInfo.url, Math.floor(position), Math.floor(duration));
       } else {
-        const mediaId = vodInfo.mediaId || (vodInfo.source_id && vodInfo.url
+        const mediaId = isSingleStream(vodInfo) ? null : vodInfo.mediaId || (vodInfo.source_id && vodInfo.url
           ? `${vodInfo.source_id}_${vodInfo.url}`
           : null);
         

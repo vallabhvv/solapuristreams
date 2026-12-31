@@ -247,6 +247,9 @@ use tauri::TitleBarStyle;
 // Platform-specific MPV modules
 mod mpv_core;
 mod mpv_error_parse;
+mod stream_address;
+mod title_search;
+mod stream_history;
 #[cfg(target_os = "macos")]
 mod mpv_render_mac;
 #[cfg(target_os = "macos")]
@@ -692,6 +695,11 @@ pub(crate) async fn get_mpv_params_from_store<R: Runtime>(app: &AppHandle<R>) ->
             if mpv_hwdec && !has_vo {
                 debug!("[MPV] Auto-injecting default --vo=gpu");
                 args.insert(0, "--vo=gpu".to_string());
+            }
+
+            // Interlaced channels (1080i) show lines without it. "auto" leaves progressive video alone.
+            if !args.iter().any(|a| a.trim_start_matches('-').starts_with("deinterlace")) {
+                args.push("--deinterlace=auto".to_string());
             }
 
             // 2b. Support mode (Settings -> Debug, or SOLAPURI_SUPPORT_MODE=1).
@@ -1325,7 +1333,7 @@ async fn mpv_load<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), Stri
     #[cfg(target_os = "windows")]
     {
         let engine = get_player_engine(&app).await;
-        log::info!("[MPV] mpv_load engine selected: {:?}, url: {}", engine, url);
+        log::info!("[MPV] mpv_load engine selected: {:?}", engine);
         if engine == PlayerEngine::LibMpv {
             apply_quality_profile_on_load(&app, PlayerEngine::LibMpv).await;
             let _ = mpv_core::set_property(&app, "audio-delay".to_string(), serde_json::json!(0.0)).await;
@@ -3391,11 +3399,23 @@ async fn probe_ts_video_start_secs(ffmpeg_path: &std::path::Path, ts_path: &std:
     0.0
 }
 
-fn ffmpeg_hls_input_args(cmd: &mut tokio::process::Command, user_agent: Option<&str>) {
-    let ua = user_agent.unwrap_or("").trim();
+/// `-i` of a stream with everything its server wants (see `stream_address`).
+fn ffmpeg_stream_input(cmd: &mut tokio::process::Command, source_url: &str, user_agent: Option<&str>) {
+    let address = stream_address::parse(source_url);
+    let ua = address.header("User-Agent").or(user_agent).unwrap_or("").trim();
     if !ua.is_empty() {
         cmd.arg("-user_agent").arg(ua);
     }
+    let headers: String = address
+        .headers
+        .iter()
+        .filter(|(name, _)| name != "User-Agent")
+        .map(|(name, value)| format!("{}: {}\r\n", name, value))
+        .collect();
+    if !headers.is_empty() {
+        cmd.arg("-headers").arg(headers);
+    }
+    cmd.arg("-i").arg(address.url);
 }
 
 fn count_subtitle_streams_from_ffmpeg_stderr(stderr: &str) -> usize {
@@ -3414,9 +3434,8 @@ async fn probe_hls_subtitle_stream_count(
 
     let mut cmd = Command::new(ffmpeg_path);
     cmd.arg("-hide_banner");
-    ffmpeg_hls_input_args(&mut cmd, user_agent);
-    cmd.arg("-i").arg(source_url)
-        .stdin(std::process::Stdio::null())
+    ffmpeg_stream_input(&mut cmd, source_url, user_agent);
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
 
@@ -3526,9 +3545,8 @@ async fn extract_hls_subtitle_container(
 
     let mut cmd = Command::new(ffmpeg_path);
     cmd.arg("-hide_banner").arg("-nostdin");
-    ffmpeg_hls_input_args(&mut cmd, user_agent);
-    cmd.arg("-i").arg(source_url)
-        .arg("-map").arg("0:s?")
+    ffmpeg_stream_input(&mut cmd, source_url, user_agent);
+    cmd.arg("-map").arg("0:s?")
         .arg("-c:s").arg("srt")
         .arg("-f").arg("matroska")
         .arg("-y").arg(dest_path)
@@ -3891,7 +3909,7 @@ async fn download_media(
         }
 
         // Use a temporary TS path for HLS-to-MKV so subtitles can be remuxed cleanly.
-        let is_hls = url.contains(".m3u8") || url.contains("/mono.m3u8");
+        let is_hls = url.contains(".m3u8");
         let use_temp_ts = is_hls && save_path.ends_with(".mkv");
         let active_save_path = if use_temp_ts {
             format!("{}.temp.ts", save_path)
@@ -4124,10 +4142,9 @@ async fn do_download(
     resume: Option<bool>,
     cancel_rx: &mut tokio::sync::watch::Receiver<Option<DownloadControl>>,
 ) -> Result<(), DownloadError> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    use futures_util::StreamExt;
+    use tokio::io::AsyncBufReadExt;
 
-    let is_hls = url.contains(".m3u8") || url.contains("/mono.m3u8");
+    let is_hls = url.contains(".m3u8");
 
     if is_hls {
         if let Some(ytdl_path) = find_ytdl_path() {
@@ -4136,7 +4153,11 @@ async fn do_download(
             
             let ua = user_agent.as_deref().unwrap_or("");
             let effective_ua = if ua.trim().is_empty() { DEFAULT_USER_AGENT } else { ua };
-            cmd.arg("--user-agent").arg(effective_ua);
+            let address = stream_address::parse(&url);
+            cmd.arg("--user-agent").arg(address.header("User-Agent").unwrap_or(effective_ua));
+            for (name, value) in address.headers.iter().filter(|(name, _)| name != "User-Agent") {
+                cmd.arg("--add-headers").arg(format!("{}:{}", name, value));
+            }
             cmd.arg("--newline");
             cmd.arg("--progress");
 
@@ -4153,8 +4174,10 @@ async fn do_download(
                 }
             }
 
+            // "--": an address is never read as an option.
             cmd.arg("-o").arg(&save_path)
-               .arg(&url)
+               .arg("--")
+               .arg(&address.url)
                .stdout(std::process::Stdio::piped())
                .stderr(std::process::Stdio::piped());
 
@@ -4249,11 +4272,12 @@ async fn do_download(
             }
 
             let status = child.wait().await.map_err(|e| DownloadError::Failed(format!("yt-dlp wait error: {}", e)))?;
-            if status.success() {
-                return Ok(());
-            } else {
-                return Err(DownloadError::Failed("yt-dlp process failed".to_string()));
-            }
+            let written = tokio::fs::metadata(&save_path).await.map(|m| m.len()).unwrap_or(0);
+            return match (status.success(), written) {
+                (true, 1..) => Ok(()),
+                (true, _) => Err(DownloadError::Failed(EMPTY_DOWNLOAD.to_string())),
+                _ => Err(DownloadError::Failed("yt-dlp process failed".to_string())),
+            };
         }
 
         // Fallback to FFmpeg if yt-dlp is not available
@@ -4266,11 +4290,10 @@ async fn do_download(
         
         let ua = user_agent.as_deref().unwrap_or("");
         let effective_ua = if ua.trim().is_empty() { DEFAULT_USER_AGENT } else { ua };
-        cmd.arg("-user_agent").arg(effective_ua);
         cmd.arg("-stats");
+        ffmpeg_stream_input(&mut cmd, &url, Some(effective_ua));
 
-        cmd.arg("-i").arg(&url)
-           .arg("-c").arg("copy")
+        cmd.arg("-c").arg("copy")
            .arg("-y")
            .arg(&save_path)
            .stdout(std::process::Stdio::piped())
@@ -4395,154 +4418,197 @@ async fn do_download(
             Err(DownloadError::Failed("FFmpeg process failed".to_string()))
         }
     } else {
-        let ua = user_agent.unwrap_or_else(|| DEFAULT_USER_AGENT.to_string());
+        let address = stream_address::parse(&url);
         let client = reqwest::Client::builder()
-            .user_agent(ua)
+            .user_agent(user_agent.unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()))
+            // A server that sends nothing at all for a minute is gone: the download goes on with a new connection.
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .read_timeout(std::time::Duration::from_secs(60))
+            .cookie_store(true)
+            .default_headers(address.header_map())
             .build()
             .map_err(|e| DownloadError::Failed(format!("Failed to build client: {}", e)))?;
 
-        let mut req = client.get(&url);
-
-        let mut file_exists = false;
         let mut bytes_written = 0u64;
-        let mut open_options = tokio::fs::OpenOptions::new();
-
         if resume == Some(true) {
-            if let Ok(metadata) = tokio::fs::metadata(&save_path).await {
-                if metadata.is_file() {
-                    let file_len = metadata.len();
-                    if file_len > 0 {
-                        bytes_written = file_len;
-                        file_exists = true;
-                    }
-                }
-            }
+            bytes_written = tokio::fs::metadata(&save_path).await.map(|m| m.len()).unwrap_or(0);
         }
-
-        if file_exists {
-            req = req.header(reqwest::header::RANGE, format!("bytes={}-", bytes_written));
-            open_options.write(true).append(true);
-        } else {
-            if let Some(parent) = std::path::Path::new(&save_path).parent() {
-                let _ = tokio::fs::create_dir_all(parent).await;
-            }
-            open_options.write(true).create(true).truncate(true);
-        }
-
-        let res = req.send().await.map_err(|e| DownloadError::Failed(format!("HTTP request failed: {}", e)))?;
-        if !res.status().is_success() {
-            return Err(DownloadError::Failed(format!("Server returned HTTP status {}", res.status())));
-        }
-
-        let is_partial = res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-        if !is_partial && file_exists {
-            // Server did not support range or returned full content, reset to start
-            bytes_written = 0;
-            open_options = tokio::fs::OpenOptions::new();
-            open_options.write(true).create(true).truncate(true);
-        }
-
-        let mut file = open_options.open(&save_path).await.map_err(|e| DownloadError::Failed(format!("Failed to open output file: {}", e)))?;
-
-        let total_bytes = if is_partial {
-            res.content_length().map(|len| len + bytes_written)
-        } else {
-            res.content_length()
+        let mut total_bytes: Option<u64> = None;
+        let mut last_data = std::time::Instant::now();
+        let percent = |written: u64, total: Option<u64>| match total {
+            Some(total) if total > 0 => (written as f64 / total as f64 * 100.0).min(100.0),
+            _ => 0.0,
         };
-
-        let mut stream = res.bytes_stream();
-
-        let mut last_emit = std::time::Instant::now();
-        let mut last_bytes = bytes_written;
-        let mut last_progress = if let Some(total) = total_bytes {
-            if total > 0 {
-                ((bytes_written as f64 / total as f64) * 100.0).min(100.0).max(0.0)
-            } else {
-                0.0
-            }
-        } else {
-            0.0
+        let report = |written: u64, total: Option<u64>, speed: u64, text: Option<String>| {
+            let progress = percent(written, total);
+            let _ = app_handle.emit("download:event", DownloadProgressEvent {
+                id: id.clone(),
+                title: title.clone(),
+                status: "downloading".to_string(),
+                progress: if save_path.ends_with(".temp.ts") { progress * 0.98 } else { progress },
+                bytes_written: written,
+                total_bytes: total,
+                speed_bytes: speed,
+                file_path: save_path.clone(),
+                error: None,
+                status_text: text,
+            });
         };
 
         loop {
-            tokio::select! {
-                item_opt = stream.next() => {
-                    match item_opt {
-                        Some(item) => {
-                            let chunk = item.map_err(|e| DownloadError::Failed(format!("Network error: {}", e)))?;
-                            file.write_all(&chunk).await.map_err(|e| DownloadError::Failed(format!("Write failed: {}", e)))?;
-                            bytes_written += chunk.len() as u64;
-
-                            if last_emit.elapsed() >= std::time::Duration::from_millis(500) {
-                                let elapsed = last_emit.elapsed().as_secs_f64();
-                                let speed = if elapsed > 0.0 {
-                                    ((bytes_written - last_bytes) as f64 / elapsed) as u64
-                                } else {
-                                    0
-                                };
-                                last_emit = std::time::Instant::now();
-                                last_bytes = bytes_written;
-
-                                let progress = if let Some(total) = total_bytes {
-                                    if total > 0 {
-                                        ((bytes_written as f64 / total as f64) * 100.0).min(100.0).max(0.0)
-                                    } else {
-                                        0.0
-                                    }
-                                } else {
-                                    0.0
-                                };
-                                let display_progress = if save_path.ends_with(".temp.ts") {
-                                    progress * 0.98
-                                } else {
-                                    progress
-                                };
-                                last_progress = progress;
-
-                                let event = DownloadProgressEvent {
-                                    id: id.clone(),
-                                    title: title.clone(),
-                                    status: "downloading".to_string(),
-                                    progress: display_progress,
-                                    bytes_written,
-                                    total_bytes,
-                                    speed_bytes: speed,
-                                    file_path: save_path.clone(),
-                                    error: None,
-                                    status_text: None,
-                                };
-                                let _ = app_handle.emit("download:event", event);
-                            }
-                        }
-                        None => break,
-                    }
+            let before = bytes_written;
+            let result = tokio::select! {
+                result = download_part(&client, &address.url, &save_path, &mut bytes_written, &mut total_bytes, &report) => result,
+                control = download_control(cancel_rx) => Err(PartError::Stopped(control)),
+            };
+            let error = match result {
+                Ok(()) => return Ok(()),
+                Err(PartError::Stopped(control)) => {
+                    let progress = percent(bytes_written, total_bytes);
+                    return Err(match control {
+                        DownloadControl::Cancel => DownloadError::Canceled { bytes_written, total_bytes, progress },
+                        DownloadControl::Pause => DownloadError::Paused { bytes_written, total_bytes, progress },
+                    });
                 }
-                _ = cancel_rx.changed() => {
-                    let ctrl = { *cancel_rx.borrow() };
-                    if let Some(c) = ctrl {
-                        match c {
-                            DownloadControl::Cancel => {
-                                return Err(DownloadError::Canceled {
-                                    bytes_written,
-                                    total_bytes,
-                                    progress: last_progress,
-                                });
-                            }
-                            DownloadControl::Pause => {
-                                return Err(DownloadError::Paused {
-                                    bytes_written,
-                                    total_bytes,
-                                    progress: last_progress,
-                                });
-                            }
-                        }
-                    }
+                Err(PartError::Final(message)) => return Err(DownloadError::Failed(message)),
+                Err(PartError::Broken(message)) => message,
+            };
+            // A server that never answered is not a break.
+            if bytes_written == 0 {
+                return Err(DownloadError::Failed(error));
+            }
+            if bytes_written > before {
+                last_data = std::time::Instant::now();
+            }
+            // What is there is kept: the user can go on with it later.
+            if last_data.elapsed() > std::time::Duration::from_secs(30 * 60) {
+                let progress = percent(bytes_written, total_bytes);
+                return Err(DownloadError::Paused { bytes_written, total_bytes, progress });
+            }
+            warn!("[Downloader] Connection lost ({}), continuing by itself", error);
+            report(bytes_written, total_bytes, 0, Some("Connection lost. Continuing by itself...".to_string()));
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                control = download_control(cancel_rx) => {
+                    let progress = percent(bytes_written, total_bytes);
+                    return Err(match control {
+                        DownloadControl::Cancel => DownloadError::Canceled { bytes_written, total_bytes, progress },
+                        DownloadControl::Pause => DownloadError::Paused { bytes_written, total_bytes, progress },
+                    });
                 }
             }
         }
+    }
+}
 
-        file.flush().await.map_err(|e| DownloadError::Failed(e.to_string()))?;
-        Ok(())
+const EMPTY_DOWNLOAD: &str = "The server sent nothing to save";
+
+enum PartError {
+    Stopped(DownloadControl),
+    /// Trying again would give the same answer.
+    Final(String),
+    /// The connection ended early, or the server is busy: worth another try.
+    Broken(String),
+}
+
+/// Waits for Pause or Cancel.
+async fn download_control(rx: &mut tokio::sync::watch::Receiver<Option<DownloadControl>>) -> DownloadControl {
+    loop {
+        if let Some(control) = *rx.borrow_and_update() {
+            return control;
+        }
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// True when an answer is a web page or a playlist text, not a video.
+fn is_page(content_type: &str, first: &[u8]) -> bool {
+    let start = String::from_utf8_lossy(&first[..first.len().min(64)]).trim_start().to_ascii_lowercase();
+    content_type.starts_with("text/html") || start.starts_with("<!doctype") || start.starts_with("<html") || start.starts_with("#extm3u")
+}
+
+/// Loads the file from `bytes_written` on until it is complete or the connection ends.
+async fn download_part(
+    client: &reqwest::Client,
+    url: &str,
+    save_path: &str,
+    bytes_written: &mut u64,
+    total_bytes: &mut Option<u64>,
+    report: &impl Fn(u64, Option<u64>, u64, Option<String>),
+) -> Result<(), PartError> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    // Not compressed: the length and the place to go on from are those of the file.
+    let mut req = client.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if *bytes_written > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={}-", bytes_written));
+    }
+    let res = req.send().await.map_err(|e| PartError::Broken(format!("HTTP request failed: {}", e.without_url())))?;
+    let status = res.status();
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && *bytes_written > 0 {
+        return Ok(()); // nothing after what is there: the file is complete
+    }
+    if !status.is_success() {
+        let message = format!("Server returned HTTP status {}", status);
+        let gone = [401, 404, 410].contains(&status.as_u16());
+        return Err(if gone { PartError::Final(message) } else { PartError::Broken(message) });
+    }
+    if status != reqwest::StatusCode::PARTIAL_CONTENT {
+        *bytes_written = 0; // the server always starts at the beginning
+    }
+    if let Some(length) = res.content_length() {
+        *total_bytes = Some(*bytes_written + length);
+    }
+    let content_type = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut stream = res.bytes_stream();
+    let mut file: Option<tokio::fs::File> = None;
+    let mut last_emit = std::time::Instant::now();
+    let mut last_bytes = *bytes_written;
+    while let Some(item) = stream.next().await {
+        let chunk = item.map_err(|e| PartError::Broken(format!("Network error: {}", e.without_url())))?;
+        if file.is_none() {
+            if is_page(&content_type, &chunk) {
+                return Err(PartError::Final("The server sent a web page instead of the video".to_string()));
+            }
+            let from_start = *bytes_written == 0;
+            let opened = tokio::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(!from_start)
+                .truncate(from_start)
+                .open(save_path)
+                .await
+                .map_err(|e| PartError::Final(format!("Failed to open output file: {}", e)))?;
+            file = Some(opened);
+        }
+        if let Some(file) = file.as_mut() {
+            file.write_all(&chunk).await.map_err(|e| PartError::Final(format!("Write failed: {}", e)))?;
+            // Counted only once it is in the file: this is where the next try goes on.
+            file.flush().await.map_err(|e| PartError::Final(format!("Write failed: {}", e)))?;
+        }
+        *bytes_written += chunk.len() as u64;
+        let elapsed = last_emit.elapsed();
+        if elapsed >= std::time::Duration::from_millis(500) {
+            let speed = ((*bytes_written - last_bytes) as f64 / elapsed.as_secs_f64()) as u64;
+            last_emit = std::time::Instant::now();
+            last_bytes = *bytes_written;
+            report(*bytes_written, *total_bytes, speed, None);
+        }
+    }
+    if *bytes_written == 0 {
+        return Err(PartError::Final(EMPTY_DOWNLOAD.to_string()));
+    }
+    match *total_bytes {
+        Some(total) if *bytes_written < total => Err(PartError::Broken("The connection ended early".to_string())),
+        _ => Ok(()),
     }
 }
 
@@ -5203,6 +5269,7 @@ pub fn run() {
         // Manage platform-specific MPV state
         .manage(MpvState::new())
         .manage(MpvCoreState::new())
+        .manage(title_search::TitleSearchState::default())
         .manage(audio_capture::AudioCaptureState::new())
         .manage(std::sync::Arc::new(cast::CastManager::new()))
         .setup(|app| {
@@ -5545,6 +5612,12 @@ pub fn run() {
             epg_bulk_load_finish,
             epg_timing_run_end,
             cache_entire_epg_db,
+            stream_address::inspect_stream,
+            stream_history::stream_history_read,
+            stream_history::stream_history_write,
+            title_search::title_search_load,
+            title_search::title_search,
+            title_search::title_search_clear,
             // Database readiness
             init_database,
             open_file_location,

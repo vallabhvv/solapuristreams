@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -15,7 +16,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import solapuri.streams.core.designsystem.StreamsSwitch
 import solapuri.streams.core.designsystem.StreamsThemeExtras
 import solapuri.streams.core.model.ContentKind
 import solapuri.streams.feature.catalog.ParentalViewModel
@@ -64,9 +65,9 @@ fun ParentalCategoriesScreen(onBack: () -> Unit) {
                 )
             }
             items(categories, key = { it.kind.name + ":" + it.id }) { c ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().toggleable(c.locked, role = androidx.compose.ui.semantics.Role.Switch) { vm.toggle(c) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${kindLabel(c.kind)} · ${c.name}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = c.locked, onCheckedChange = { vm.toggle(c) })
+                    StreamsSwitch(c.locked)
                 }
             }
         }

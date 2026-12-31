@@ -3,19 +3,27 @@ import {
   ArrowLeft, AudioLines, CalendarDays, Captions, ChevronLeft, ChevronRight, Circle, CircleStop, Download, Gauge, Heart, History, LayoutGrid, List, Lock, LockOpen, Maximize, Moon,
   Pause, PictureInPicture2, Play, Proportions, Radio, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Sparkles, Sun, Volume2, type LucideIcon,
 } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { download, record, recordingOf, stopSaving, useDownloads } from '../downloads';
 import { openOutside } from '../externalPlayer';
-import { EMPTY_TRACKS, LiveVideoPlayer, type PlayerControlHandle, type PlayerTrackItem, type PlayerTrackState } from '../tv/components/LiveVideoPlayer';
+import type { PlayerControlHandle, PlayerTrackItem, PlayerTrackState } from '../tv/components/LiveVideoPlayer';
 import { catchupUrls } from '../tv/services/catchup';
-import { recordAddress } from '../shared';
+import { canRecord, recordAddress } from '../shared';
+import { linkName } from '../streamHistory';
+import { saveable } from '../tv/services/streamAddress';
 import type { Channel, DisplayMode, Episode, Programme, Series, VodPlaybackRequest } from '../tv/types';
 import { Programmes } from './Catchup';
 import { ALL, RECENT, schedule, useLibrary } from './library';
 import { ChannelRow } from './Live';
-import { clock, duration, Empty, IconButton, navigate, RowList, Sheet, useBack, useWide, type SheetItem } from './ui';
+import { CaptionButton, Card, clock, duration, Empty, IconButton, navigate, RowList, Sheet, useBack, useWide, type SheetItem } from './ui';
 
-type Slot = 'live' | 'guide';
+// The players are large: the first screen does not wait for them. They are fetched right after it.
+const loadPlayer = () => import('../tv/components/LiveVideoPlayer');
+const LiveVideoPlayer = lazy(() => loadPlayer().then((m) => ({ default: m.LiveVideoPlayer })));
+const SettingsScreen = lazy(() => import('./Settings').then((m) => ({ default: m.SettingsScreen })));
+const EMPTY_TRACKS: PlayerTrackState = { videoLevels: [], audioTracks: [], subtitleTracks: [] };
+
+type Slot = 'live' | 'guide' | 'multi';
 
 interface PlayerApi {
   channel: Channel | null;
@@ -24,11 +32,19 @@ interface PlayerApi {
   playVod: (request: VodPlaybackRequest) => void;
   playEpisode: (series: Series, episode: Episode, all: Episode[]) => void;
   playCatchup: (channel: Channel, programme: Programme) => void;
+  /** One stream by its address, without a playlist. */
+  playSingle: (url: string) => void;
   step: (delta: number) => void;
   showFull: () => void;
   /** Ends whatever plays and gives the connection back. */
   leave: () => void;
   setSlot: (slot: Slot | null) => void;
+  /** Multi-screen: the first window has no sound now. */
+  muteSlot: (muted: boolean) => void;
+  /** Multi-screen was opened from the full screen player. */
+  fromFull: boolean;
+  /** Where the first window of the multi-screen is. */
+  setPlace: (place: DOMRect | null) => void;
 }
 
 const PlayerContext = createContext<PlayerApi | null>(null);
@@ -43,15 +59,26 @@ export function usePlayer(): PlayerApi {
 export const LayerActive = createContext(true);
 
 /** The place of the small player on a screen; the player itself is drawn over it. */
-export function PlayerSlot({ kind }: { kind: Slot }) {
-  const { setSlot } = usePlayer();
+export function PlayerSlot({ kind, children }: { kind: Slot; children?: ReactNode }) {
+  const { setSlot, setPlace } = usePlayer();
   const active = useContext(LayerActive);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!active || kind !== 'multi' || !el) return;
+    const measure = () => setPlace(el.getBoundingClientRect());
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => (ro.disconnect(), window.removeEventListener('resize', measure), setPlace(null));
+  }, [active, kind, setPlace]);
   useEffect(() => {
     if (!active) return;
     setSlot(kind);
     return () => setSlot(null);
   }, [active, kind, setSlot]);
-  return <div className={`m-slot m-slot--${kind}`} />;
+  return <div ref={box} className={`m-slot m-slot--${kind}`}>{children}</div>;
 }
 
 const SAVE_EVERY_MS = 4000;
@@ -64,9 +91,7 @@ export const PHONE_MENU: Array<{ id: string; label: string }> = [
   { id: 'picture', label: 'Display mode' }, { id: 'speed', label: 'Speed' }, { id: 'sleep', label: 'Sleep timer' }, { id: 'pip', label: 'Picture-in-picture' }, { id: 'reload', label: 'Reload' }, { id: 'lock', label: 'Lock' },
 ];
 
-type OpenSheet = 'video' | 'audio' | 'subtitles' | 'display' | 'speed' | 'sleep' | 'channels' | 'recent' | 'catchup' | 'record' | null;
-
-/** The address a channel can be recorded from: the plain stream, also when it is watched as HLS. */
+type OpenSheet = 'video' | 'audio' | 'subtitles' | 'display' | 'speed' | 'sleep' | 'channels' | 'recent' | 'catchup' | 'record' | 'settings' | null;
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const lib = useLibrary();
@@ -82,6 +107,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [controls, setControls] = useState(true);
   const [locked, setLocked] = useState(false);
   const [sheet, setSheet] = useState<OpenSheet>(null);
+  /** The button that opened it: its menu grows out of there. */
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [quiet, muteSlot] = useState(false);
+  const [place, setPlace] = useState<DOMRect | null>(null);
+  const [fromFull, setFromFull] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => void loadPlayer(), 1500);
+    return () => window.clearTimeout(id);
+  }, []);
   const [tracks, setTracks] = useState<PlayerTrackState>(EMPTY_TRACKS);
   const [position, setPosition] = useState({ at: 0, length: 0 });
   const [dragAt, setDragAt] = useState<number | null>(null);
@@ -107,7 +141,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, []);
 
-  const closeFull = useCallback(() => {
+  /** Where a film was stopped, not told to the screens yet. */
+  const seen = useRef<Parameters<typeof saveProgress>[0] | null>(null);
+  const flushSeen = useRef(() => {});
+  flushSeen.current = () => {
+    if (seen.current) saveProgress(seen.current, true);
+    seen.current = null;
+  };
+  const slotNow = useRef(slot);
+  slotNow.current = slot;
+
+  const closeFull = useCallback((keepsPlaying = false) => {
+    flushSeen.current();
+    // Back to a page without a small player: nothing plays on.
+    if (!keepsPlaying && slotNow.current === null) setChannel(null);
     setFull(false);
     setSheet(null);
     setLocked(false);
@@ -121,10 +168,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Leaving full screen with the phone's own gesture is Back too.
   useEffect(() => {
-    const changed = () => !document.fullscreenElement && setFull((on) => (on ? (setVod(null), setSheet(null), setLocked(false), false) : on));
+    const changed = () => !document.fullscreenElement && fullNow.current && closeFull();
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
-  }, []);
+  }, [closeFull]);
+  const fullNow = useRef(full);
+  fullNow.current = full;
   useBack(full, () => (locked ? notify('Controls are locked') : closeFull()));
 
   // A page in the background gives the provider's connection back (picture-in-picture keeps playing, and so does a recording).
@@ -206,6 +255,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [playVod, playlist],
   );
 
+  const playSingle = useCallback(
+    (url: string) => {
+      const name = linkName(url);
+      // A film has an end and a seek bar; everything else is played like a channel.
+      if (/\.(mp4|m4v|mkv|webm|mov|avi|mp3|aac)$/i.test(url.split(/[?#]/)[0])) return playVod({ kind: 'movie', id: `single:${url}`, playlistId: '', title: name, streamUrl: url, single: true });
+      order.current = [];
+      setVod(null);
+      setPaused(false);
+      setChannel({ id: `single:${url}`, playlistId: '', groupId: '', number: 0, name, streamUrl: url });
+      return showFull();
+    },
+    [playVod, showFull],
+  );
+
   // A seek outside the loaded part of a recording: the archive is asked again from that minute.
   const seekCatchup = (targetMs: number) => {
     const c = vod?.catchup;
@@ -217,10 +280,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   };
 
   const remember = (at: number, length: number, force = false) => {
-    if (!vod || vod.catchup || length <= 0 || (!force && Date.now() - lastSave.current < SAVE_EVERY_MS)) return;
+    if (!vod || vod.catchup || vod.single || length <= 0 || (!force && Date.now() - lastSave.current < SAVE_EVERY_MS)) return;
     lastSave.current = Date.now();
     const { id, kind, playlistId, title, seriesId, season, number } = vod;
-    saveProgress({ id, kind, playlistId, title, seriesId, season, number, positionMs: at, durationMs: length, updatedAt: Date.now() });
+    seen.current = { id, kind, playlistId, title, seriesId, season, number, positionMs: at, durationMs: length, updatedAt: Date.now() };
+    saveProgress(seen.current, force);
+    if (force) seen.current = null;
   };
 
   const nextEpisode = vod?.allEpisodes?.[vod.allEpisodes.findIndex((e) => e.id === vod.id) + 1];
@@ -274,9 +339,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void video?.requestPictureInPicture?.().then(() => document.fullscreenElement && document.exitFullscreen()).catch(() => notify('This browser has no picture-in-picture'));
   };
   const goTo = (screen: string) => {
-    closeFull();
+    setFromFull(screen === 'multi');
+    closeFull(true);
     navigate.to(screen);
   };
+  const single = Boolean(vod?.single || channel?.id.startsWith('single:'));
 
   // ---- Touch: up and down for brightness and volume, two taps at a side to jump in a film ----
 
@@ -338,6 +405,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const trackItems = (list: PlayerTrackItem[], pick: (i: number) => void): SheetItem[] =>
     list.map((t) => ({ label: t.label, detail: t.detail, active: t.active, onClick: () => pick(t.index) }));
+  const canFile = vod ? saveable(vod) : false;
   const recordUntil = (until: number) => () => {
     if (channel) void record(recordAddress(channel), channel.name, onNow?.title, until).then(notify);
   };
@@ -372,24 +440,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     channels: { title: 'Channels', body: <ChannelList list={order.current.length ? order.current : lib.channelsIn(ALL)} playing={channel} onPick={(c) => (watch(c, order.current.length ? order.current : lib.channelsIn(ALL)), settings.listStay || setSheet(null))} /> },
     recent: { title: 'Recently watched', body: <ChannelList list={lib.channelsIn(RECENT)} playing={channel} onPick={(c) => (watch(c, lib.channelsIn(RECENT)), setSheet(null))} /> },
     catchup: { title: 'Catch-up', body: channel && <Programmes channel={channel} onPick={() => setSheet(null)} /> },
+    settings: { title: 'Settings' },
   };
 
   const hidden = new Set(settings.menuHidden);
-  const button = (id: string, icon: LucideIcon, label: string, onClick: () => void, on = true, active = false) => on && !hidden.has(id) && <IconButton key={id} icon={icon} label={label} active={active} onClick={onClick} />;
-  const open = (s: OpenSheet) => () => setSheet(s);
+  const button = (id: string, icon: LucideIcon, label: string, onClick: (at: DOMRect) => void, on = true, active = false, caption?: string) => on && !hidden.has(id) && <CaptionButton key={id} icon={icon} label={label} caption={caption} active={active} onClick={onClick} />;
+  const open = (s: OpenSheet) => (at: DOMRect) => (setAnchor(at), setSheet(s));
   const goLive = vod?.catchup?.channel;
 
+  // The screens around the player are not drawn again because its position or a menu changed.
+  const api = useMemo((): PlayerApi => ({ channel, watch, playVod, playEpisode, playCatchup, playSingle, step, showFull, leave, setSlot, muteSlot, fromFull, setPlace }), [channel, watch, playVod, playEpisode, playCatchup, playSingle, step, showFull, leave, fromFull]);
+  const inWindow = !full && slot === 'multi';
+  if (inWindow && !place) return <PlayerContext.Provider value={api}>{children}</PlayerContext.Provider>;
   return (
-    <PlayerContext.Provider value={{ channel, watch, playVod, playEpisode, playCatchup, step, showFull, leave, setSlot }}>
+    <PlayerContext.Provider value={api}>
       {children}
       {shown && (
-        <div ref={host} className={`m-player ${full ? 'm-player--full' : `m-player--${slot}${wide ? ' m-player--wide' : ''}`}`}>
-          <LiveVideoPlayer
+        <div ref={host} className={`m-player ${full ? 'm-player--full' : `m-player--${slot}${wide ? ' m-player--wide' : ''}`}`} style={inWindow ? { top: place!.top, left: place!.left, width: place!.width, height: place!.height } : undefined}>
+          <Suspense fallback={<div className="m-page m-loading"><div className="spinner" /></div>}><LiveVideoPlayer
             channel={vod || away ? null : channel}
             vod={vod}
             displayMode={mode}
             fullscreen={full}
-            muted={false}
+            muted={inWindow && quiet}
             paused={paused}
             speed={speed}
             bufferSize={settings.bufferSize}
@@ -402,10 +475,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             }}
             onVodEnded={ended}
             onCatchupSeek={seekCatchup}
-          />
+          /></Suspense>
           {full && dim > 0 && <div className="m-dimmer" style={{ opacity: dim }} />}
 
-          {!full && channel && (
+          {!full && channel && !inWindow && (
             <div className="m-mini">
               <button type="button" className="m-mini__open" aria-label="Full screen" onClick={() => (settings.externalPlayer ? watch(channel, order.current, true) : showFull())} />
               <span className="m-live">{recording ? '● REC' : 'Live'}</span>
@@ -433,7 +506,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               ) : (
                 <>
                   <div className="m-controls__top">
-                    <IconButton icon={ArrowLeft} label="Back" onClick={closeFull} />
+                    <IconButton icon={ArrowLeft} label="Back" onClick={() => closeFull()} />
                     <div className="m-controls__title">
                       <b>{vod ? vod.title : channel?.name}</b>
                       <small>
@@ -442,15 +515,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                     </div>
                     {settings.infoShowClock && <span className="m-controls__clock">{clock(lib.now)}</span>}
                     {!vod && <span className="m-live">{recording ? '● REC' : 'Live'}</span>}
-                    <IconButton icon={Heart} label="My list" active={lib.favouriteSet.has(favouriteId)} onClick={() => lib.toggleFavourite(favouriteId)} />
+                    {!single && <IconButton icon={Heart} label="My list" active={lib.favouriteSet.has(favouriteId)} onClick={() => lib.toggleFavourite(favouriteId)} />}
                   </div>
 
                   <div className="m-controls__middle">
-                    {vod ? <IconButton icon={RotateCcw} label={`Back ${skip} seconds`} onClick={() => control.current?.seekBy(-skip * 1000)} /> : <IconButton icon={SkipBack} label="Previous channel" onClick={() => step(-1)} />}
+                    {vod ? <IconButton icon={RotateCcw} label={`Back ${skip} seconds`} onClick={() => control.current?.seekBy(-skip * 1000)} /> : !single && <IconButton icon={SkipBack} label="Previous channel" onClick={() => step(-1)} />}
                     <button type="button" className="m-playpause" aria-label={paused ? 'Play' : 'Pause'} onClick={() => setPaused(!paused)}>
                       {paused ? <Play size={34} fill="currentColor" /> : <Pause size={34} fill="currentColor" />}
                     </button>
-                    {vod ? <IconButton icon={RotateCw} label={`Forward ${skip} seconds`} onClick={() => control.current?.seekBy(skip * 1000)} /> : <IconButton icon={SkipForward} label="Next channel" onClick={() => step(1)} />}
+                    {vod ? <IconButton icon={RotateCw} label={`Forward ${skip} seconds`} onClick={() => control.current?.seekBy(skip * 1000)} /> : !single && <IconButton icon={SkipForward} label="Next channel" onClick={() => step(1)} />}
                   </div>
 
                   <div className="m-controls__bottom">
@@ -485,32 +558,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
                       </div>
                     )}
                     <div className="m-controls__row">
-                      {!vod && (
+                      {!vod && !single && (
                         <>
                           {button('channels', List, 'Channels', open('channels'))}
-                          {button('recent', History, 'Recently watched', open('recent'))}
+                          {button('recent', History, 'Recently watched', open('recent'), true, false, 'Recent')}
                           {button('guide', CalendarDays, 'TV Guide', () => goTo('guide'))}
                           {button('multiview', LayoutGrid, 'Multi-screen', () => goTo('multi'))}
                           {button('catchup', RotateCcw, 'Catch-up', open('catchup'), Boolean(channel?.catchupDays))}
-                          {button('record', recording ? CircleStop : Circle, recording ? 'Recording' : 'Record', open('record'), true, Boolean(recording))}
                         </>
                       )}
-                      {vod && !vod.catchup && !hidden.has('audio') && (
-                        <button type="button" className="m-chip" aria-label="Audio" onClick={open('audio')}>
-                          <AudioLines size={16} /> {tracks.audioTracks.length > 1 ? tracks.audioTracks.find((t) => t.active)?.label : 'Audio'}
-                        </button>
-                      )}
-                      {vod && button('download', Download, 'Download', () => notify(download(vod.streamUrl, vod.kind === 'episode' && vod.subtitle ? `${vod.subtitle} ${vod.title}` : vod.title, vod.catchup ? 'catchup' : vod.kind)))}
+                      {!vod && channel && button('record', recording ? CircleStop : Circle, recording ? 'Recording' : 'Record', open('record'), canRecord(channel), Boolean(recording))}
+                      {vod && !vod.catchup && button('audio', AudioLines, 'Audio', open('audio'), true, false, tracks.audioTracks.length > 1 ? tracks.audioTracks.find((t) => t.active)?.label : undefined)}
+                      {vod && canFile && button('download', Download, 'Download', () => notify(download(vod.streamUrl, vod.kind === 'episode' && vod.subtitle ? `${vod.subtitle} ${vod.title}` : vod.title, vod.catchup ? 'catchup' : vod.kind)))}
                       {button('video', Sparkles, 'Video quality', open('video'), tracks.videoLevels.length > 1)}
                       {button('audio', AudioLines, 'Audio', open('audio'), (!vod || Boolean(vod.catchup)) && tracks.audioTracks.length > 1)}
                       {button('subtitles', Captions, 'Subtitles', open('subtitles'), tracks.subtitleTracks.length > 0)}
                       {button('picture', Proportions, 'Display mode', open('display'))}
                       {button('speed', Gauge, 'Speed', open('speed'), Boolean(vod))}
                       {button('sleep', Moon, 'Sleep timer', open('sleep'), true, sleepAt > 0)}
-                      {button('pip', PictureInPicture2, 'Picture in picture', pip, Boolean(document.pictureInPictureEnabled))}
+                      {button('pip', PictureInPicture2, 'Picture in picture', pip, Boolean(document.pictureInPictureEnabled), false, 'Mini window')}
                       {button('reload', RotateCw, 'Reload', () => setReloadKey((k) => k + 1))}
-                      {button('lock', Lock, 'Lock controls', () => setLocked(true))}
-                      <IconButton icon={Settings} label="Settings" onClick={() => goTo('settings')} />
+                      {button('lock', Lock, 'Lock controls', () => setLocked(true), true, false, 'Lock')}
+                      <CaptionButton icon={Settings} label="Settings" onClick={open('settings')} />
                       {goLive && <button type="button" className="m-chip" onClick={() => watch(goLive, order.current.length ? order.current : [goLive])}><Radio size={15} /> Go live</button>}
                       {nextEpisode && (
                         <button type="button" className="m-chip" onClick={playNext}>
@@ -531,7 +600,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             </div>
           )}
           {full && skipped !== null && <span className={`m-skipped${skipped < 0 ? ' m-skipped--back' : ''}`}>{skipped > 0 ? '+' : '−'}{Math.abs(skipped)} s</span>}
-          {full && sheet && <Sheet title={sheets[sheet].title} items={sheets[sheet].items} tall={Boolean(sheets[sheet].body)} onClose={() => setSheet(null)}>{sheets[sheet].body ?? (sheets[sheet].note && <p className="m-sheet__text">{sheets[sheet].note}</p>)}</Sheet>}
+          {full && sheet === 'settings' && <Suspense fallback={null}><SettingsScreen beside onClose={() => setSheet(null)} onAdd={() => goTo('add')} /></Suspense>}
+          {full && sheet && sheets[sheet].body && <Sheet title={sheets[sheet].title} tall onClose={() => setSheet(null)}>{sheets[sheet].body}</Sheet>}
+          {full && sheet && sheets[sheet].items && <Card key={sheet} title={sheets[sheet].title} note={sheets[sheet].note} items={sheets[sheet].items} anchor={anchor} onClose={() => setSheet(null)} />}
         </div>
       )}
     </PlayerContext.Provider>

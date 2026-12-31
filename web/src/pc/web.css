@@ -26,6 +26,14 @@ body,
 #player-behind video {
   display: block;
 }
+#player-behind canvas {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  margin: auto;
+}
 
 /* The browser has its own window buttons; the rest are parts of the Windows app that a browser cannot do. */
 .window-controls,
@@ -148,3 +156,10 @@ body,
 }
 @keyframes sync-turn { to { transform: rotate(360deg); } }
 @keyframes sync-run { from { left: -35%; } to { left: 100%; } }
+
+/* Room for the words in the search box beside the tabs. */
+@media (min-width: 1200px) {
+  .title-bar .title-bar-search-integrated {
+    min-width: 190px;
+  }
+}

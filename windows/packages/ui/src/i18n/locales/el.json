@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} αποτελέσματα",
     "resultsCount_two": "{{count}} αποτελέσματα",
     "resultsCount_zero": "{{count}} αποτελέσματα",
-    "syncPerformanceNote": "Κατά τη διάρκεια του συγχρονισμού, η απόδοση μπορεί να είναι πιο αργή."
+    "syncPerformanceNote": "Κατά τη διάρκεια του συγχρονισμού, η απόδοση μπορεί να είναι πιο αργή.",
+    "oneStreamNotPlaylist": "Αυτός ο σύνδεσμος είναι μία μόνο ροή, όχι λίστα. Ανοίξτε τον στη Μεμονωμένη ροή.",
+    "noChannelsInAnswer": "Η λίστα ήρθε άδεια. Τα κανάλια σας διατηρήθηκαν.",
+    "downloadEmpty": "Ο διακομιστής δεν έστειλε τίποτα για αποθήκευση.",
+    "downloadIsPage": "Ο διακομιστής έστειλε ιστοσελίδα αντί για το βίντεο.",
+    "downloadContinues": "Η σύνδεση χάθηκε. Συνεχίζει μόνη της…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Ταινίες",
       "series": "Σειρές",
       "liveTv": "Τηλεόραση",
-      "settings": "Ρυθμίσεις"
+      "settings": "Ρυθμίσεις",
+      "stream": "Μεμονωμένη ροή"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Αναζήτηση διακομιστή",
     "stalkerServerSearchLoadAllResults": "Φόρτωση όλων των αποτελεσμάτων",
     "stalkerServerSearchAllSources": "Όλες οι πηγές Stalker",
-    "stalkerServerSearchProgressSources": "Αναζήτηση διακομιστών ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Αναζήτηση διακομιστών ({{current}}/{{total}})...",
+    "continueWatching": "Συνέχεια παρακολούθησης"
   },
   "dvr": {
     "resetTitle": "Επαναφορά",
@@ -3194,7 +3201,30 @@
       "fetching": "Ανάκτηση πληροφοριών παρόχου...",
       "dismissHintEsc": "Αυτόματο κλείσιμο σε {{seconds}}δ · Πατήστε Esc για κλείσιμο",
       "dismissHint": "Αυτόματο κλείσιμο σε {{seconds}}δ · Πατήστε Esc ή {{key}} για κλείσιμο"
-    }
+    },
+    "protectedStream": "Αυτή η ροή είναι προστατευμένη και δεν μπορεί να αναπαραχθεί εδώ.",
+    "smoothStream": "Αυτός ο τύπος ροής (SmoothStreaming) δεν μπορεί να αναπαραχθεί εδώ.",
+    "noInternet": "Δεν υπάρχει σύνδεση στο διαδίκτυο",
+    "noInternetAdvice": "Η αναπαραγωγή ξεκινά ξανά μόνη της όταν επιστρέψει το διαδίκτυο.",
+    "serverBusy": "Ο διακομιστής είναι απασχολημένος",
+    "serverBusyAdvice": "Πάρα πολλοί θεατές ή βλάβη στον πάροχο. Δοκιμάστε ξανά σε λίγο.",
+    "notPlayable": "Αυτή η ροή δεν μπορεί να αναπαραχθεί",
+    "notPlayableAdvice": "Ίσως δεν εκπέμπει τώρα ή έχει μορφή που η εφαρμογή δεν ανοίγει.",
+    "capSound": "Ήχος",
+    "capSubtitles": "Υπότιτλοι",
+    "capFullScreen": "Πλήρης οθόνη",
+    "capGuide": "Οδηγός",
+    "capInfo": "Πληροφορίες",
+    "capConnection": "Σύνδεση",
+    "capPicture": "Εικόνα",
+    "capSmallWindow": "Μικρό παράθυρο",
+    "capSpeed": "Ταχύτητα",
+    "chooseChannel": "Επιλέξτε κανάλι",
+    "layout3x2": "6 παράθυρα",
+    "layout3x2Desc": "3 σε πλάτος, 2 σε ύψος",
+    "layout3x3": "9 παράθυρα",
+    "layout3x3Desc": "3 σε πλάτος, 3 σε ύψος",
+    "connectionLimit": "Επιτρεπόμενες συνδέσεις αυτής της λίστας: {{count}}. Περισσότερα παράθυρα ίσως δεν ανοίξουν."
   },
   "cast": {
     "disabledTitle": "Google Cast (απενεργοποιημένο)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Όλες οι λίστες",
     "pickChannel": "Επιλέξτε κανάλι για να δείτε προηγούμενες εκπομπές",
     "noChannels": "Καμία από τις λίστες σας δεν προσφέρει catch-up"
+  },
+  "singleStream": {
+    "url": "Διεύθυνση ροής",
+    "hint": "Αναπαράγει συνδέσμους HLS, DASH, TS, MP4, RTMP και RTSP. Η ροή δεν αποθηκεύεται ως λίστα.",
+    "keys": "Κλειδιά ClearKey (kid:key)",
+    "ownAgent": "Δικό σας User-Agent",
+    "history": "Ιστορικό",
+    "saveHistory": "Αποθήκευση ιστορικού",
+    "sortNewest": "Πρώτα τα νεότερα",
+    "sortOldest": "Πρώτα τα παλαιότερα",
+    "sortName": "Κατά όνομα",
+    "deleteAll": "Διαγραφή όλων",
+    "deleteAllAsk": "Διαγραφή όλου του ιστορικού;",
+    "noHistory": "Δεν έχει αναπαραχθεί τίποτα ακόμη.",
+    "errEmpty": "Εισαγάγετε μια διεύθυνση.",
+    "errAddress": "Η διεύθυνση πρέπει να αρχίζει με http://, https://, rtmp:// ή rtsp://",
+    "errAgent": "Εισαγάγετε ένα User-Agent.",
+    "errKeys": "Τα κλειδιά μοιάζουν έτσι: kid:key, 32 χαρακτήρες το καθένα."
+  },
+  "playlistCard": {
+    "validUntil": "Ισχύει έως",
+    "never": "Χωρίς ημερομηνία λήξης",
+    "expired": "Έληξε",
+    "daysLeft": "Ημέρες που απομένουν: {{count}}",
+    "connections": "Συνδέσεις",
+    "activeOfMax": "{{active}} από {{max}} σε χρήση",
+    "atMost": "Έως {{max}}",
+    "allInUse": "Όλες σε χρήση",
+    "channels": "Κανάλια",
+    "updated": "Τελευταία ενημέρωση",
+    "choose": "Επιλέξτε ένα κανάλι για να ξεκινήσετε."
   }
 }

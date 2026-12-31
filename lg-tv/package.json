@@ -1,6 +1,6 @@
 {
   "name": "solapuri-streams-tv",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "package:webos": "npm run build && ares-package dist -o build"
   },
   "dependencies": {
+    "dashjs": "4.7.4",
     "hls.js": "^1.5.18",
     "lucide-react": "^0.475.0",
     "mpegts.js": "^1.7.3",

@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} rezultata",
     "resultsCount_two": "{{count}} rezultata",
     "resultsCount_zero": "{{count}} rezultata",
-    "syncPerformanceNote": "Tijekom sinkronizacije, performanse mogu biti sporije."
+    "syncPerformanceNote": "Tijekom sinkronizacije, performanse mogu biti sporije.",
+    "oneStreamNotPlaylist": "Ova poveznica je jedan prijenos, a ne popis. Otvorite je pod Jedan prijenos.",
+    "noChannelsInAnswer": "Popis je stigao prazan. Vaši kanali su zadržani.",
+    "downloadEmpty": "Poslužitelj nije poslao ništa za spremanje.",
+    "downloadIsPage": "Poslužitelj je poslao web-stranicu umjesto videa.",
+    "downloadContinues": "Veza je prekinuta. Nastavlja se samo…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Filmovi",
       "series": "Serije",
       "liveTv": "TV uživo",
-      "settings": "Postavke"
+      "settings": "Postavke",
+      "stream": "Jedan prijenos"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Pretraga na poslužitelju",
     "stalkerServerSearchLoadAllResults": "Učitaj sve rezultate",
     "stalkerServerSearchAllSources": "Svi Stalker izvori",
-    "stalkerServerSearchProgressSources": "Pretraživanje poslužitelja ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Pretraživanje poslužitelja ({{current}}/{{total}})...",
+    "continueWatching": "Nastavi gledati"
   },
   "dvr": {
     "resetTitle": "Resetiraj",
@@ -3194,7 +3201,30 @@
       "fetching": "Dohvaćanje informacija pružatelja...",
       "dismissHintEsc": "Automatski se zatvara za {{seconds}}s · Pritisnite Esc za zatvaranje",
       "dismissHint": "Automatski se zatvara za {{seconds}}s · Pritisnite Esc ili {{key}} za zatvaranje"
-    }
+    },
+    "protectedStream": "Ovaj prijenos je zaštićen i ne može se ovdje reproducirati.",
+    "smoothStream": "Ova vrsta prijenosa (SmoothStreaming) ne može se ovdje reproducirati.",
+    "noInternet": "Nema internetske veze",
+    "noInternetAdvice": "Reprodukcija se sama nastavlja kad se internet vrati.",
+    "serverBusy": "Poslužitelj je zauzet",
+    "serverBusyAdvice": "Previše gledatelja ili kvar kod davatelja usluge. Pokušajte ponovno za trenutak.",
+    "notPlayable": "Ovaj prijenos se ne može reproducirati",
+    "notPlayableAdvice": "Možda se trenutačno ne emitira ili je u formatu koji aplikacija ne može otvoriti.",
+    "capSound": "Zvuk",
+    "capSubtitles": "Titlovi",
+    "capFullScreen": "Cijeli zaslon",
+    "capGuide": "Vodič",
+    "capInfo": "Info",
+    "capConnection": "Veza",
+    "capPicture": "Slika",
+    "capSmallWindow": "Mali prozor",
+    "capSpeed": "Brzina",
+    "chooseChannel": "Odaberite kanal",
+    "layout3x2": "6 prozora",
+    "layout3x2Desc": "3 u širinu, 2 u visinu",
+    "layout3x3": "9 prozora",
+    "layout3x3Desc": "3 u širinu, 3 u visinu",
+    "connectionLimit": "Dopuštene veze ovog popisa: {{count}}. Dodatni prozori se možda neće otvoriti."
   },
   "cast": {
     "disabledTitle": "Google Cast (onemogućeno)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Sve playliste",
     "pickChannel": "Odaberite kanal za prikaz prošlih emisija",
     "noChannels": "Nijedna od vaših playlisti ne nudi nadoknadu"
+  },
+  "singleStream": {
+    "url": "Adresa prijenosa",
+    "hint": "Reproducira HLS, DASH, TS, MP4 poveznice. Prijenos se ne sprema kao popis.",
+    "keys": "ClearKey ključevi (kid:key)",
+    "ownAgent": "Vlastiti User-Agent",
+    "history": "Povijest",
+    "saveHistory": "Spremaj povijest",
+    "sortNewest": "Prvo najnovije",
+    "sortOldest": "Prvo najstarije",
+    "sortName": "Po nazivu",
+    "deleteAll": "Izbriši sve",
+    "deleteAllAsk": "Izbrisati cijelu povijest?",
+    "noHistory": "Još ništa nije reproducirano.",
+    "errEmpty": "Unesite adresu.",
+    "errAddress": "Adresa mora početi s http://, https://, rtmp:// ili rtsp://",
+    "errAgent": "Unesite User-Agent.",
+    "errKeys": "Ključevi izgledaju ovako: kid:key, svaki po 32 znaka."
+  },
+  "playlistCard": {
+    "validUntil": "Vrijedi do",
+    "never": "Bez datuma isteka",
+    "expired": "Isteklo",
+    "daysLeft": "Preostalo dana: {{count}}",
+    "connections": "Veze",
+    "activeOfMax": "{{active}} od {{max}} u upotrebi",
+    "atMost": "Najviše {{max}}",
+    "allInUse": "Sve u upotrebi",
+    "channels": "Kanali",
+    "updated": "Zadnje ažuriranje",
+    "choose": "Odaberite kanal za početak gledanja."
   }
 }

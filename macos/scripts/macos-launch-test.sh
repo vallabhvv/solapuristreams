@@ -147,6 +147,7 @@ cat > "$DATA/.settings.dat" <<JSON
   "sources": [{"id": "ci", "name": "CI playlist", "type": "m3u", "url": "http://127.0.0.1:$PORT/list.m3u", "enabled": true}],
   "settings": {
     "rememberLastChannels": true,
+    "savedVolume": 63,
     "reopenLastOnStartup": true,
     "minimizeToTray": true,
     "launchOnStartup": true,
@@ -168,6 +169,17 @@ if [ -n "$OLD_DMG" ]; then
     if [ -n "$(app_pid)" ]; then note "previous release starts here"; else note "previous release does NOT start here"; fi
     shot "0-previous-release"
     quit_app || true
+    # The page keeps the volume itself, the file has a copy: what the previous version made of it must stay.
+    volume() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["settings"].get("savedVolume"))' "$DATA/.settings.dat"; }
+    OLD_VOLUME="$(volume)"
+    # A favourite and a changed setting, as a user of the previous version has them.
+    sqlite3 "$DATA/solapuristreams.db" 'update channels set is_favorite = 1'
+    python3 - "$DATA/.settings.dat" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+data["settings"]["showVolumePercent"] = False
+json.dump(data, open(sys.argv[1], "w"))
+PY
     cp -R "$LOGS" "$OUT/logs-previous" 2>/dev/null || true
     rm -rf "$LOGS"
     # Close the "cannot be opened" alert, it would cover the next screenshots.
@@ -181,7 +193,7 @@ find "$CRASHES" -type f -delete
 # --- the new version --------------------------------------------------------------
 open "$APP" || fail "open the app"
 sleep 30
-top -l 2 -n 6 -stats pid,command,cpu | tail -7 > "$OUT/cpu.txt"
+top -l 2 -pid "$(app_pid)" -stats pid,command,cpu | tail -2 > "$OUT/cpu.txt"
 CPU=$(awk '/solapuri/{print int($3)}' "$OUT/cpu.txt")
 if [ "${CPU:-100}" -lt 60 ]; then pass "processor use while playing: $CPU%"; else fail "processor use while playing: ${CPU:-unknown}%"; fi
 shot "1-started"
@@ -206,6 +218,11 @@ check "the player says it is Mac | CI playlist | SolapuriStreams v$VERSION" grep
 DB="$(find "$DATA" -name '*.db' | head -1)"
 # Loaded by this version, or by the previous one and kept through the update.
 check "playlist channel is there" test "$(sqlite3 -readonly "$DB" 'select count(*) from channels')" = "1"
+if [ -n "$OLD_DMG" ]; then
+  check "the favourite is still there after the update" test "$(sqlite3 -readonly "$DB" 'select count(*) from channels where is_favorite = 1')" = "1"
+  check "a changed setting is still there after the update" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["settings"]["showVolumePercent"] is not False)' "$DATA/.settings.dat"
+  if [ "$OLD_VOLUME" = 63 ] && [ "$(volume)" = 63 ]; then pass "the volume is still there after the update"; else fail "the volume is still there after the update (63 set, $OLD_VOLUME in the previous version, $(volume) now)"; fi
+fi
 {
   echo "database: $DB"
   sqlite3 -readonly "$DB" "pragma user_version"
@@ -218,6 +235,12 @@ check "playlist channel is there" test "$(sqlite3 -readonly "$DB" 'select count(
 note "close What's New: $(ui 'key code 53')"
 sleep 2
 shot "1-whats-new-closed"
+note "open Live TV: $(ui 'keystroke "l"')"
+sleep 4
+shot "1-live-tv-preview"
+# The video must fill its box, which is 436 points wide on this 1024-point screen.
+BOX=$(grep -o 'bounds [0-9]*x' "$LOG" | tail -1 | tr -dc '0-9')
+if [ "${BOX:-0}" -gt 420 ] && [ "$BOX" -lt 450 ]; then pass "the preview video fits its box ($BOX wide)"; else fail "the preview video fits its box (${BOX:-unknown} wide, 436 expected)"; fi
 check_clock "playback position only moves forward"
 
 # Window behaviour (needs Accessibility, which CI images grant; otherwise just noted).

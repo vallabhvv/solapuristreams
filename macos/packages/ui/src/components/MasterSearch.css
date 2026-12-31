@@ -1,0 +1,133 @@
+/* Results drop-down of the top bar search */
+.ms-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: min(440px, 92vw);
+  max-height: min(620px, calc(100vh - 60px));
+  overflow-y: auto;
+  margin-top: 6px;
+  padding: 6px 0;
+  background: var(--bg-secondary, #1A191E);
+  border: 1px solid var(--surface-border, #2B2A31);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  z-index: 1000;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-active, #2D2C33) transparent;
+}
+
+.ms-section + .ms-section {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--surface-border, #2B2A31);
+}
+
+.ms-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #ABA7B4);
+}
+
+.ms-see-all {
+  padding: 2px 6px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-accent, #C3B4EA);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ms-see-all:hover {
+  background: var(--surface-hover, #232228);
+}
+
+.ms-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 12px;
+  background: none;
+  border: none;
+  color: var(--text-primary, #F1EFF4);
+  text-align: start;
+  cursor: pointer;
+}
+
+.ms-row:hover,
+.ms-row:focus-visible {
+  background: var(--surface-hover, #232228);
+}
+
+.ms-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--bg-tertiary, #232228);
+  border-radius: 5px;
+}
+
+.ms-thumb.poster {
+  height: 48px;
+}
+
+.ms-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.ms-thumb.poster img {
+  object-fit: cover;
+}
+
+.ms-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ms-row-title,
+.ms-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-row-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ms-row-sub {
+  font-size: 11px;
+  color: var(--text-secondary, #ABA7B4);
+}
+
+.ms-live {
+  margin-inline-start: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--status-live, #E5484D);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.ms-note {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-secondary, #ABA7B4);
+}

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 /** The whole animation, appearance to exit (Android TV BrandIntro). */
-export const INTRO_DURATION_MS = 5_000;
-const EXIT_MS = 700;
+export const INTRO_DURATION_MS = 3_000;
+const EXIT_MS = 500;
 const BACKDROP_OUT_MS = 380;
 
 export const BRAND_NAME = 'Solapuri Streams';
@@ -69,7 +69,7 @@ export function BrandIntro({ onContentGone, onFinished }: Props) {
     <div
       className={`brand-intro brand-intro--${phase}`}
       onClick={(e) => e.stopPropagation()}
-      style={{ ['--intro-fill-ms' as string]: `${INTRO_DURATION_MS - EXIT_MS - 900}ms` }}
+      style={{ ['--intro-fill-ms' as string]: `${INTRO_DURATION_MS - EXIT_MS - 500}ms` }}
     >
       <div className="brand-intro__content">
         <img className="brand-intro__logo" src="./brand_logo.png" alt="" />

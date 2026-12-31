@@ -1,6 +1,6 @@
 import { db, clearSourceData, clearVodData, restoreUserCustomizations, type SourceMeta, type StoredProgram, type StoredMovie, type StoredSeries, type StoredEpisode, type VodCategory } from './index';
 import i18n, { translateNativeError } from '../i18n';
-import { fetchAndParseM3U, parseM3U, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
+import { fetchAndParseM3U, parseM3U, splitEpgUrls, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
 import {
   isLocalPlaylistSource,
   isLegacyLocalImport,
@@ -1370,7 +1370,9 @@ async function getStreamIdsWithUpcomingPrograms(sourceId: string): Promise<Set<s
 async function syncAdditionalEpgUrls(
   source: Source,
   channels: Channel[],
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  /** False for guides named by the playlist file: they are not settings of the source. */
+  persistWorkingUrls = true
 ): Promise<number> {
   if (!source.additional_epg_urls || source.additional_epg_urls.length === 0) {
     return 0;
@@ -1479,7 +1481,7 @@ async function syncAdditionalEpgUrls(
       );
 
       // If a fallback URL was used and differs from the configured URL, persist it
-      if (result.working_url && result.working_url !== epgUrl) {
+      if (persistWorkingUrls && result.working_url && result.working_url !== epgUrl) {
         const updatedAdditional: string[] = [...additionalUrls];
         updatedAdditional[i] = result.working_url;
         source.additional_epg_urls = updatedAdditional;
@@ -2614,6 +2616,8 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
             userAgent: userAgentFor(source)
           });
 
+          if (!result.parsed_channel_ids?.length && existingChannelMap.size > 0) throw new Error(i18n.t('common:noChannelsInAnswer'));
+
           // Process fast deletions
           onProgress?.(i18n.t('common:cleaningStaleChannels'));
           const existingChannels = await db.channels.where('source_id').equals(source.id).toArray();
@@ -2641,6 +2645,7 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
          // Tauri v2 rejects with a string, not always an Error — extract the
          // real reason so lock failures aren't logged as "undefined".
          const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err ?? 'unknown error');
+         if (msg === 'ONE_STREAM') throw new Error(i18n.t('common:oneStreamNotPlaylist'));
          debugLog(`Native sync failed: ${msg}, falling back to legacy JS parser...`, 'sync');
       }
     }
@@ -2856,6 +2861,11 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
       throw new Error(i18n.t('common:unsupportedSourceType', { type: source.type }));
     }
 
+    // An empty answer (a busy portal, a web page) must not empty the playlist the user has.
+    if (channels.length === 0 && existingChannelMap.size > 0 && !source.vod_only) {
+      throw new Error(i18n.t('common:noChannelsInAnswer'));
+    }
+
     // Check if source was deleted during sync
     if (isSourceDeleted(source.id)) {
       debugLog(`Source ${source.id} was deleted during sync, skipping write`, 'sync');
@@ -2930,6 +2940,9 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
           existing.epg_channel_id !== channel.epg_channel_id ||
           existing.tv_archive !== channel.tv_archive ||
           existing.tv_archive_duration !== channel.tv_archive_duration ||
+          (existing.catchup_type ?? '') !== (channel.catchup_type ?? '') ||
+          (existing.catchup_source ?? '') !== (channel.catchup_source ?? '') ||
+          (existing.catchup_days ?? 0) !== (channel.catchup_days ?? 0) ||
           categoriesChanged;
 
         if (hasChanged) {
@@ -3171,7 +3184,12 @@ async function _doSyncSourceImpl(source: Source, onProgress?: (msg: string) => v
       debugLog('Syncing EPG for M3U source...', 'epg');
       onProgress?.(i18n.t('common:updatingEpgShort'));
       console.time(timerLabel('sync-epg-insert'));
-      programCount = await syncEpgFromUrl(source, epgUrl, channels);
+      // A joined playlist names several guides: the first is read in full, the others fill what is still empty.
+      const [firstGuide, ...moreGuides] = splitEpgUrls(epgUrl);
+      programCount = await syncEpgFromUrl(source, firstGuide ?? epgUrl, channels);
+      if (moreGuides.length > 0) {
+        programCount += await syncAdditionalEpgUrls({ ...source, additional_epg_urls: moreGuides }, channels, onProgress, false);
+      }
       console.timeEnd(timerLabel('sync-epg-insert'));
       debugLog(`M3U EPG sync complete: ${programCount} programs`, 'epg');
     }

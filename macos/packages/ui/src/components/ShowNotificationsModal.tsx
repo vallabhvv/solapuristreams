@@ -164,6 +164,7 @@ export function ShowNotificationsModal({
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isAdding) {
+        e.preventDefault();
         onCancel();
       }
     };

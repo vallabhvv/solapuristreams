@@ -80,6 +80,7 @@ pub fn create_canvas_mpv_instance(slot_id: u8) -> Result<(Mpv, *mut mpv_render_c
         let _ = init.set_property("interpolation", "no");
         let _ = init.set_property("hdr-compute-peak", "no");
         let _ = init.set_property("mute", "yes");
+        let _ = init.set_property("deinterlace", "auto");
         Ok(())
     }).map_err(|e| format!("Failed to create mpv instance: {}", e))?;
 
@@ -115,7 +116,7 @@ pub async fn multiview_canvas_start(
     channel: Channel<InvokeResponseBody>,
     state: State<'_, CanvasMultiviewState>,
 ) -> Result<(), String> {
-    log::info!("[CanvasMultiview] Starting slot {} with resolution {}x{} for {}", slot_id, width, height, url);
+    log::info!("[CanvasMultiview] Starting slot {} with resolution {}x{}", slot_id, width, height);
 
     // Stop and clean up any existing slot under lock
     {
@@ -145,7 +146,7 @@ pub async fn multiview_canvas_start(
     let mpv = Arc::new(mpv_instance);
 
     // Load URL
-    mpv.command("loadfile", &[&url, "replace"])
+    crate::mpv_core::load_stream(&mpv, &url)
         .map_err(|e| format!("Failed to loadfile on canvas slot {}: {}", slot_id, e))?;
 
     let running = Arc::new(AtomicBool::new(true));

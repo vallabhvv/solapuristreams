@@ -608,6 +608,42 @@ fn normalize_channel_name(name: &str) -> String {
     result
 }
 
+/// A channel's name for matching it to the guide: without quality tags, spaces and punctuation, like the Android app.
+fn guide_name(name: &str) -> String {
+    let words = name.to_lowercase().replace('+', "plus").replace('&', "and");
+    words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !["hd", "fhd", "uhd", "sd", "4k", "hevc", "h265", "1080p", "720p"].contains(w))
+        .collect()
+}
+
+/// The playlist's channels by name: `(guide id in small letters, name for matching, stream_id)`.
+type ChannelNames = Vec<(String, String, String)>;
+
+fn channel_names(mappings: &[ChannelMapping]) -> ChannelNames {
+    mappings
+        .iter()
+        .map(|m| (m.epg_channel_id.trim().to_lowercase(), guide_name(&m.channel_name), m.stream_id.clone()))
+        .filter(|(_, name, _)| !name.is_empty())
+        .collect()
+}
+
+/// Channels whose id the guide does not know get the guide of their name. Many playlists number their channels their
+/// own way ("173" where the guide says "jtv173").
+fn link_by_name(lookup: &mut HashMap<String, Vec<String>>, channels: &ChannelNames, guide: &HashMap<String, String>, guide_ids: &std::collections::HashSet<String>) {
+    for (id, name, stream_id) in channels {
+        if guide_ids.contains(id) {
+            continue;
+        }
+        if let Some(guide_id) = guide.get(name) {
+            let streams = lookup.entry(guide_id.clone()).or_default();
+            if !streams.contains(stream_id) {
+                streams.push(stream_id.clone());
+            }
+        }
+    }
+}
+
 /// Insert a `name -> id` entry plus its normalized form.
 ///
 /// The normalized key is skipped only when it is byte-identical to the key that
@@ -761,6 +797,7 @@ pub async fn stream_parse_epg<R: tauri::Runtime>(
     info!("Starting TRUE streaming EPG parse for source {} from {} (advanced matching: {}, clear_existing: {})", src_ctx, epg_url, advanced_epg_matching, clear_existing);
 
     // Build channel lookup map (supports multiple stream_ids per epg_channel_id)
+    let names = channel_names(&channel_mappings);
     let channel_lookup = build_channel_lookup(channel_mappings);
 
     info!("Channel lookup has {} entries", channel_lookup.len());
@@ -865,6 +902,7 @@ pub async fn stream_parse_epg<R: tauri::Runtime>(
         parse_download_stream(
             response,
             channel_lookup_clone,
+            names,
             batch_tx,
             app_handle_clone,
             source_id_clone,
@@ -1572,6 +1610,7 @@ fn spawn_streaming_download(
 async fn parse_download_stream<R: tauri::Runtime>(
     response: reqwest::Response,
     channel_lookup: HashMap<String, Vec<String>>,
+    names: ChannelNames,
     batch_tx: mpsc::Sender<Vec<EpgProgram>>,
     app_handle: tauri::AppHandle<R>,
     source_id: String,
@@ -1734,6 +1773,7 @@ async fn parse_download_stream<R: tauri::Runtime>(
         let (channels, result) = parse_and_stream_epg_once(
             reader,
             channel_lookup,
+            &names,
             advanced_epg_matching,
             timeshift_hours,
             &mut sink,
@@ -2023,6 +2063,7 @@ fn normalize_to_utc(date_str: &str) -> String {
 fn parse_and_stream_epg_once<R: std::io::BufRead>(
     reader: R,
     mut resolved_lookup: HashMap<String, Vec<String>>,
+    names: &ChannelNames,
     advanced_epg_matching: bool,
     timeshift_hours: f64,
     // Batch sink: receives each 25k-program batch as it fills. Return false to
@@ -2064,6 +2105,9 @@ fn parse_and_stream_epg_once<R: std::io::BufRead>(
     // in the single pass.
     let mut display_map: HashMap<String, String> = HashMap::new();
     let mut lookup_merged = false;
+    // For channels whose id the guide does not know (see `link_by_name`).
+    let mut guide_names: HashMap<String, String> = HashMap::new();
+    let mut guide_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     let mut channels: Vec<EpgChannelInfo> = Vec::new();
     let mut total_programs = 0usize;
@@ -2233,6 +2277,12 @@ fn parse_and_stream_epg_once<R: std::io::BufRead>(
                                         insert_name_key(&mut display_map, display_name, &id);
                                     }
                                 }
+                                if !names.is_empty() {
+                                    guide_ids.insert(id.trim().to_lowercase());
+                                    for display_name in &channel_display_names {
+                                        guide_names.entry(guide_name(display_name)).or_insert_with(|| id.clone());
+                                    }
+                                }
                             } else {
                                 channel_icon.take();
                             }
@@ -2249,9 +2299,12 @@ fn parse_and_stream_epg_once<R: std::io::BufRead>(
                                 // programmes in XMLTV, so by the first
                                 // programme the display map is complete. Run
                                 // the original merge exactly once.
-                                if advanced_epg_matching && !lookup_merged {
-                                    resolved_lookup =
-                                        merge_with_display_names(resolved_lookup, &display_map);
+                                if !lookup_merged {
+                                    if advanced_epg_matching {
+                                        resolved_lookup =
+                                            merge_with_display_names(resolved_lookup, &display_map);
+                                    }
+                                    link_by_name(&mut resolved_lookup, names, &guide_names, &guide_ids);
                                     lookup_merged = true;
                                 }
 
@@ -3626,6 +3679,7 @@ pub async fn parse_epg_file<R: tauri::Runtime>(
     let start_time = std::time::Instant::now();
 
     // Build channel lookup map (supports multiple stream_ids per epg_channel_id)
+    let names = channel_names(&channel_mappings);
     let channel_lookup = build_channel_lookup(channel_mappings);
 
     // Probe the file with a separate handle (so the main reader isn't
@@ -3731,6 +3785,7 @@ pub async fn parse_epg_file<R: tauri::Runtime>(
         let (channels, result) = parse_and_stream_epg_once(
             reader,
             channel_lookup,
+            &names,
             advanced_epg_matching,
             timeshift_hours,
             &mut sink,
@@ -4465,6 +4520,7 @@ mod tests {
         let (channels, result) = parse_and_stream_epg_once(
             xml.as_bytes(),
             lookup,
+            &Vec::new(),
             true, // advanced matching
             0.0,
             &mut sink,
@@ -4610,6 +4666,7 @@ mod tests {
         let (_channels, _result) = parse_and_stream_epg_once(
             xml.as_bytes(),
             lookup,
+            &Vec::new(),
             false, // advanced matching off
             0.0,
             &mut sink,
@@ -4766,6 +4823,7 @@ mod tests {
         let (_channels, _result) = parse_and_stream_epg_once(
             xml.as_bytes(),
             lookup,
+            &Vec::new(),
             false,
             0.0,
             &mut sink,
@@ -5506,6 +5564,7 @@ mod tests {
         let (_channels, result) = parse_and_stream_epg_once(
             std::io::Cursor::new(xml.as_bytes().to_vec()),
             lookup,
+            &Vec::new(),
             advanced,
             0.0,
             &mut sink,
@@ -5591,5 +5650,33 @@ mod tests {
             0,
             "advanced matching off: no display-name merge, so no alias match"
         );
+    }
+}
+
+#[cfg(test)]
+mod name_link_tests {
+    use super::*;
+
+    #[test]
+    fn only_channels_the_guide_does_not_know_are_matched_by_name() {
+        let map = |id: &str, name: &str| ChannelMapping { epg_channel_id: id.into(), stream_id: format!("s-{name}"), channel_name: name.into() };
+        // The first is unknown by its id, the second is known and must keep its own guide although another has its name.
+        let mappings = vec![map("173", "Star Maa HD"), map("known.in", "News"), map("", "Canal+")];
+        let xml = r#"<tv><channel id="jtv173"><display-name>STAR MAA</display-name></channel>
+            <channel id="known.in"><display-name>Known</display-name></channel>
+            <channel id="other"><display-name>News</display-name></channel>
+            <channel id="canal"><display-name>Canal</display-name></channel>
+            <programme start="20260101000000 +0000" stop="20260101010000 +0000" channel="jtv173"><title>A</title></programme>
+            <programme start="20260101000000 +0000" stop="20260101010000 +0000" channel="known.in"><title>B</title></programme>
+            <programme start="20260101000000 +0000" stop="20260101010000 +0000" channel="other"><title>C</title></programme>
+            <programme start="20260101000000 +0000" stop="20260101010000 +0000" channel="canal"><title>D</title></programme></tv>"#;
+        let names = channel_names(&mappings);
+        let mut found = Vec::new();
+        let mut sink = |batch: Vec<EpgProgram>| {
+            found.extend(batch.into_iter().map(|p| (p.channel_id, p.title)));
+            true
+        };
+        parse_and_stream_epg_once(xml.as_bytes(), build_channel_lookup(mappings), &names, false, 0.0, &mut sink, &mut |_, _| {}).unwrap();
+        assert_eq!(found, vec![("s-Star Maa HD".into(), "A".into()), ("s-News".into(), "B".into())] as Vec<(String, String)>);
     }
 }

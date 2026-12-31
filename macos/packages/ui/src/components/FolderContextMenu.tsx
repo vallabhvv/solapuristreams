@@ -72,7 +72,7 @@ export function FolderContextMenu({
 
     useEffect(() => {
         function handleEscape(e: KeyboardEvent) {
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
         }
         document.addEventListener('keydown', handleEscape);
         return () => document.removeEventListener('keydown', handleEscape);

@@ -1,5 +1,7 @@
-// Catch-up of Xtream playlists (Android CatchUpRepository / XtreamUrls parity): which past programmes a channel's
-// archive holds and the addresses that play them.
+// Catch-up (Android CatchUpRepository / XtreamUrls parity): which past programmes a channel's archive holds and the
+// addresses that play them.
+import { archiveAddress } from '../../catchupAddress';
+import { parseStreamAddress } from './streamAddress';
 import type { Channel, Playlist, Programme } from '../types';
 
 const DAY = 86_400_000;
@@ -60,8 +62,15 @@ export function catchupZone(reported: string | undefined, timeNow: string | unde
   return `GMT${offset < 0 ? '-' : '+'}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
 }
 
-/** The two addresses panels use for the same recording: /timeshift/… first, timeshift.php as the fallback. */
+/**
+ * The two addresses panels use for the same recording: /timeshift/… first, timeshift.php as the fallback. An M3U playlist says
+ * itself how its archive is played (no second address).
+ */
 export function catchupUrls(playlist: Playlist, channel: Channel, startMs: number, endMs: number): { url: string; altUrl: string } {
+  if (playlist.kind === 'm3u') {
+    const shift = (playlist.catchupOffsetSec ?? 0) * 1000;
+    return { url: parseStreamAddress(archiveAddress(channel.streamUrl, channel.catchup ?? {}, startMs + shift, endMs + shift) ?? channel.streamUrl).url, altUrl: '' };
+  }
   const user = encodeURIComponent((playlist.username ?? '').trim());
   const pass = encodeURIComponent((playlist.password ?? '').trim());
   const sid = channel.id.slice(channel.id.lastIndexOf(':') + 1);
@@ -86,7 +95,7 @@ function decodeText(raw: string | undefined): string {
 
 /**
  * Past programmes that can be played, oldest first, one per start time: when one is listed twice, the copy marked as
- * recorded wins, then the one with a description. Hours without a programme become slots that play by time.
+ * recorded wins, then the one with a description.
  */
 export function archiveProgrammes(entries: ArchiveEntry[], channel: Channel, nowMs: number): Programme[] {
   const from = nowMs - (channel.catchupDays ?? 0) * DAY;
@@ -102,8 +111,19 @@ export function archiveProgrammes(entries: ArchiveEntry[], channel: Channel, now
     if (seen && seen.rank >= rank) continue;
     best.set(startMs, { rank, p: slot(channel, startMs, stopMs, decodeText(e.title) || channel.name, description) });
   }
-  const known = [...best.values()].map((b) => b.p).sort((a, b) => a.startMs - b.startMs);
+  return withSlots([...best.values()].map((b) => b.p).sort((a, b) => a.startMs - b.startMs), channel, from, nowMs);
+}
 
+/** The same for M3U playlists: the past comes from the TV guide. */
+export function guideArchive(guide: Programme[], channel: Channel, nowMs: number): Programme[] {
+  const from = nowMs - (channel.catchupDays ?? 0) * DAY;
+  const known = new Map<number, Programme>();
+  for (const p of guide) if (p.channelEpgId === channel.epgId && p.stopMs <= nowMs && p.startMs >= from) known.set(p.startMs, slot(channel, p.startMs, p.stopMs, p.title, p.description));
+  return withSlots([...known.values()].sort((a, b) => a.startMs - b.startMs), channel, from, nowMs);
+}
+
+/** Hours without a programme become slots that play by time. */
+function withSlots(known: Programme[], channel: Channel, from: number, nowMs: number): Programme[] {
   const out: Programme[] = [];
   const fill = (a: number, b: number) => {
     for (let s = a; s < b; ) {

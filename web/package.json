@@ -1,6 +1,6 @@
 {
   "name": "solapuri-streams-web",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "pack": "npm run build && node server/pack.mjs",
     "start": "node server/server.mjs",
-    "test": "node --test server/server.test.mjs test/unit.test.mjs"
+    "test": "node --test server/server.test.mjs test/unit.test.mjs test/rules.test.mjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
@@ -30,6 +30,7 @@
     "react-dom": "^19.2.3",
     "react-i18next": "^17.0.11",
     "react-markdown": "^10.1.0",
+    "shaka-player": "^4.16.61",
     "tmdb-ts": "^2.1.0",
     "zustand": "^5.0.10"
   },

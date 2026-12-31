@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} Ergebnisse",
     "resultsCount_two": "{{count}} Ergebnisse",
     "resultsCount_zero": "{{count}} Ergebnisse",
-    "syncPerformanceNote": "Während der Synchronisierung kann die Leistung langsamer sein."
+    "syncPerformanceNote": "Während der Synchronisierung kann die Leistung langsamer sein.",
+    "oneStreamNotPlaylist": "Dieser Link ist ein einzelner Stream, keine Playlist. Öffnen Sie ihn unter Einzelner Stream.",
+    "noChannelsInAnswer": "Die Playlist kam leer zurück. Ihre Sender wurden behalten.",
+    "downloadEmpty": "Der Server hat nichts zum Speichern gesendet.",
+    "downloadIsPage": "Der Server hat eine Webseite statt des Videos gesendet.",
+    "downloadContinues": "Verbindung verloren. Es geht von selbst weiter…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Filme",
       "series": "Serien",
       "liveTv": "Live-TV",
-      "settings": "Einstellungen"
+      "settings": "Einstellungen",
+      "stream": "Einzelner Stream"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Server-Suche",
     "stalkerServerSearchLoadAllResults": "Alle Ergebnisse laden",
     "stalkerServerSearchAllSources": "Alle Stalker-Quellen",
-    "stalkerServerSearchProgressSources": "Server durchsuchen ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Server durchsuchen ({{current}}/{{total}})...",
+    "continueWatching": "Weiterschauen"
   },
   "dvr": {
     "resetTitle": "Zurücksetzen",
@@ -3194,7 +3201,30 @@
       "fetching": "Anbieterinformationen werden geladen...",
       "dismissHintEsc": "Wird in {{seconds}}s automatisch ausgeblendet · Esc zum Schließen",
       "dismissHint": "Wird in {{seconds}}s automatisch ausgeblendet · Esc oder {{key}} zum Schließen"
-    }
+    },
+    "protectedStream": "Dieser Stream ist geschützt und kann hier nicht abgespielt werden.",
+    "smoothStream": "Diese Stream-Art (SmoothStreaming) kann hier nicht abgespielt werden.",
+    "noInternet": "Keine Internetverbindung",
+    "noInternetAdvice": "Die Wiedergabe startet von selbst wieder, sobald das Internet zurück ist.",
+    "serverBusy": "Der Server ist überlastet",
+    "serverBusyAdvice": "Zu viele Zuschauer oder ein Fehler beim Anbieter. Versuchen Sie es gleich noch einmal.",
+    "notPlayable": "Dieser Stream kann nicht abgespielt werden",
+    "notPlayableAdvice": "Er sendet vielleicht gerade nicht oder hat ein Format, das die App nicht öffnen kann.",
+    "capSound": "Ton",
+    "capSubtitles": "Untertitel",
+    "capFullScreen": "Vollbild",
+    "capGuide": "Programm",
+    "capInfo": "Info",
+    "capConnection": "Verbindung",
+    "capPicture": "Bild",
+    "capSmallWindow": "Kleines Fenster",
+    "capSpeed": "Tempo",
+    "chooseChannel": "Sender wählen",
+    "layout3x2": "6 Fenster",
+    "layout3x2Desc": "3 nebeneinander, 2 untereinander",
+    "layout3x3": "9 Fenster",
+    "layout3x3Desc": "3 nebeneinander, 3 untereinander",
+    "connectionLimit": "Erlaubte Verbindungen dieser Playlist: {{count}}. Weitere Fenster öffnen sich vielleicht nicht."
   },
   "cast": {
     "disabledTitle": "Google Cast (deaktiviert)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "Alle Playlists",
     "pickChannel": "Wähle einen Kanal, um vergangene Sendungen zu sehen",
     "noChannels": "Keine deiner Playlists bietet Catch-up"
+  },
+  "singleStream": {
+    "url": "Stream-Adresse",
+    "hint": "Spielt Links mit HLS, DASH, TS, MP4 ab. Der Stream wird nicht als Playlist gespeichert.",
+    "keys": "ClearKey-Schlüssel (kid:key)",
+    "ownAgent": "Eigener User-Agent",
+    "history": "Verlauf",
+    "saveHistory": "Verlauf speichern",
+    "sortNewest": "Neueste zuerst",
+    "sortOldest": "Älteste zuerst",
+    "sortName": "Nach Name",
+    "deleteAll": "Alle löschen",
+    "deleteAllAsk": "Den ganzen Verlauf löschen?",
+    "noHistory": "Noch nichts abgespielt.",
+    "errEmpty": "Geben Sie eine Adresse ein.",
+    "errAddress": "Die Adresse muss mit http://, https://, rtmp:// oder rtsp:// beginnen",
+    "errAgent": "Geben Sie einen User-Agent ein.",
+    "errKeys": "Schlüssel sehen so aus: kid:key, je 32 Zeichen."
+  },
+  "playlistCard": {
+    "validUntil": "Gültig bis",
+    "never": "Kein Enddatum",
+    "expired": "Abgelaufen",
+    "daysLeft": "Tage übrig: {{count}}",
+    "connections": "Verbindungen",
+    "activeOfMax": "{{active}} von {{max}} belegt",
+    "atMost": "Bis zu {{max}}",
+    "allInUse": "Alle belegt",
+    "channels": "Sender",
+    "updated": "Letzte Aktualisierung",
+    "choose": "Wählen Sie einen Sender, um zu schauen."
   }
 }

@@ -3,20 +3,25 @@ import { ArrowLeft, Bell, BellOff, CalendarDays, Circle, CircleStop, Clock, Hear
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChannelLogo } from '../tv/components/ChannelLogo';
-import { isScheduled, record, recordingOf, schedule as scheduleRecording, stopSaving, useDownloads } from '../downloads';
+import { record, recordingOf, removeSaved, schedule as scheduleRecording, scheduledOf, stopSaving, useDownloads } from '../downloads';
 import { hasReminder, removeReminder, setReminder, useReminders } from '../reminders';
 import type { Channel, Programme } from '../tv/types';
 import { ALL, schedule, useLibrary, type GroupItem } from './library';
-import { recordAddress } from '../shared';
+import { canRecord, recordAddress } from '../shared';
 import { PlayerSlot, usePlayer } from './Player';
+import { PlaylistCard } from './PlaylistCard';
 import { PinDialog } from './Popups';
 import { clock, Empty, IconButton, press, RowList, Sheet, TopBar, useBack, type SheetItem } from './ui';
 
 export function GroupList({ groups, selected, onPick }: { groups: GroupItem[]; selected: string; onPick: (id: string) => void }) {
   const { playlist } = useLibrary();
   const [asking, setAsking] = useState<string | null>(null);
+  const list = useRef<HTMLElement>(null);
+  // Opens at the group in use; after that the list stays where the finger left it.
+  // void: newer Chrome versions answer a scroll with a promise, which is no clean-up.
+  useEffect(() => void list.current?.querySelector('.is-on')?.scrollIntoView({ block: 'center' }), []);
   return (
-    <nav className="m-scroll m-groups" aria-label="Groups">
+    <nav ref={list} className="m-scroll m-groups" aria-label="Groups">
       <h2>{playlist?.name}</h2>
       {groups.map((g) => (
         <button key={g.id} type="button" className={g.id === selected ? 'is-on' : ''} aria-current={g.id === selected} onClick={() => (g.locked ? setAsking(g.id) : onPick(g.id))}>
@@ -70,10 +75,9 @@ export function ChannelSheet({ channel, order, onClose, onCatchup }: { channel: 
   }
   const items: SheetItem[] = [
     { label: 'Watch', icon: Play, onClick: () => watch(channel, order, true) },
-    running
-      ? { label: 'Stop recording', icon: CircleStop, onClick: () => stopSaving(running.id) }
-      : { label: `Record until ${clock(until)}`, icon: Circle, onClick: () => void record(recordAddress(channel), channel.name, on?.title, until).then(notify) },
   ];
+  if (running) items.push({ label: 'Stop recording', icon: CircleStop, onClick: () => stopSaving(running.id) });
+  else if (canRecord(channel)) items.push({ label: `Record until ${clock(until)}`, icon: Circle, onClick: () => void record(recordAddress(channel), channel.name, on?.title, until).then(notify) });
   if (next) {
     items.push(hasReminder(reminders, channel.id, next.startMs)
       ? { label: 'Remove the reminder', icon: BellOff, detail: next.title, onClick: () => removeReminder(channel.id, next.startMs) }
@@ -94,15 +98,15 @@ function ProgrammeSheet({ channel, programme: p, onWatch, onClose }: { channel: 
   if (remind) return <RemindSheet channel={channel} programme={p} onClose={onClose} />;
   const later = p.startMs > now;
   const reminded = hasReminder(reminders, channel.id, p.startMs);
-  const planned = isScheduled(saved, recordAddress(channel), p.title);
+  const planned = scheduledOf(saved, recordAddress(channel), p.title);
   const items: SheetItem[] = later
     ? [
         reminded
           ? { label: 'Reminder set', detail: 'tap to remove', icon: BellOff, onClick: () => removeReminder(channel.id, p.startMs) }
           : { label: 'Set reminder', icon: Bell, keepOpen: true, onClick: () => setRemind(true) },
-        planned
-          ? { label: 'Recording scheduled', detail: 'see Downloads', icon: Clock, onClick: () => {} }
-          : { label: 'Schedule recording', icon: Circle, onClick: () => notify(scheduleRecording(recordAddress(channel), channel.name, p.title, p.startMs - settings.recordBeforeMin * 60_000, p.stopMs + settings.recordAfterMin * 60_000)) },
+        ...(planned
+          ? [{ label: 'Recording scheduled', detail: 'tap to remove', icon: Clock, onClick: () => removeSaved(planned.id) }]
+          : !canRecord(channel) ? [] : [{ label: 'Schedule recording', icon: Circle, onClick: () => notify(scheduleRecording(recordAddress(channel), channel.name, p.title, p.startMs - settings.recordBeforeMin * 60_000, p.stopMs + settings.recordAfterMin * 60_000)) }]),
       ]
     : [];
   return (
@@ -191,8 +195,8 @@ export function LiveScreen({ onHome, onGuide, onCatchup }: { onHome: () => void;
         <IconButton icon={CalendarDays} label="TV Guide" onClick={onGuide} />
         <IconButton icon={RefreshCw} label="Update playlist" onClick={() => lib.playlist && void lib.refreshPlaylist(lib.playlist)} />
       </TopBar>
-      <PlayerSlot kind="live" />
-      {playing ? <NowNext channel={playing} /> : <p className="m-hint">Choose a channel to start watching</p>}
+      <PlayerSlot kind="live">{!playing && <PlaylistCard />}</PlayerSlot>
+      {playing && <NowNext channel={playing} />}
       {listOpen ? (
         <>
           <button type="button" className="m-back-row" onClick={() => setListOpen(false)}>
@@ -269,7 +273,7 @@ export function GuideScreen({ wide, onBack, onCatchup }: { wide: boolean; onBack
     <div className="m-page m-guide">
       {!wide && <TopBar title="TV Guide" subtitle={groupName} onBack={onBack} />}
       <div className="m-guide__head">
-        {s.guideShowPreview && <PlayerSlot kind="guide" />}
+        {s.guideShowPreview && <PlayerSlot kind="guide">{!playing && <PlaylistCard />}</PlayerSlot>}
         <div className="m-guide__info">
           {playing ? (
             <>
@@ -278,7 +282,7 @@ export function GuideScreen({ wide, onBack, onCatchup }: { wide: boolean; onBack
               {on?.description && <p className="m-guide__about">{on.description}</p>}
             </>
           ) : (
-            <p className="m-hint">Choose a channel to start watching</p>
+            !s.guideShowPreview && <p className="m-hint">Choose a channel to start watching</p>
           )}
           <div className="m-guide__chips">
             <button type="button" className="m-chip is-on" onClick={() => setGroupsOpen(true)}>{groupName}</button>

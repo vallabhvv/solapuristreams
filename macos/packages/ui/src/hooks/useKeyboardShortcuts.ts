@@ -29,6 +29,9 @@ export interface UseKeyboardShortcutsOptions {
     categoriesHiddenTransparent: boolean;
     position: number;
     currentChannels: StoredChannel[];
+    /** The player's own channel buttons: they also find the list of a channel whose list is not loaded (reopened at the start, or found by the search). */
+    handleChannelUp: () => void;
+    handleChannelDown: () => void;
     currentChannel: StoredChannel | null;
     categoryId?: string | null;
     setCategoryId?: (id: string | null) => void;
@@ -63,6 +66,10 @@ export interface UseKeyboardShortcutsOptions {
     onTransparentGuideZapFlash?: () => void;
     // --- Built-in mouse back-button navigation (close popup / stop / exit view) ---
     handleMouseBackNavigation: () => void;
+    /** Closes a full-window player and returns to where it was opened from; false when nothing plays. */
+    leavePlayer: () => boolean;
+    /** Back to the open search results after a result was opened; false when the page was reached another way. */
+    backToSearch: () => boolean;
 }
 
 /**
@@ -118,6 +125,8 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
                 categoriesHiddenTransparent,
                 position,
                 currentChannels,
+                handleChannelUp,
+                handleChannelDown,
                 currentChannel,
                 switchLayout,
                 titleBarSearchRef,
@@ -249,15 +258,6 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
             } else if (matches('focusSearch', key, code)) {
                 e.preventDefault();
                 setShowControls(true);
-                if (activeView !== 'guide') {
-                    setActiveView('guide');
-                }
-                // Auto-hide keeps the category sidebar out of the way until the user reaches
-                // for the left edge, so focusing search must not slide it open. Read from the
-                // store directly: this listener is mounted once and would capture a stale value.
-                if (!useSettingsStore.getState().categorySidebarAutohide) {
-                    setCategoriesOpen(true);
-                }
                 if (titleBarSearchRef.current) {
                     titleBarSearchRef.current.focus();
                 }
@@ -279,9 +279,11 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
                 // Close settings popup first if open
                 if (showSettingsPopup) {
                     setShowSettingsPopup(false);
-                } else {
-                    setActiveView('none');
+                    return;
                 }
+                if (latestRefs.current.leavePlayer()) return;
+                if (activeView === 'guide' && latestRefs.current.backToSearch()) return;
+                setActiveView('none');
                 setCategoriesOpen(false);
                 setShowControls(false);
             } else if (matches('seekForward', key, code)) {
@@ -304,13 +306,15 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
                 switchLayout?.('2x2');
             } else if (matches('channelUp', key, code)) {
                 e.preventDefault();
-                if (currentChannels.length > 0 && currentChannel) {
+                if (currentChannel) {
                     const currentIndex = currentChannels.findIndex((ch) => ch.stream_id === currentChannel.stream_id);
                     if (currentIndex > 0) {
                         handlePlayChannel(currentChannels[currentIndex - 1]);
                     } else if (currentIndex === 0) {
                         // Wrap to last channel
                         handlePlayChannel(currentChannels[currentChannels.length - 1]);
+                    } else {
+                        handleChannelUp();
                     }
                     // Flash channel info overlay when changing channels outside the guide (or during transparent guide overlay zap)
                     if (activeView !== 'guide') {
@@ -323,13 +327,15 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
                 }
             } else if (matches('channelDown', key, code)) {
                 e.preventDefault();
-                if (currentChannels.length > 0 && currentChannel) {
+                if (currentChannel) {
                     const currentIndex = currentChannels.findIndex((ch) => ch.stream_id === currentChannel.stream_id);
                     if (currentIndex >= 0 && currentIndex < currentChannels.length - 1) {
                         handlePlayChannel(currentChannels[currentIndex + 1]);
-                    } else if (currentIndex === currentChannels.length - 1) {
+                    } else if (currentIndex >= 0) {
                         // Wrap to first channel
                         handlePlayChannel(currentChannels[0]);
+                    } else {
+                        handleChannelDown();
                     }
                     // Flash channel info overlay when changing channels outside the guide (or during transparent guide overlay zap)
                     if (activeView !== 'guide') {
@@ -354,6 +360,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
         };
 
         const handleKeyDown = async (e: KeyboardEvent) => {
+            if (e.defaultPrevented) return; // used by what is open on top (useEscape)
             // Don't handle shortcuts when typing in inputs
             if (
                 e.target instanceof HTMLInputElement ||

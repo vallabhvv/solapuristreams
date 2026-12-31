@@ -1,6 +1,7 @@
 // Catch-up of Xtream playlists (Android CatchUpRepository / XtreamUrls parity): which past programmes a channel's
 // archive holds and the addresses that play them.
 import type { Channel, Playlist, Programme } from '../types';
+import { m3uCatchupUrl } from './catchupAddress';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -60,8 +61,9 @@ export function catchupZone(reported: string | undefined, timeNow: string | unde
   return `GMT${offset < 0 ? '-' : '+'}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
 }
 
-/** The two addresses panels use for the same recording: /timeshift/… first, timeshift.php as the fallback. */
-export function catchupUrls(playlist: Playlist, channel: Channel, startMs: number, endMs: number): { url: string; altUrl: string } {
+/** The two addresses panels use for the same recording: /timeshift/… first, timeshift.php as the fallback. M3U: as the playlist says. */
+export function catchupUrls(playlist: Playlist, channel: Channel, startMs: number, endMs: number): { url: string; altUrl?: string } {
+  if (playlist.kind === 'm3u') return { url: m3uCatchupUrl(channel.streamUrl, channel.catchup ?? {}, startMs, endMs, Date.now()) };
   const user = encodeURIComponent((playlist.username ?? '').trim());
   const pass = encodeURIComponent((playlist.password ?? '').trim());
   const sid = channel.id.slice(channel.id.lastIndexOf(':') + 1);
@@ -102,8 +104,13 @@ export function archiveProgrammes(entries: ArchiveEntry[], channel: Channel, now
     if (seen && seen.rank >= rank) continue;
     best.set(startMs, { rank, p: slot(channel, startMs, stopMs, decodeText(e.title) || channel.name, description) });
   }
-  const known = [...best.values()].map((b) => b.p).sort((a, b) => a.startMs - b.startMs);
+  return withSlots([...best.values()].map((b) => b.p), channel, nowMs);
+}
 
+/** The programmes in order of time; hours nobody knows a programme for become slots of their own. */
+export function withSlots(programmes: Programme[], channel: Channel, nowMs: number, untilMs = nowMs): Programme[] {
+  const from = nowMs - (channel.catchupDays ?? 0) * DAY;
+  const known = [...programmes].sort((a, b) => a.startMs - b.startMs);
   const out: Programme[] = [];
   const fill = (a: number, b: number) => {
     for (let s = a; s < b; ) {
@@ -119,7 +126,7 @@ export function archiveProgrammes(entries: ArchiveEntry[], channel: Channel, now
     out.push(p);
     cursor = Math.max(cursor, p.stopMs);
   }
-  fill(cursor, nowMs);
+  fill(cursor, untilMs);
   return out;
 }
 

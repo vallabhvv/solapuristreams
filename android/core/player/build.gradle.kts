@@ -19,6 +19,10 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     // DASH (.mpd) streams, also with DRM licences from the playlist.
     implementation(libs.media3.exoplayer.dash)
+    // SmoothStreaming (.ism), rtsp:// and rtmp:// streams.
+    implementation(libs.media3.exoplayer.smoothstreaming)
+    implementation(libs.media3.exoplayer.rtsp)
+    implementation(libs.media3.datasource.rtmp)
     // Video effects pipeline: the deinterlacing shader (Settings › Playback › Deinterlace).
     implementation(libs.media3.effect)
     implementation(libs.media3.datasource.okhttp)

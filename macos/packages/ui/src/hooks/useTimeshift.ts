@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { tickSeconds } from '../utils/playbackTick';
 
 export interface TimeshiftState {
     cacheStart: number;   // seconds from start of stream
@@ -32,7 +33,10 @@ export function useTimeshift(enabled: boolean): TimeshiftState | null {
                 const payload = event.payload;
                 // Only update if we have meaningful cache data
                 if (payload.cachedDuration > 1) {
-                    setState(payload);
+                    setState(prev => prev
+                        && tickSeconds(prev.timePos, payload.timePos) === prev.timePos
+                        && tickSeconds(prev.behindLive, payload.behindLive) === prev.behindLive
+                        ? prev : payload);
                 }
             }
         }).then((unlisten) => {

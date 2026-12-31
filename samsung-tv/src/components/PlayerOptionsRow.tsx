@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Volume2,
 } from 'lucide-react';
+import { AV_SPEEDS, wholeSpeed } from '../services/avplay';
 import type { DisplayMode } from '../types';
 import type { PlayerTrackState } from './LiveVideoPlayer';
 import { PlayerChoiceCard, type PlayerChoiceOption, type PlayerChoiceSheet } from './PlayerChoiceCard';
@@ -47,15 +48,21 @@ export function formatDisplayModeLabel(mode: DisplayMode): string {
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const SLEEP_OPTIONS = [0, 15, 30, 45, 60, 90, 120];
 
+/** AVPlay cannot cut edges off: both Zooms fill the screen like Full. */
+const AV_ZOOM = "The TV's player shows this like Full";
+
 export interface PlayerOptionsProps {
   isLive: boolean;
+  /** Samsung's own player is playing (whole speeds, no zoom). */
+  avPlay?: boolean;
   tracks: PlayerTrackState;
   displayMode: DisplayMode;
   audioDelayMs: number;
   speed?: number;
   sleepMinutes: number;
   paused: boolean;
-  favourite: boolean;
+  /** Null: nothing that can be a favourite (a single stream). */
+  favourite: boolean | null;
   menuHidden?: string[];
   activeChoice: PlayerChoiceSheet | null;
   onActiveChoiceChange: (next: PlayerChoiceSheet | null) => void;
@@ -79,6 +86,7 @@ export interface PlayerOptionsProps {
 export function buildPlayerChoiceConfig(params: {
   activeChoice: PlayerChoiceSheet | null;
   isLive: boolean;
+  avPlay?: boolean;
   tracks: PlayerTrackState;
   displayMode: DisplayMode;
   audioDelayMs: number;
@@ -98,6 +106,7 @@ export function buildPlayerChoiceConfig(params: {
   const {
     activeChoice,
     isLive,
+    avPlay = false,
     tracks,
     displayMode,
     speed = 1,
@@ -164,6 +173,7 @@ export function buildPlayerChoiceConfig(params: {
             value: m.value,
             label: m.label,
             detail: m.detail,
+            note: avPlay && m.value.startsWith('zoom') ? AV_ZOOM : undefined,
             radio: true,
             selected: displayMode === m.value,
             onPick: () => onSelectDisplayMode(m.value),
@@ -174,6 +184,7 @@ export function buildPlayerChoiceConfig(params: {
             detail: `Use ${formatDisplayModeLabel(displayMode)} by default`,
             selected: false,
             dividerBefore: true,
+            closes: true,
             onPick: () => onApplyDisplayModeToAll(displayMode),
           },
         ],
@@ -182,10 +193,10 @@ export function buildPlayerChoiceConfig(params: {
     case 'speed':
       return {
         title: 'Playback speed',
-        options: SPEEDS.map((s) => ({
+        options: (avPlay ? AV_SPEEDS : SPEEDS).map((s) => ({
           value: String(s),
           label: s === 1 ? 'Normal' : `${s}×`,
-          selected: speed === s,
+          selected: (avPlay ? wholeSpeed(speed) : speed) === s,
           onPick: () => onSelectSpeed?.(s),
         })),
         empty: '',
@@ -208,6 +219,7 @@ export function buildPlayerChoiceConfig(params: {
           label: paused ? 'Resume playback' : 'Pause playback',
           detail: paused ? 'Stream is paused' : 'Pause the video picture',
           selected: false,
+          closes: true,
           onPick: onTogglePause,
         },
         {
@@ -215,6 +227,7 @@ export function buildPlayerChoiceConfig(params: {
           label: 'Reload stream',
           detail: 'Reconnect to the provider',
           selected: false,
+          closes: true,
           onPick: onReload,
         },
       ];
@@ -256,6 +269,7 @@ export function buildPlayerChoiceConfig(params: {
 export function PlayerChoiceHost(props: {
   activeChoice: PlayerChoiceSheet | null;
   isLive: boolean;
+  avPlay?: boolean;
   tracks: PlayerTrackState;
   displayMode: DisplayMode;
   audioDelayMs: number;
@@ -294,12 +308,12 @@ export function PlayerChoiceHost(props: {
 }
 
 /**
- * Exact Android TV OptionsBar + bottom-right ChoiceCard (PlayerUi.kt optionActions lines 1398-1441):
- * Round 42px icon buttons where ONLY the focused or active button widens to show its label.
+ * Android TV OptionsBar (PlayerUi.kt optionActions): round icon buttons with their names under them.
  * Order: Lock -> Video -> Audio -> Audio delay -> Subtitles -> Display mode -> (Speed) -> Sleep timer -> Favourite -> Channel/Stream options -> Settings.
  */
 export function PlayerOptionsRow({
   isLive,
+  avPlay,
   tracks,
   displayMode,
   audioDelayMs,
@@ -363,7 +377,7 @@ export function PlayerOptionsRow({
       active: activeChoice === 'audio',
       onClick: () => onActiveChoiceChange('audio'),
     },
-    // No "Audio delay" on LG: the TV's web player cannot shift the sound against the picture.
+    // No "Audio delay" on Samsung: the TV's player cannot shift the sound against the picture.
     {
       id: 'subtitles',
       icon: Captions,
@@ -417,13 +431,14 @@ export function PlayerOptionsRow({
     },
   ];
 
-  const items = allItems.filter((item) => item.id === 'settings' || !hidden.has(item.id));
+  const items = allItems.filter((item) => item.id === 'settings' || (!hidden.has(item.id) && (item.id !== 'favourite' || favourite !== null)));
 
   return (
     <>
       <div
         ref={rowRef}
         data-overlay-scope="options"
+        data-player-buttons
         onKeyDown={(e) => {
           onInteraction();
           if (activeChoice) return;
@@ -480,8 +495,10 @@ export function PlayerOptionsRow({
               }}
               className="tv-focusable tv-action-btn"
             >
-              <Icon size={19} style={{ flexShrink: 0 }} />
-              <span className="tv-action-label">{opt.label}</span>
+              <span className="tv-action-icon">
+                <Icon size={19} />
+              </span>
+              <span className="tv-action-label">{opt.id === 'options' ? 'Options' : opt.label}</span>
             </button>
           );
         })}
@@ -490,6 +507,7 @@ export function PlayerOptionsRow({
       <PlayerChoiceHost
         activeChoice={activeChoice}
         isLive={isLive}
+        avPlay={avPlay}
         tracks={tracks}
         displayMode={displayMode}
         audioDelayMs={audioDelayMs}

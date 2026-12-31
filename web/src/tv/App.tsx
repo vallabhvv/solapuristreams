@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AddPlaylistModal } from './components/AddPlaylistModal';
 import { BrandIntro } from './components/BrandIntro';
 import { CatchupPanel } from './components/CatchupPanel';
-import { EMPTY_TRACKS, LiveVideoPlayer, type PlayerControlHandle, type PlayerTrackState } from './components/LiveVideoPlayer';
+import { LiveVideoPlayer } from './components/LazyPlayer';
+import type { PlayerControlHandle, PlayerTrackState } from './components/LiveVideoPlayer';
 import { NumberEntryCard } from './components/NumberEntryCard';
 import type { PlayerChoiceSheet } from './components/PlayerChoiceCard';
 import { PlayerOverlay, type PlayerOverlayMode } from './components/PlayerOverlay';
+import { GROUPS_WIDTH } from './components/TvGroups';
 import { TvGuideScreen, type GuideGroupItem } from './components/TvGuideScreen';
 import { TvMyListScreen } from './components/TvMyListScreen';
-import { TV_RAIL_EXPANDED, TvRail } from './components/TvRail';
+import { PlayerPointerBar } from './components/PlayerPointerBar';
+import { TV_RAIL_COLLAPSED, TV_RAIL_EXPANDED, TvRail } from './components/TvRail';
 import { TvSearchScreen } from './components/TvSearchScreen';
 import { TvSettingsPanel } from './components/TvSettingsPanel';
 import { VodBrowse } from './components/VodBrowse';
@@ -17,29 +20,38 @@ import { VodPlayerOverlay } from './components/VodPlayerOverlay';
 import { oneConnection } from '../film';
 import { hiddenByPin, setGrace, useParental } from '../parental';
 import type { Reminder } from '../reminders';
+import { appPlaylistsReady } from '../sharedPlaylists';
 import { endLoading } from '../loading';
+import { linkName } from '../streamHistory';
 import { TvDownloadsScreen, TvLoadingLine, TvMultiScreen, tv } from './components/TvExtras';
+import { TvSingleStream } from './components/TvSingleStream';
 import { TvReminder } from './components/TvReminder';
 import { catchupUrls } from './services/catchup';
-import { syncPlaylist, syncXmltvEpg } from './services/clients';
+import { guideSources, isFilePlaylist, syncPlaylist, syncXmltvEpg } from './services/clients';
 import { applyGroupCustomization } from './services/groups';
 import { keepSaved } from './services/keepSaved';
+import { byPointer, fillScreen, fillsScreen, onFillChange, onPointerMoved, usePointer } from './services/pointer';
 import { moveSpatialFocus } from './services/spatialNav';
 import {
   buildNowNextMap,
   deletePlaylist,
   deleteWatchProgress,
   getPlaylistContent,
+  getPlaylistLive,
+  getPlaylistVod,
   getPlaylists,
   getProgrammes,
   getWatchProgressMap,
+  loadChannelOrder,
   loadChannelRenames,
   loadFavourites,
   loadPlaylistGroupCustom,
   loadRecent,
   loadSettings,
+  ownSettings,
   pushRecent,
   rewritePlaylistChannelUrls,
+  saveChannelOrder,
   saveChannelRename,
   saveFavourites,
   savePlaylistData,
@@ -68,8 +80,8 @@ import type {
   WatchProgress,
 } from './types';
 
-/** Width of the canvas the screens are laid out on (the app is zoomed from it to the TV's page width). */
-const DESIGN_WIDTH = 1280;
+/** Width of the canvas the screens are laid out on, in the dp of the Android TV app: its sizes can be used as they are. */
+const DESIGN_WIDTH = 960;
 
 function formatClock(): string {
   return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -158,7 +170,7 @@ export function App() {
   // Corner clock (Appearance › Player › Clock): the time shown, kept current.
   const [clockText, setClockText] = useState(() => formatClock());
   const [activeChoice, setActiveChoice] = useState<PlayerChoiceSheet | null>(null);
-  const [playerTracks, setPlayerTracks] = useState<PlayerTrackState>(EMPTY_TRACKS);
+  const [playerTracks, setPlayerTracks] = useState<PlayerTrackState>({ videoLevels: [], audioTracks: [], subtitleTracks: [] });
   const [playerLocked, setPlayerLocked] = useState(false);
   const [lockNoticeVisible, setLockNoticeVisible] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -166,6 +178,12 @@ export function App() {
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const pointer = usePointer();
+  /** What Back does in the guide (programmes, name, groups, menu). */
+  const guideBackRef = useRef<(() => void) | null>(null);
+  /** The player hid the browser's bars by itself, and shows them again when it closes. */
+  const filledRef = useRef(false);
+  const [orderRev, setOrderRev] = useState(0);
   const [numberBuffer, setNumberBuffer] = useState('');
 
   const [showAddPlaylist, setShowAddPlaylist] = useState(false);
@@ -180,6 +198,8 @@ export function App() {
   const introShowingRef = useRef(true);
 
   const navRailRef = useRef<HTMLElement | null>(null);
+  /** The menu beside a film's page, over the other one. */
+  const detailRailRef = useRef<HTMLElement | null>(null);
   const railHasFocusRef = useRef(false);
   const previewSlotRef = useRef<HTMLDivElement | null>(null);
   const [previewRect, setPreviewRect] = useState<PreviewRect | null>(null);
@@ -222,6 +242,14 @@ export function App() {
     });
   }, []);
 
+  /** Settings, favourites and more were changed in the storage: by a backup, an update or a deleted playlist. */
+  const readOwn = () => {
+    setSettings(loadSettings());
+    setFavourites(loadFavourites());
+    setRecentIds(loadRecent());
+    setChannelRenames(loadChannelRenames());
+  };
+
   // Apply Appearance > Color theme + Font size to CSS variables cleanly.
   useEffect(() => {
     const root = document.documentElement;
@@ -244,15 +272,14 @@ export function App() {
 
   const runEpgSync = useCallback(
     async (pl: Playlist, chs: Channel[], notify = false) => {
-      if ((pl.kind !== 'xtream' && !pl.customEpgUrl) || epgSyncing) return;
-      const epgIds = new Set(chs.map((c) => c.epgId).filter((id): id is string => Boolean(id)));
-      if (epgIds.size === 0) {
-        if (notify) showToast('No EPG channel IDs in playlist');
+      if (epgSyncing) return;
+      if (guideSources(pl).length === 0) {
+        if (notify) showToast('This playlist has no TV guide');
         return;
       }
       setEpgSyncing(true);
       try {
-        const progs = await syncXmltvEpg(pl, epgIds);
+        const progs = await syncXmltvEpg(pl, chs);
         await saveProgrammes(pl.id, progs);
         setProgrammes(progs);
         const updatedPl = { ...pl, epgUpdatedAt: Date.now() };
@@ -268,6 +295,8 @@ export function App() {
     [epgSyncing, showToast],
   );
 
+  const vodTurn = useRef(0);
+  const [vodLoading, setVodLoading] = useState(false);
   const loadAll = useCallback(
     async (
       preferredPlaylistId?: string | null,
@@ -293,7 +322,7 @@ export function App() {
         pls.find((p) => !p.disabled) ??
         pls[0];
       const [content, progs, progress] = await Promise.all([
-        getPlaylistContent(chosen.id),
+        getPlaylistLive(chosen.id),
         getProgrammes(chosen.id),
         getWatchProgressMap(chosen.id),
       ]);
@@ -307,9 +336,20 @@ export function App() {
 
       setGroups(content.groups);
       setChannels(loadedChannels);
-      setVodGroups(content.vodGroups);
-      setMovies(content.movies);
-      setSeries(content.series);
+      // The channels show at once; the films follow. A background update leaves the old ones until then.
+      const turn = ++vodTurn.current;
+      if (!keepView) {
+        setVodGroups([]);
+        setMovies([]);
+        setSeries([]);
+        setVodLoading(true);
+      }
+      void getPlaylistVod(chosen.id).then((vod) => {
+        if (turn !== vodTurn.current) return;
+        setVodGroups(vod.vodGroups);
+        setMovies(vod.movies);
+        setSeries(vod.series);
+      }).finally(() => turn === vodTurn.current && setVodLoading(false));
       setProgrammes(progs);
       setWatchProgressMap(progress);
       const storedSettings = loadSettings();
@@ -343,7 +383,7 @@ export function App() {
       }
 
       const staleEpg = !chosen.epgUpdatedAt || Date.now() - chosen.epgUpdatedAt > storedSettings.epgUpdateHours * 3600_000;
-      if (storedSettings.epgUpdateOnStart && (chosen.kind === 'xtream' || chosen.customEpgUrl) && staleEpg) {
+      if (storedSettings.epgUpdateOnStart && staleEpg) {
         void runEpgSync(chosen, loadedChannels, false);
       }
       return { playlist: chosen, startedChannel };
@@ -356,6 +396,7 @@ export function App() {
   // interval has passed.
   useEffect(() => {
     void (async () => {
+      await appPlaylistsReady();
       const started = await loadAll(loadSettings().activePlaylistId);
       if (!started) return;
       if (started.startedChannel) {
@@ -367,7 +408,7 @@ export function App() {
       }
       const pl = started.playlist;
       const intervalMs = (pl.updateIntervalHours ?? 24) * 3600_000;
-      if (!pl.disabled && (pl.updateOnStart || Date.now() - pl.updatedAt > intervalMs)) {
+      if (!pl.disabled && !isFilePlaylist(pl) && (pl.updateOnStart || Date.now() - pl.updatedAt > intervalMs)) {
         void handleRefreshPlaylist(pl, true);
       }
     })();
@@ -409,7 +450,7 @@ export function App() {
     if (!settingsOpen && settingsWasOpenRef.current && shownSection !== 'live') {
       const t = window.setTimeout(() => {
         const btn =
-          navRailRef.current?.querySelector<HTMLElement>('[data-nav-id="settings"]') ??
+          (detailRailRef.current ?? navRailRef.current)?.querySelector<HTMLElement>('[data-nav-id="settings"]') ??
           navRailRef.current?.querySelector<HTMLElement>(`[data-nav-id="${shownSection}"]`);
         btn?.focus();
       }, 80);
@@ -463,6 +504,7 @@ export function App() {
 
   const selectSection = useCallback(
     (next: ScreenTab) => {
+      if (next !== 'multi') multiRef.current.fromPlayer = false;
       if (next === 'settings') {
         if (!settingsOpen) setUnderlay(shownSection);
         setSection('settings');
@@ -592,7 +634,7 @@ export function App() {
 
   const sortedChannels = useMemo(() => {
     const hiddenLive = new Set(groupCustom?.hiddenLiveIds ?? []);
-    const vis = renamedChannels.filter((c) => !hiddenLive.has(c.groupId));
+    const vis = hiddenLive.size ? renamedChannels.filter((c) => !hiddenLive.has(c.groupId)) : renamedChannels;
     if (settings.guideSort === 'name') return [...vis].sort((a, b) => a.name.localeCompare(b.name));
     if (settings.guideSort === 'number') return [...vis].sort((a, b) => a.number - b.number);
     return vis;
@@ -600,21 +642,22 @@ export function App() {
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
 
+  const favouriteSet = useMemo(() => new Set(favourites), [favourites]);
+  // The list of recent channels is one for all playlists.
+  const recentHere = recentIds.filter((id) => id.startsWith(`${activePlaylist?.id}:`)).length;
   const liveGroupList: GuideGroupItem[] = useMemo(() => {
     const base: GuideGroupItem[] = [];
     if (settings.showAllGroup) base.push({ id: '__all__', name: 'All channels', count: sortedChannels.length });
     if (settings.showFavoritesGroup) {
-      base.push({ id: '__fav__', name: 'Favourites', count: sortedChannels.filter((c) => favourites.includes(c.id)).length });
+      base.push({ id: '__fav__', name: 'Favourites', count: favouriteSet.size ? sortedChannels.filter((c) => favouriteSet.has(c.id)).length : 0 });
     }
-    if (settings.showRecentGroup) {
-      base.push({ id: '__recent__', name: 'Recent', count: recentIds.filter((id) => sortedChannels.some((c) => c.id === id)).length });
-    }
+    if (settings.showRecentGroup) base.push({ id: '__recent__', name: 'Recent', count: recentHere });
     const counts = new Map<string, number>();
     for (const c of sortedChannels) counts.set(c.groupId, (counts.get(c.groupId) ?? 0) + 1);
     return [...base, ...visibleLiveGroups.map((g) => ({ id: g.id, name: g.name, count: counts.get(g.id) ?? 0 }))];
   }, [
-    favourites,
-    recentIds,
+    favouriteSet,
+    recentHere,
     settings.showAllGroup,
     settings.showFavoritesGroup,
     settings.showRecentGroup,
@@ -622,15 +665,22 @@ export function App() {
     visibleLiveGroups,
   ]);
 
-  const filteredChannels = useMemo(() => {
+  const groupChannels = useMemo(() => {
     if (selectedGroupId === '__all__') return sortedChannels;
-    if (selectedGroupId === '__fav__') return sortedChannels.filter((c) => favourites.includes(c.id));
+    if (selectedGroupId === '__fav__') return sortedChannels.filter((c) => favouriteSet.has(c.id));
     if (selectedGroupId === '__recent__') {
       const byId = new Map(sortedChannels.map((c) => [c.id, c]));
       return recentIds.map((id) => byId.get(id)).filter((c): c is Channel => Boolean(c));
     }
     return sortedChannels.filter((c) => c.groupId === selectedGroupId);
-  }, [favourites, recentIds, selectedGroupId, sortedChannels]);
+  }, [favouriteSet, recentIds, selectedGroupId, sortedChannels]);
+  const filteredChannels = useMemo(() => {
+    void orderRev;
+    const mine = activePlaylist ? loadChannelOrder(activePlaylist.id, selectedGroupId) : [];
+    if (mine.length === 0) return groupChannels;
+    const place = new Map(mine.map((id, i) => [id, i]));
+    return [...groupChannels].sort((a, b) => (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity) || 0);
+  }, [activePlaylist?.id, groupChannels, orderRev, selectedGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startChannel = useCallback(
     (ch: Channel, goFullscreen: boolean, showInfo = settings.infoOnSwitch) => {
@@ -655,6 +705,30 @@ export function App() {
     },
     [filteredChannels, playingChannel, selectedGroupId, settings.infoOnSwitch, settings.recentCount, updateSettings],
   );
+
+  /** One stream by its address: not in any playlist, so nothing about it is kept but the history of that page. */
+  const playSingle = (url: string) => {
+    const name = linkName(url);
+    if (/\.(mp4|m4v|mkv|webm|mov|avi|mp3|aac)$/i.test(url.split(/[?#]/)[0])) return startVod({ kind: 'movie', id: `single:${url}`, playlistId: '', title: name, streamUrl: url, single: true });
+    setPlayingChannel({ id: `single:${url}`, playlistId: '', groupId: '', number: 0, name, streamUrl: url });
+    setPaused(false);
+    setOverlayMode('info');
+    return setFullscreen(true);
+  };
+  const single = Boolean(playingChannel?.id.startsWith('single:'));
+  useEffect(() => {
+    if (single && !fullscreen) setPlayingChannel(null);
+  }, [fullscreen, single]);
+  const single_ = useRef(single);
+  single_.current = single;
+
+  /** Multi-screen was opened from the full screen player: Back returns there, with the channel that has the sound. */
+  const multiRef = useRef<{ fromPlayer: boolean; heard: Channel | null }>({ fromPlayer: false, heard: null });
+  const leaveMulti = () => {
+    const { fromPlayer, heard } = multiRef.current;
+    selectSection('live');
+    if (heard) startChannel(heard, fromPlayer);
+  };
 
   const startVod = useCallback((req: VodPlaybackRequest) => {
     setFullscreen(false);
@@ -713,11 +787,31 @@ export function App() {
 
   const nextEpisodeInfo = useMemo(() => findNextEpisode(vodPlayback), [vodPlayback]);
 
+  // The position is only drawn while something shows it (or the next episode comes up): a film does not redraw the app twice a second.
+  const positionRef = useRef({ pos: 0, dur: 0 });
+  const drawsPosition = overlayMode !== 'none';
+  useEffect(() => {
+    if (!drawsPosition || !vodPlayback) return;
+    setVodPositionMs(positionRef.current.pos);
+    setVodDurationMs(positionRef.current.dur);
+  }, [drawsPosition, vodPlayback?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Watch positions of the film that plays; the screens learn them when it closes. */
+  const seenRef = useRef<WatchProgress | null>(null);
+  useEffect(() => () => {
+    const entry = seenRef.current;
+    seenRef.current = null;
+    if (entry) setWatchProgressMap((prev) => new Map(prev).set(entry.id, entry));
+  }, [vodPlayback?.id]);
+
   const handleVodProgress = useCallback(
     (posMs: number, durMs: number) => {
-      setVodPositionMs(posMs);
-      setVodDurationMs(durMs);
-      if (!vodPlayback || vodPlayback.catchup) return;
+      const first = positionRef.current.dur !== durMs;
+      positionRef.current = { pos: posMs, dur: durMs };
+      if (first || drawsPosition || durMs - posMs <= 11_000) {
+        setVodPositionMs(posMs);
+        setVodDurationMs(durMs);
+      }
+      if (!vodPlayback || vodPlayback.catchup || vodPlayback.single) return;
       const now = Date.now();
       if (now - lastSavedProgressRef.current >= 4000) {
         lastSavedProgressRef.current = now;
@@ -733,16 +827,16 @@ export function App() {
           season: vodPlayback.season,
           number: vodPlayback.number,
         };
-        setWatchProgressMap((prev) => new Map(prev).set(entry.id, entry));
+        seenRef.current = entry;
         void saveWatchProgress(entry);
       }
     },
-    [vodPlayback],
+    [drawsPosition, vodPlayback],
   );
 
   const handleVodEnded = useCallback(() => {
     if (!vodPlayback) return;
-    if (vodPlayback.catchup) {
+    if (vodPlayback.catchup || vodPlayback.single) {
       setOverlayMode('none');
       setVodPlayback(null);
       return;
@@ -759,7 +853,7 @@ export function App() {
       season: vodPlayback.season,
       number: vodPlayback.number,
     };
-    setWatchProgressMap((prev) => new Map(prev).set(entry.id, entry));
+    seenRef.current = entry;
     void saveWatchProgress(entry);
     setOverlayMode('none');
     setVodPlayback(null);
@@ -851,6 +945,13 @@ export function App() {
     },
     [settings.aspectItems, showToast, updateSettings, vodPlayback],
   );
+
+  // From 1.0.2 on, Back from a channel that was opened in Search returns to Search, unless it is switched off after that.
+  useEffect(() => {
+    if (localStorage.getItem('solapuri.search-stay')) return;
+    localStorage.setItem('solapuri.search-stay', '1');
+    updateSettings({ searchStay: true });
+  }, [updateSettings]);
 
   const changeAudioDelay = useCallback(
     (nextMs: number) => {
@@ -966,9 +1067,12 @@ export function App() {
       if (digit === null && action === 'NONE') return;
 
       if (isEditingInput(e.target)) {
-        if (action === 'UP' || action === 'DOWN') {
+        const box = e.target as HTMLInputElement;
+        // Left and Right leave the box where its text ends.
+        const leaves = action === 'UP' || action === 'DOWN' || (action === 'LEFT' && box.selectionEnd === 0) || (action === 'RIGHT' && box.selectionStart === box.value.length);
+        if (leaves) {
           e.preventDefault();
-          moveSpatialFocus(action);
+          moveSpatialFocus(action, box.closest<HTMLElement>('[data-modal-scope]'));
         } else if (action === 'BACK' && e.keyCode !== 8) {
           e.preventDefault();
           (e.target as HTMLElement).blur();
@@ -989,7 +1093,7 @@ export function App() {
         return;
       }
 
-      if (showAddPlaylist) {
+      if (showAddPlaylist && !isPlayerFullscreen) {
         if (action === 'BACK') {
           e.preventDefault();
           if (playlists.length > 0) setShowAddPlaylist(false);
@@ -1160,6 +1264,12 @@ export function App() {
           }
           return;
         }
+        // A single stream has no channels beside it: the arrows show what is playing.
+        if (single_.current && (action === 'CH_UP' || action === 'CH_DOWN' || (overlayMode === 'none' && /^(UP|DOWN|LEFT|RIGHT)$/.test(action)))) {
+          e.preventDefault();
+          setOverlayMode('info');
+          return;
+        }
         if (action === 'LEFT' && overlayMode === 'none') {
           e.preventDefault();
           setOverlayMode('channels');
@@ -1231,9 +1341,8 @@ export function App() {
       if (isGuideActive) {
         if (action === 'BACK') {
           e.preventDefault();
-          // Back closes the groups / menu panels; on the guide itself (the entry page) it leaves the app.
           if (numberBufferRef.current) clearNumberEntry();
-          else if (guideMenuLevel > 0) setGuideMenuLevel(0);
+          else if (guideBackRef.current) guideBackRef.current();
           else handleBackAtMenu();
           return;
         }
@@ -1262,8 +1371,8 @@ export function App() {
       // Outside the guide: Back moves to the left menu; Back on the menu returns to the guide (where the app starts).
       if (action === 'BACK') {
         e.preventDefault();
-        // Multi-screen is not in the menu.
-        if (railHasFocusRef.current || shownSection === 'multi') {
+        if (shownSection === 'multi') leaveMulti();
+        else if (railHasFocusRef.current) {
           selectSection('live');
         } else {
           const btn = navRailRef.current?.querySelector<HTMLElement>(`[data-nav-id="${shownSection}"]`);
@@ -1336,7 +1445,6 @@ export function App() {
     commitNumberJump,
     detailView,
     fullscreen,
-    guideMenuLevel,
     handleBackAtMenu,
     handleDigitInput,
     isGuideActive,
@@ -1361,6 +1469,40 @@ export function App() {
     zapChannel,
   ]);
 
+  // Used with a pointer: moving it shows the player's buttons, as OK does with the keys.
+  const closePlayer = useCallback(() => {
+    setActiveChoice(null);
+    setOverlayMode('none');
+    setVodPlayback(null);
+    setFullscreen(false);
+  }, []);
+  const pointerMoved = () => {
+    if (!isPlayerFullscreen || settingsOpen) return;
+    if (playerLocked) setLockNoticeVisible(true);
+    else if (overlayMode === 'none') setOverlayMode('info');
+    else bumpOverlayTimer();
+  };
+  const pointerMovedRef = useRef(pointerMoved);
+  pointerMovedRef.current = pointerMoved;
+  useEffect(() => onPointerMoved(() => pointerMovedRef.current()), []);
+  // The player takes the whole screen, without the browser's bars. The TV's Back key then only brings the bars back: that is Back here.
+  useEffect(() => {
+    if (isPlayerFullscreen && byPointer() && !fillsScreen()) {
+      filledRef.current = true;
+      fillScreen(true);
+    } else if (!isPlayerFullscreen && filledRef.current) {
+      filledRef.current = false;
+      fillScreen(false);
+    }
+  }, [isPlayerFullscreen]);
+  const leftFullRef = useRef(closePlayer);
+  leftFullRef.current = () => (activeChoice ? setActiveChoice(null) : closePlayer());
+  useEffect(() => onFillChange(() => {
+    if (fillsScreen() || !filledRef.current) return;
+    filledRef.current = false;
+    leftFullRef.current();
+  }), []);
+
   const onReminder = (r: Reminder) => {
     const id = r.itemId.replace(/^(MOVIE|SERIES):/, '');
     const channel = channels.find((c) => c.id === id);
@@ -1377,9 +1519,11 @@ export function App() {
   oneConnection.on = Number(activePlaylist?.maxConnections) === 1;
   tv.recordAfterMin = settings.recordAfterMin;
 
-  const favChannels = useMemo(() => channels.filter((c) => favourites.includes(c.id)), [channels, favourites]);
-  const favMovies = useMemo(() => movies.filter((m) => favourites.includes(m.id)), [favourites, movies]);
-  const favSeries = useMemo(() => series.filter((s) => favourites.includes(s.id)), [favourites, series]);
+  // Only for the page that shows them.
+  const wantsFavourites = shownSection === 'mylist' && favouriteSet.size > 0;
+  const favChannels = useMemo(() => (wantsFavourites ? channels.filter((c) => favouriteSet.has(c.id)) : []), [channels, favouriteSet, wantsFavourites]);
+  const favMovies = useMemo(() => (wantsFavourites ? movies.filter((m) => favouriteSet.has(m.id)) : []), [favouriteSet, movies, wantsFavourites]);
+  const favSeries = useMemo(() => (wantsFavourites ? series.filter((s) => favouriteSet.has(s.id)) : []), [favouriteSet, series, wantsFavourites]);
 
   const numberMatchChannel = useMemo(() => {
     if (!numberBuffer) return null;
@@ -1415,9 +1559,7 @@ export function App() {
       await savePlaylistData(
         {
           ...result.playlist,
-          updateIntervalHours: pl.updateIntervalHours,
-          updateOnStart: pl.updateOnStart,
-          disabled: pl.disabled,
+          ...ownSettings(pl),
         },
         result.groups,
         result.channels,
@@ -1425,7 +1567,9 @@ export function App() {
         result.movies,
         result.series,
       );
-      await loadAll(result.playlist.id, background);
+      readOwn();
+      // The playlist in use stays in use when another one is updated.
+      await loadAll(loadSettings().activePlaylistId ?? result.playlist.id, background);
       showToast(
         `${background ? `${pl.name} updated: ` : 'Loaded '}${result.channels.length} channels · ${result.movies.length} movies · ${result.series.length} shows${kept.length > 0 ? ` · the server did not send the ${kept.join(' and ')}, the saved ones were kept` : ''}`,
       );
@@ -1465,7 +1609,7 @@ export function App() {
   };
 
   const handleRefreshAllPlaylists = async () => {
-    for (const pl of playlists.filter((p) => !p.disabled)) {
+    for (const pl of playlists.filter((p) => !p.disabled && !isFilePlaylist(p))) {
       await handleRefreshPlaylist(pl);
     }
   };
@@ -1479,7 +1623,8 @@ export function App() {
 
   const handleDeletePlaylist = async (plId: string) => {
     await deletePlaylist(plId);
-    await loadAll(null);
+    readOwn();
+    await loadAll(activePlaylist?.id === plId ? null : activePlaylist?.id);
     showToast('Playlist removed');
   };
 
@@ -1487,11 +1632,29 @@ export function App() {
   // Favourite in the player: a recording means its channel, an episode its show.
   const activeVodId = vodPlayback?.catchup?.channel.id ?? vodPlayback?.seriesId ?? vodPlayback?.id ?? '';
 
+  // Movies, Shows, Search ... stay as they are under a film's page and the player; then the same poster has the highlight again.
+  const covered = isPlayerFullscreen || detailView !== null;
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const lastInSection = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const keep = (e: FocusEvent) => {
+      if (sectionRef.current?.contains(e.target as Node)) lastInSection.current = e.target as HTMLElement;
+    };
+    document.addEventListener('focusin', keep);
+    return () => document.removeEventListener('focusin', keep);
+  }, []);
+  const wasCovered = useRef(false);
+  useEffect(() => {
+    const back = wasCovered.current && !covered;
+    wasCovered.current = covered;
+    if (back && lastInSection.current?.isConnected) lastInSection.current.focus();
+  }, [covered]);
+
   // Single player visibility: shown in top-left Guide preview (when enabled) OR fullscreen Live/VOD.
   const showSinglePlayer =
     Boolean(vodPlayback) || fullscreen || (isGuideActive && settings.guideShowPreview && previewRect !== null && playingChannel !== null);
   const guideShiftPx =
-    guideMenuLevel === 2 ? TV_RAIL_EXPANDED + 224 : guideMenuLevel === 1 ? 224 : 0;
+    guideMenuLevel === 2 ? TV_RAIL_EXPANDED + GROUPS_WIDTH : guideMenuLevel === 1 ? TV_RAIL_COLLAPSED + GROUPS_WIDTH : 0;
 
   return (
     <div style={{ width: '100%', height: '100%', background: 'var(--bg)', color: 'var(--text)', position: 'relative' }}>
@@ -1501,7 +1664,7 @@ export function App() {
           <TvRail
             selected={shownSection}
             syncing={epgSyncing}
-            railRef={navRailRef}
+            railRef={detailRailRef}
             onSelect={selectSection}
             onHasFocus={(f) => {
               railHasFocusRef.current = f;
@@ -1535,7 +1698,8 @@ export function App() {
       {!isPlayerFullscreen && !detailView && shownSection === 'live' && (
         <TvGuideScreen
           active={!settingsOpen && !showAddPlaylist && !showExitConfirm && !catchupOpen}
-          playlistName={activePlaylist?.name ?? ''}
+          playlists={playlists}
+          playlist={activePlaylist}
           groups={liveGroupList}
           selectedGroupId={selectedGroupId}
           channels={filteredChannels}
@@ -1544,7 +1708,7 @@ export function App() {
           favourites={favourites}
           playingChannel={playingChannel}
           menuLevel={guideMenuLevel}
-          resolution={resolution}
+          backRef={guideBackRef}
           prefs={{
             showPreview: settings.guideShowPreview,
             namesEditor: settings.guideNamesEditor,
@@ -1561,9 +1725,17 @@ export function App() {
           previewSlotRef={previewSlotRef}
           onMenuLevelChange={setGuideMenuLevel}
           onSelectGroup={setSelectedGroupId}
+          onUsePlaylist={(id) => void openPlaylist(id)}
           onSelectSection={selectSection}
           onPreviewChannel={(ch) => startChannel(ch, false)}
           onOpenFullscreen={(ch) => startChannel(ch, true)}
+          onPlayCatchup={playCatchup}
+          onTell={showToast}
+          onReorder={(ids) => {
+            if (!activePlaylist) return;
+            saveChannelOrder(activePlaylist.id, selectedGroupId, ids);
+            setOrderRev((n) => n + 1);
+          }}
           onToggleFavourite={toggleFavourite}
           onRenameChannel={handleRenameChannel}
           onOpenCatchup={setCatchupChannel}
@@ -1578,6 +1750,7 @@ export function App() {
           key={catchupChannel.id}
           playlist={activePlaylist}
           channel={catchupChannel}
+          guide={programmes}
           hidden={isPlayerFullscreen}
           onPlay={(p) => playCatchup(catchupChannel, p)}
           onClose={() => setCatchupChannel(null)}
@@ -1585,8 +1758,8 @@ export function App() {
       )}
 
       {/* Non-Guide Sections (Search, Movies, Shows, My list) with Collapsible Left TvRail */}
-      {!isPlayerFullscreen && !detailView && shownSection !== 'live' && (
-        <div style={{ display: 'flex', width: '100%', height: '100%' }}>
+      {shownSection !== 'live' && (
+        <div ref={sectionRef} style={{ display: covered ? 'none' : 'flex', width: '100%', height: '100%' }}>
           <TvRail
             selected={section}
             syncing={epgSyncing}
@@ -1604,6 +1777,7 @@ export function App() {
             {shownSection === 'movies' && (
               <VodBrowse
                 mode="movie"
+                loading={vodLoading}
                 playlist={activePlaylist}
                 groups={visibleVodGroups}
                 movies={movies}
@@ -1614,6 +1788,8 @@ export function App() {
                 onOpenSeries={(sr) => setDetailView({ kind: 'series', series: sr })}
                 onToggleFavourite={toggleFavourite}
                 onRemoveContinue={removeFromContinue}
+                playlists={playlists}
+                onUsePlaylist={(id) => void openPlaylist(id)}
                 onReturnToRail={() => {
                   const btn = navRailRef.current?.querySelector<HTMLElement>('[data-nav-id="movies"]');
                   btn?.focus();
@@ -1624,6 +1800,7 @@ export function App() {
             {shownSection === 'shows' && (
               <VodBrowse
                 mode="series"
+                loading={vodLoading}
                 playlist={activePlaylist}
                 groups={visibleVodGroups}
                 movies={movies}
@@ -1634,6 +1811,8 @@ export function App() {
                 onOpenSeries={(sr) => setDetailView({ kind: 'series', series: sr })}
                 onToggleFavourite={toggleFavourite}
                 onRemoveContinue={removeFromContinue}
+                playlists={playlists}
+                onUsePlaylist={(id) => void openPlaylist(id)}
                 onReturnToRail={() => {
                   const btn = navRailRef.current?.querySelector<HTMLElement>('[data-nav-id="shows"]');
                   btn?.focus();
@@ -1673,8 +1852,11 @@ export function App() {
             )}
 
             {shownSection === 'downloads' && <TvDownloadsScreen />}
+            {shownSection === 'single' && <TvSingleStream saves={settings.streamHistory} onPlay={playSingle} />}
             {shownSection === 'multi' && (
               <TvMultiScreen
+                first={playingChannel}
+                onSound={(c) => void (multiRef.current.heard = c)}
                 settings={settings}
                 playlist={activePlaylist}
                 allChannels={sortedChannels}
@@ -1693,7 +1875,13 @@ export function App() {
       {/* Single Persistent Player Instance (Seamless Preview in Guide <-> Full Screen Handoff with 0 Reload!) */}
       {showSinglePlayer && (
         <div
+          onClick={() => {
+            if (!isPlayerFullscreen) return;
+            if (playerLocked) setLockNoticeVisible(true);
+            else setOverlayMode((m) => (m === 'none' ? 'info' : 'none'));
+          }}
           style={{
+            cursor: pointer && isPlayerFullscreen && overlayMode === 'none' ? 'none' : undefined,
             position: 'fixed',
             zIndex: isPlayerFullscreen ? 30 : 20,
             left: isPlayerFullscreen ? 0 : (previewRect?.left ?? 20),
@@ -1703,12 +1891,12 @@ export function App() {
             transform: isPlayerFullscreen ? 'translateX(0px)' : `translateX(${guideShiftPx}px)`,
             transition: 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)',
             pointerEvents: isPlayerFullscreen ? 'auto' : 'none',
-            borderRadius: isPlayerFullscreen ? 0 : 10,
+            borderRadius: isPlayerFullscreen ? 0 : 6,
             overflow: 'hidden',
             background: '#000',
           }}
         >
-          <LiveVideoPlayer
+          <Suspense fallback={null}><LiveVideoPlayer
             channel={vodPlayback ? null : isPlayerFullscreen || isGuideActive ? playingChannel : null}
             vod={vodPlayback}
             displayMode={activeDisplayMode}
@@ -1724,7 +1912,7 @@ export function App() {
             onVodProgress={handleVodProgress}
             onVodEnded={handleVodEnded}
             onCatchupSeek={seekCatchup}
-          />
+          /></Suspense>
         </div>
       )}
 
@@ -1838,13 +2026,13 @@ export function App() {
         <PlayerOverlay
           mode={overlayMode}
           channel={playingChannel}
-          channels={filteredChannels}
+          channels={single ? [playingChannel] : filteredChannels}
           groups={liveGroupList}
           selectedGroupId={selectedGroupId}
           programmes={programmes}
           epgMap={epgMap}
-          playlistName={activePlaylist?.name ?? ''}
-          groupName={groupMap.get(playingChannel.groupId) ?? 'Live TV'}
+          playlistName={single ? '' : (activePlaylist?.name ?? '')}
+          groupName={single ? 'Single stream' : (groupMap.get(playingChannel.groupId) ?? 'Live TV')}
           epg={activeEpg}
           resolution={resolution}
           tracks={playerTracks}
@@ -1854,7 +2042,7 @@ export function App() {
           sleepMinutes={sleepMinutes}
           favourite={favourites.includes(playingChannel.id)}
           paused={paused}
-          menuHidden={settings.menuHidden}
+          menuHidden={single ? [...settings.menuHidden, 'guide', 'recent', 'multiview', 'favourite'] : settings.menuHidden}
           infoCard={settings.infoCard}
           infoGroup={settings.infoGroup}
           infoShowClock={settings.infoShowClock}
@@ -1872,6 +2060,7 @@ export function App() {
           onSelectGroup={setSelectedGroupId}
           onSelectChannel={(ch) => startChannel(ch, true)}
           onSelectSection={(sec) => {
+            multiRef.current.fromPlayer = sec === 'multi';
             setActiveChoice(null);
             setOverlayMode('none');
             setFullscreen(false);
@@ -1907,6 +2096,13 @@ export function App() {
             setOverlayMode('none');
             setFullscreen(false);
           }}
+          onOpenCatchup={() => {
+            closePlayer();
+            setUnderlay('live');
+            setSection('live');
+            setCatchupChannel(playingChannel);
+          }}
+          onPlayCatchup={playCatchup}
           onOpenSettings={() => {
             setActiveChoice(null);
             setOverlayMode('none');
@@ -1914,6 +2110,15 @@ export function App() {
             setSection('settings');
           }}
           onInteraction={bumpOverlayTimer}
+        />
+      )}
+
+      {pointer && fullscreen && !single && !vodPlayback && !playerLocked && !settingsOpen && !activeChoice && (overlayMode === 'info' || overlayMode === 'options') && (
+        <PlayerPointerBar
+          onBack={closePlayer}
+          onChannels={() => setOverlayMode('channels')}
+          onZap={zapChannel}
+          onOptions={() => setOverlayMode((m) => (m === 'options' ? 'info' : 'options'))}
         />
       )}
 
@@ -1973,7 +2178,7 @@ export function App() {
         onClearEpg={() => void handleClearEpg()}
         onNotify={showToast}
         onRestored={() => {
-          setFavourites(loadFavourites());
+          readOwn();
           void openPlaylist(activePlaylist?.id ?? null);
         }}
       />
@@ -2024,13 +2229,21 @@ export function App() {
 
       {/* Add Playlist Modal */}
       <AddPlaylistModal
-        open={showAddPlaylist}
+        open={showAddPlaylist && !isPlayerFullscreen}
+        onPlaySingle={playSingle}
+        savesStreams={settings.streamHistory}
         canClose={playlists.length > 0}
         onClose={() => setShowAddPlaylist(false)}
         onSynced={(pl) => {
           setShowAddPlaylist(false);
           void loadAll(pl.id).finally(endLoading);
           showToast(`Loaded ${pl.channelCount} channels · ${pl.movieCount ?? 0} movies · ${pl.seriesCount ?? 0} shows`);
+        }}
+        onRestored={(tell) => {
+          setShowAddPlaylist(false);
+          readOwn();
+          void openPlaylist(null);
+          showToast(tell);
         }}
       />
 

@@ -148,6 +148,65 @@ html[data-ui-version="v2"] .view-transition-container {
   z-index: 15;
 }
 
+/* Narrow windows: the centred bar would cover the buttons on the right, so it ends where they start. */
+@media (max-width: 1540px) {
+  .title-bar-content {
+    left: 8px;
+    right: 306px;
+    justify-content: flex-end;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .title-bar-unified {
+    min-width: 0;
+    pointer-events: auto;
+  }
+
+  /* The search box gives way first. */
+  .title-bar .title-bar-search-integrated {
+    flex-shrink: 1000;
+  }
+
+  .title-bar .title-bar-search-integrated .title-bar-search-input {
+    min-width: 24px;
+  }
+
+  /* Long languages: the names get shorter before anything is covered. */
+  .title-bar-segmented,
+  .title-bar .segmented-btn {
+    min-width: 0;
+  }
+
+  .title-bar .segmented-btn {
+    flex: 0 1 auto;
+  }
+
+  .title-bar .segmented-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 1100px) {
+  .title-bar .segmented-btn {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+
+  .title-bar .title-bar-search-integrated {
+    gap: 4px;
+    min-width: 90px;
+    padding: 0 4px;
+  }
+}
+
+@media (max-width: 960px) {
+  .title-bar .segmented-btn span {
+    display: none;
+  }
+}
+
 /* Unified Navigation Bar - Segmented Control + Search as one unit */
 .title-bar-unified {
   display: flex;

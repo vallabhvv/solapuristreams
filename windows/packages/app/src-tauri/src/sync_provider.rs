@@ -448,7 +448,7 @@ pub(crate) fn extract_m3u_attr(text: &str, keys: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_m3u_category_id, extract_m3u_attr, read_local_playlist_file};
+    use super::{create_m3u_category_id, extract_m3u_attr, is_stream_manifest, parse_m3u, read_local_playlist_file};
 
     #[test]
     fn reads_an_imported_playlist_and_strips_a_bom() {
@@ -466,6 +466,30 @@ mod tests {
         assert!(text.contains("url-tvg=\"http://epg.test/g.xml\""));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_headers_keys_names_and_every_guide_link() {
+        let list = parse_m3u(
+            "\u{feff}#EXTM3U url-tvg=\"http://a/1.xml,http://a/2.xml?x=1,2\" catchup=\"append\" catchup-correction=\"-1\"\n\
+             #EXTINF:-1 group-title=\"A, B\",News, Weather\n#EXTVLCOPT:http-referrer=http://r/\nhttp://h/1.ts\n\
+             #EXTINF:-1 catchup=\"none\",Camera\nRTSP://h/2\n\
+             #EXTM3U x-tvg-url=\"http://b/3.xml\"\n#EXTINF:-1,Last\nhttp://h/3.ts\n",
+            "s",
+        );
+        assert_eq!(list.epg_url.as_deref(), Some("http://a/1.xml,http://a/2.xml?x=1,2,http://b/3.xml"));
+        let [first, second, third] = &list.channels[..] else { panic!("{} channels", list.channels.len()) };
+        assert_eq!(first.name, "News, Weather");
+        assert_eq!(first.direct_url.as_deref(), Some("http://h/1.ts|Referer=http%3A%2F%2Fr%2F&catchup_correction=-1"));
+        assert_eq!((second.tv_archive, second.catchup_type.clone()), (Some(0), None));
+        assert_eq!((third.direct_url.as_deref(), third.tv_archive), (Some("http://h/3.ts"), Some(0)));
+    }
+
+    #[test]
+    fn a_page_has_no_channels_and_a_manifest_is_one_stream() {
+        assert!(parse_m3u("<html>Sorry</html>", "s").channels.is_empty());
+        assert!(is_stream_manifest("#EXTM3U\n#EXT-X-VERSION:3\n"));
+        assert!(!is_stream_manifest("#EXTM3U\n#EXTINF:-1,A\nhttp://h/1\n"));
     }
 
     #[test]
@@ -860,28 +884,116 @@ pub async fn sync_m3u_source(
         msg
     })?;
 
+    if is_stream_manifest(&content) {
+        return Err(ONE_STREAM.to_string());
+    }
+    let list = parse_m3u(&content, &source_id);
+    // A web page, an error text or an empty file must not empty the playlist the user has.
+    if list.channels.is_empty() {
+        return Err("The playlist has no channels".to_string());
+    }
+
+    let parsed_category_ids = list.categories.iter().map(|b| b.category_id.clone()).collect();
+    let result_cats = db_bulk_ops::bulk_upsert_categories(&state.db, list.categories).map_err(|e| e.to_string())?;
+
+    let parsed_channel_ids = list.channels.iter().map(|b| b.stream_id.clone()).collect();
+    let result_chans = db_bulk_ops::bulk_upsert_channels(&state.db, list.channels).map_err(|e| e.to_string())?;
+
+    info!("[M3U Sync] Competed successfully: {} categories, {} channels", result_cats.inserted + result_cats.updated, result_chans.inserted + result_chans.updated);
+
+    Ok(M3uSyncResult {
+        categories: result_cats,
+        channels: result_chans,
+        epg_url: list.epg_url,
+        parsed_channel_ids,
+        parsed_category_ids,
+    })
+}
+
+/// The frontend knows this text (`oneStream` in sync.ts).
+const ONE_STREAM: &str = "ONE_STREAM";
+
+/// Text that was opened as a playlist but is the manifest of one stream.
+fn is_stream_manifest(text: &str) -> bool {
+    let start = &text.as_bytes()[..text.len().min(4096)];
+    let start = String::from_utf8_lossy(start);
+    ["#EXT-X-", "<MPD", "<SmoothStreamingMedia"].iter().any(|mark| start.contains(mark))
+}
+
+struct M3uList {
+    channels: Vec<BulkChannel>,
+    categories: Vec<BulkCategory>,
+    /// The guide links of all header lines, separated by commas.
+    epg_url: Option<String>,
+}
+
+fn is_stream_url(line: &str) -> bool {
+    line.split_once("://").is_some_and(|(scheme, _)| {
+        matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "rtmp" | "rtmps" | "rtsp" | "rtsps" | "udp" | "rtp" | "mms" | "srt")
+    })
+}
+
+/// Where the channel's name starts: the first comma outside quotes, or the last comma when the quotes do not close.
+fn name_comma(extinf: &str) -> Option<usize> {
+    let mut in_quotes = false;
+    for (i, c) in extinf.char_indices() {
+        match c {
+            '"' => in_quotes = !in_quotes,
+            ',' if !in_quotes => return Some(i),
+            _ => {}
+        }
+    }
+    extinf.rfind(',')
+}
+
+/// `http://a/x.xml,http://b/y.xml` in its parts. A comma inside an address stays: the next part must be an address too.
+fn split_epg_urls(urls: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in urls.split(',') {
+        match out.last_mut() {
+            Some(last) if !part.trim_start().to_ascii_lowercase().starts_with("http") => {
+                last.push(',');
+                last.push_str(part);
+            }
+            _ => out.push(part.trim().to_string()),
+        }
+    }
+    out.retain(|url| !url.is_empty());
+    out
+}
+
+/// Same rules as `parseM3U` in m3u-parser.ts, which reads the playlists on this PC.
+fn parse_m3u(content: &str, source_id: &str) -> M3uList {
+    let source_id = source_id.to_string();
     let mut bulk_channels = Vec::new();
     let mut bulk_categories = Vec::new();
     let mut categories_map = HashMap::new();
     let mut seen_ids = HashSet::new();
+    let mut epg_urls: Vec<String> = Vec::new();
+    let mut stream_props: Vec<(String, String)> = Vec::new();
+    let mut header_correction = String::new();
 
     let mut current_extinf: Option<String> = None;
     let mut channel_counter = 0;
-    let mut epg_url: Option<String> = None;
     let mut header_catchup_type: Option<String> = None;
     let mut header_catchup_source: Option<String> = None;
     let mut header_catchup_days: Option<i32> = None;
 
     let extract_attr = extract_m3u_attr;
 
-    for line in content.lines().map(|l| l.trim()) {
+    for line in content.lines().map(|l| l.trim_start_matches('\u{feff}').trim()) {
         if line.is_empty() { continue; }
 
         if line.starts_with("#EXTM3U") {
-            let extracted_epg = extract_attr(line, &["url-tvg", "x-tvg-url"]);
-            if !extracted_epg.is_empty() {
-                epg_url = Some(extracted_epg);
+            // Files joined from several playlists have several header lines: the guide links of all are kept,
+            // the catch-up settings are those of the last one.
+            for url in split_epg_urls(&extract_attr(line, &["url-tvg", "x-tvg-url", "tvg-url", "url-epg", "epg-url"])) {
+                if !epg_urls.contains(&url) {
+                    epg_urls.push(url);
+                }
             }
+            (header_catchup_type, header_catchup_source, header_catchup_days) = (None, None, None);
+            header_correction = extract_attr(line, &["catchup-correction"]);
             let catchup_attr = extract_attr(line, &["catchup", "catchup-type", "catchup-mode"]);
             if !catchup_attr.is_empty() {
                 header_catchup_type = Some(catchup_attr);
@@ -913,11 +1025,13 @@ pub async fn sync_m3u_source(
         }
 
         if line.starts_with('#') {
+            stream_props.extend(crate::stream_address::props_from_line(line));
             continue;
         }
 
+        let mut props = std::mem::take(&mut stream_props);
         if let Some(extinf) = current_extinf.take() {
-            if line.starts_with("http://") || line.starts_with("https://") || line.starts_with("rtmp://") {
+            if is_stream_url(line) {
                 channel_counter += 1;
 
                 let duration_str = extinf[8..].split_whitespace().next().unwrap_or("-1").replace(",", "");
@@ -935,7 +1049,10 @@ pub async fn sync_m3u_source(
                 let catchup_days_attr = extract_attr(&extinf, &["catchup-days", "catchup-days-max", "catchup-range"]);
                 let timeshift_attr = extract_attr(&extinf, &["timeshift", "tvg-shift"]);
 
-                let catchup_type = if !catchup_attr.is_empty() {
+                let correction = extract_attr(&extinf, &["catchup-correction"]);
+                props.push(("catchup_correction".into(), if correction.is_empty() { header_correction.clone() } else { correction }));
+
+                let mut catchup_type = if !catchup_attr.is_empty() {
                     Some(catchup_attr)
                 } else if !timeshift_attr.is_empty() {
                     Some("shift".to_string())
@@ -943,17 +1060,22 @@ pub async fn sync_m3u_source(
                     header_catchup_type.clone()
                 };
 
-                let catchup_source = if !catchup_source_attr.is_empty() {
+                let mut catchup_source = if !catchup_source_attr.is_empty() {
                     Some(catchup_source_attr)
                 } else {
                     header_catchup_source.clone()
                 };
 
-                let catchup_days = catchup_days_attr.parse::<i32>().ok().or(header_catchup_days);
+                let mut catchup_days = catchup_days_attr.parse::<i32>().ok().or(header_catchup_days);
+
+                // The channel has no archive although the header gives one to all.
+                if catchup_type.as_deref().is_some_and(|t| ["0", "none", "disabled"].contains(&t.to_ascii_lowercase().as_str())) {
+                    (catchup_type, catchup_source, catchup_days) = (None, None, None);
+                }
 
                 let tv_archive = if catchup_type.is_some() || catchup_source.is_some() || catchup_days.is_some() { 1 } else { 0 };
 
-                let display_name = if let Some(comma_pos) = extinf.rfind(',') {
+                let display_name = if let Some(comma_pos) = name_comma(&extinf) {
                     extinf[comma_pos + 1..].trim().to_string()
                 } else {
                     format!("Channel {}", channel_counter)
@@ -999,7 +1121,7 @@ pub async fn sync_m3u_source(
                     custom_sid: None,
                     tv_archive: Some(tv_archive),
                     direct_source: None,
-                    direct_url: Some(line.to_string()),
+                    direct_url: Some(crate::stream_address::with_props(line, props)),
                     xmltv_id: None,
                     series_no: None,
                     live: Some(1),
@@ -1014,29 +1136,12 @@ pub async fn sync_m3u_source(
         }
     }
 
-    let mut parsed_category_ids = Vec::with_capacity(bulk_categories.len());
-    for b in &bulk_categories {
-        parsed_category_ids.push(b.category_id.clone());
+    M3uList {
+        channels: bulk_channels,
+        categories: bulk_categories,
+        epg_url: (!epg_urls.is_empty()).then(|| epg_urls.join(",")),
     }
-    let result_cats = db_bulk_ops::bulk_upsert_categories(&state.db, bulk_categories).map_err(|e| e.to_string())?;
-    
-    let mut parsed_channel_ids = Vec::with_capacity(bulk_channels.len());
-    for b in &bulk_channels {
-        parsed_channel_ids.push(b.stream_id.clone());
-    }
-    let result_chans = db_bulk_ops::bulk_upsert_channels(&state.db, bulk_channels).map_err(|e| e.to_string())?;
-
-    info!("[M3U Sync] Competed successfully: {} categories, {} channels", result_cats.inserted + result_cats.updated, result_chans.inserted + result_chans.updated);
-
-    Ok(M3uSyncResult {
-        categories: result_cats,
-        channels: result_chans,
-        epg_url,
-        parsed_channel_ids,
-        parsed_category_ids,
-    })
 }
-
 // ============================================================================
 // Sync VOD Movies
 // ============================================================================

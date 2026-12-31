@@ -2,7 +2,9 @@ import { useCallback, useRef, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import {
   useMultiview,
+  slotsOf,
   type LayoutMode,
+  type SlotId,
   type MultiviewEngineMode,
   type ViewerSlot,
   type MainSlot,
@@ -20,7 +22,7 @@ export interface SavedLayoutState {
     sourceName: string | null;
   };
   slots: {
-    id: 2 | 3 | 4;
+    id: SlotId;
     channelName: string | null;
     channelUrl: string | null;
     sourceName: string | null;
@@ -109,15 +111,10 @@ export function useLayoutPersistence(options: UseLayoutPersistenceOptions) {
       return currentState;
     }
 
-    // Start with master slots, overlay active current slots
-    const mergedSlots = masterState.slots.map((masterSlot) => {
-      const currentSlot = currentState.slots.find((s) => s.id === masterSlot.id);
-      // If slot is active now, use current data. Otherwise keep master data
-      if (currentSlot?.active) {
-        return currentSlot;
-      }
-      return masterSlot;
-    });
+    // Active windows as they are now, the others as they were (an older save knows fewer windows).
+    const mergedSlots = currentState.slots.map((slot) =>
+      slot.active ? slot : masterState.slots.find((s) => s.id === slot.id) ?? slot
+    );
 
     const updatedMasterState: SavedLayoutState = {
       ...currentState,
@@ -226,10 +223,8 @@ export function useLayoutPersistence(options: UseLayoutPersistenceOptions) {
           );
 
           // Determine which slots should be restored based on new layout
-          const slotsToRestore =
-            newLayout === 'pip'
-              ? savedState.slots.filter((s) => s.id === 2 && s.active && s.channelUrl)
-              : savedState.slots.filter((s) => s.active && s.channelUrl);
+          const windows: number[] = slotsOf(newLayout);
+          const slotsToRestore = savedState.slots.filter((s) => windows.includes(s.id) && s.active && s.channelUrl);
 
 
           // Only restore slots that aren't already active
@@ -249,7 +244,7 @@ export function useLayoutPersistence(options: UseLayoutPersistenceOptions) {
    * Send a channel to a slot with persistence
    */
   const sendToSlot = useCallback(
-    async (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName?: string | null) => {
+    async (slotId: SlotId, channelName: string, channelUrl: string, sourceName?: string | null) => {
 
       await baseSendToSlot(slotId, channelName, channelUrl, sourceName);
 
@@ -269,7 +264,7 @@ export function useLayoutPersistence(options: UseLayoutPersistenceOptions) {
    * Swap main with a slot with persistence
    */
   const swapWithMain = useCallback(
-    async (slotId: 2 | 3 | 4, currentSlots: ViewerSlot[]) => {
+    async (slotId: SlotId, currentSlots: ViewerSlot[]) => {
       const slot = currentSlots.find((s) => s.id === slotId);
       const oldMain = { ...mainSlotRef.current };
 
@@ -306,7 +301,7 @@ export function useLayoutPersistence(options: UseLayoutPersistenceOptions) {
    * Stop a slot with persistence
    */
   const stopSlot = useCallback(
-    async (slotId: 2 | 3 | 4) => {
+    async (slotId: SlotId) => {
       await baseStopSlot(slotId);
 
       if (enabled) {

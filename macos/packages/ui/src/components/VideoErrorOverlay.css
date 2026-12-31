@@ -25,24 +25,11 @@
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
 }
 
-.video-error-icon {
-    font-size: 3rem;
-    margin-bottom: 1rem;
-}
-
 .video-error-title {
     font-size: 1.5rem;
     font-weight: 600;
-    color: #ff4444;
+    color: var(--text-primary, #F1EFF4);
     margin: 0 0 0.5rem 0;
-}
-
-.video-error-message {
-    font-size: 1rem;
-    color: rgba(255, 255, 255, 0.9);
-    margin-bottom: 0.5rem;
-    line-height: 1.5;
-    font-weight: 500;
 }
 
 .video-error-advice {
@@ -50,17 +37,6 @@
     color: rgba(255, 255, 255, 0.7);
     margin-bottom: 1.5rem;
     line-height: 1.4;
-}
-
-.video-error-raw {
-    font-family: monospace;
-    font-size: 0.8rem;
-    color: rgba(255, 255, 255, 0.5);
-    background: rgba(0, 0, 0, 0.3);
-    padding: 0.5rem;
-    border-radius: 4px;
-    margin-bottom: 1.5rem;
-    word-break: break-all;
 }
 
 .video-error-dismiss {
@@ -91,26 +67,13 @@
     border: none;
 }
 
-.video-error-overlay.small .video-error-icon {
-    font-size: 2rem;
-    margin-bottom: 0.5rem;
-}
-
 .video-error-overlay.small .video-error-title {
     font-size: 1.1rem;
 }
 
-.video-error-overlay.small .video-error-message {
-    font-size: 0.8rem;
-    margin-bottom: 0.5rem;
-}
-
 .video-error-overlay.small .video-error-advice {
-    display: none;
-}
-
-.video-error-overlay.small .video-error-raw {
-    display: none;
+    font-size: 0.8rem;
+    margin-bottom: 0;
 }
 
 .video-error-overlay.small .video-error-dismiss {

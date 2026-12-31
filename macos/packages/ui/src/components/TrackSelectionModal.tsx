@@ -1,9 +1,11 @@
-import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bridge } from '../services/tauri-bridge';
 import { useSettingsStore } from '../stores/settingsStore';
 import { StoredChannel } from '../db';
+import { useMenuAnchor } from '../hooks/useMenuAnchor';
 import './TrackSelectionModal.css';
+import { useEscape } from '../hooks/useEscape';
 
 interface Track {
   id: number;
@@ -30,6 +32,8 @@ interface TrackSelectionModalProps {
 
 export function TrackSelectionModal({ isOpen, type, onClose, channel }: TrackSelectionModalProps) {
   const { t } = useTranslation('player');
+  const anchor = useMenuAnchor(isOpen, type);
+  useEscape(isOpen, onClose);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [ccTracks, setCcTracks] = useState<CCTrack[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -196,47 +200,32 @@ export function TrackSelectionModal({ isOpen, type, onClose, channel }: TrackSel
     return 1;
   };
 
-  const handleSelect = async (trackId: number) => {
+  // The choice is marked before the player has made it: with a live stream that can take a moment.
+  const choose = async (id: number, cc = false) => {
+    const before = { id: selectedId, cc: selectedCcId };
+    setSelectedId(cc ? null : id);
+    setSelectedCcId(cc ? id : null);
     try {
-      if (type === 'audio') {
-        await Bridge.setAudioTrack(trackId);
-      } else {
-        await Bridge.setSubtitleTrack(trackId, { userInitiated: true });
-      }
-      setSelectedId(trackId);
-      onClose();
+      if (type === 'audio') await Bridge.setAudioTrack(id);
+      else await Bridge.setSubtitleTrack(id, { userInitiated: true });
     } catch (e) {
       console.error('Failed to set track:', e);
+      setSelectedId(before.id);
+      setSelectedCcId(before.cc);
     }
   };
+  const handleSelect = (trackId: number) => choose(trackId);
+  // ID 0 disables the track in MPV
+  const handleDisable = () => choose(0);
+  const handleSelectCc = (trackId: number) => choose(trackId, true);
 
-  const handleDisable = async () => {
-    try {
-      // ID 0 disables the track in MPV
-      if (type === 'audio') {
-        await Bridge.setAudioTrack(0);
-      } else {
-        await Bridge.setSubtitleTrack(0, { userInitiated: true });
-      }
-      setSelectedId(0);
-      setSelectedCcId(null);
-      onClose();
-    } catch (e) {
-      console.error('Failed to disable track:', e);
-    }
-  };
-
-  const handleSelectCc = async (trackId: number) => {
-    try {
-      await Bridge.setSubtitleTrack(trackId, { userInitiated: true });
-      setSelectedCcId(trackId);
-      setSelectedId(null); // Clear regular subtitle selection
-      onClose();
-    } catch (e) {
-      console.error('Failed to set CC track:', e);
-    }
-  };
-
+  // The mark glides from the old choice to the new one.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [mark, setMark] = useState<{ top: number; height: number }>();
+  useLayoutEffect(() => {
+    const row = listRef.current?.querySelector<HTMLElement>('.track-item.selected');
+    setMark(row ? { top: row.offsetTop, height: row.offsetHeight } : undefined);
+  }, [selectedId, selectedCcId, tracks, ccTracks, loading, activeTab, currentDevice, isOpen]);
   // Track rows are keyboard focus targets, so
   // they also need keyboard activation (Enter/Space) like a real button.
   const handleTrackKeyDown = (e: ReactKeyboardEvent<HTMLElement>, action: () => void) => {
@@ -411,8 +400,8 @@ export function TrackSelectionModal({ isOpen, type, onClose, channel }: TrackSel
     : (activeTab === 'tracks' ? 'Audio Tracks' : 'Audio Devices');
 
   return (
-    <div className="track-modal-overlay" onClick={onClose}>
-      <div className="track-modal" onClick={(e) => e.stopPropagation()}>
+    <div className={`track-modal-overlay${anchor ? ' anchored' : ''}`} onClick={onClose}>
+      <div className="track-modal" style={anchor} onClick={(e) => e.stopPropagation()}>
         <div className="track-modal-header">
           <h3>{title}</h3>
           <button className="track-modal-close" onClick={onClose}>×</button>
@@ -450,7 +439,8 @@ export function TrackSelectionModal({ isOpen, type, onClose, channel }: TrackSel
           </div>
         )}
 
-        <div className="track-modal-content">
+        <div className="track-modal-content" ref={listRef}>
+          {mark && !loading && <span className="track-mark" style={{ transform: `translateY(${mark.top}px)`, height: mark.height }} />}
           {loading ? (
             <div className="track-modal-loading">{t('loading')}</div>
           ) : (

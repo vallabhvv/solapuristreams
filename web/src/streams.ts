@@ -1,6 +1,8 @@
-// Which player opens an address. mpegts.js and hls.js read the stream themselves, so the provider must allow websites;
-// the browser's own player ("native") needs no permission, but only knows HLS and movie files.
-export type Engine = 'ts' | 'hls' | 'native';
+// Which player opens an address. mpegts.js, hls.js and Shaka (dash.ts) read the stream themselves, so the provider must allow
+// websites; the browser's own player ("native") needs no permission, but only knows HLS and movie files.
+import { manifestOf, type Manifest } from './tv/services/streamAddress.ts';
+
+export type Engine = 'ts' | 'hls' | 'dash' | 'native';
 export interface Step {
   engine: Engine;
   url: string;
@@ -25,19 +27,23 @@ export function hlsTwin(url: string): string | null {
 }
 
 /** Which players to try for an address, and what each opens. */
-export function planFor(url: string, can: Can, hint?: string): Step[] {
+export function planFor(url: string, can: Can, hint?: Manifest): Step[] {
+  // rtsp, rtmp, udp: no browser plays them.
+  if (/^(?!https?:)[a-z][\w+.-]*:\/\//i.test(url)) return [];
   const path = url.split(/[?#]/)[0].toLowerCase();
-  const query = url.toLowerCase();
+  const kind = manifestOf(url, hint);
   const plan: Step[] = [];
   const add = (engine: Engine, to: string | null = url) => {
-    if (!to || (engine === 'ts' && !can.ts) || (engine === 'hls' && !can.mse)) return;
+    if (!to || (engine === 'ts' && !can.ts) || ((engine === 'hls' || engine === 'dash') && !can.mse)) return;
     plan.push({ engine, url: to });
   };
   const twin = hlsTwin(url);
-  // DASH plays only where the browser has its own player for it (most TVs).
-  if (hint === 'mpd' || path.endsWith('.mpd') || query.includes('format=mpd')) add('native');
-  else if (/\.(mp4|m4v|mkv|webm|mov|avi|mp3|aac|flac|ogg|wmv|flv)$/.test(path)) add('native');
-  else if (hint === 'hls' || path.endsWith('.m3u8') || /(output|extension|type|format)=(m3u8|hls)/.test(query)) {
+  if (kind === 'mpd' || kind === 'ism') {
+    add('dash');
+    // Some TVs know it themselves.
+    add('native');
+  } else if (/\.(mp4|m4v|mkv|webm|mov|avi|mp3|aac|flac|ogg|wmv|flv)$/.test(path)) add('native');
+  else if (kind === 'hls') {
     add('hls');
     if (/\/live\/.+\.m3u8$/.test(path)) add('ts', url.replace(/\.m3u8/i, '.ts'));
     add('native');

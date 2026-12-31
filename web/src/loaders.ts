@@ -4,6 +4,7 @@ import mpegts from 'mpegts.js';
 import { tapFor } from './downloads';
 import { report } from './net';
 import { SoundFixer, type CanPlay } from './sound';
+import { manifestType } from './tv/services/streamAddress';
 
 function canPlay(): CanPlay {
   const knows = (codec: string) => {
@@ -21,6 +22,13 @@ const exact = (b: Uint8Array): ArrayBuffer => (b.byteLength === b.buffer.byteLen
 /** Sound that is being converted now, for the PC layout's Info panel. */
 export const converting: { kind: string | null } = { kind: null };
 
+/** The server sent something else than the stream it was asked for: a list (`is:hls`, `is:mpd`, `is:ism`) or a message (`is:page`). */
+function kindOfAnswer(first: Uint8Array): string | null {
+  const head = new TextDecoder().decode(first.subarray(0, 1000));
+  return manifestType(head) ?? (/^\s*(<|\{)/.test(head) ? 'page' : null);
+}
+export const answerWas = (message: string | undefined): string | undefined => /^is:(\w+)$/.exec(message ?? '')?.[1];
+
 // The package describes these values as an object type instead of strings.
 type LoaderError = mpegts.LoaderErrors;
 
@@ -36,7 +44,7 @@ export function secondsAhead(video: HTMLVideoElement): number {
  * A recording comes much faster than it is watched, and few servers can go on in the middle of one: with `ahead` it is
  * read only as fast as needed, over one connection.
  */
-export function tsLoader(ahead?: () => number): mpegts.CustomLoaderConstructor {
+export function tsLoader(ahead?: () => number, own?: Record<string, string>): mpegts.CustomLoaderConstructor {
   let fixer = new SoundFixer(canPlay());
   /** Position in the stream, as the server counts and as the player counts: converted sound has another size. */
   let received = 0;
@@ -69,7 +77,7 @@ export function tsLoader(ahead?: () => number): mpegts.CustomLoaderConstructor {
         left = null;
       }
       const at = this.seeker.getConfig(url, { from: received, to: range.to });
-      const res = await fetch(at.url, { headers: at.headers as HeadersInit, credentials: 'omit', referrerPolicy: 'no-referrer', signal: this.stop.signal });
+      const res = await fetch(at.url, { headers: { ...own, ...at.headers } as HeadersInit, credentials: 'omit', referrerPolicy: 'no-referrer', signal: this.stop.signal });
       if (!res.ok || !res.body) {
         this._status = mpegts.LoaderStatus.kError;
         this.onError?.(mpegts.LoaderErrors.HTTP_STATUS_CODE_INVALID as unknown as LoaderError, { code: res.status, msg: res.statusText });
@@ -101,6 +109,13 @@ export function tsLoader(ahead?: () => number): mpegts.CustomLoaderConstructor {
         const { done, value } = await reader.read();
         if (done) break;
         this._status = mpegts.LoaderStatus.kBuffering;
+        if (received === 0 && value[0] !== 0x47) {
+          const what = kindOfAnswer(value);
+          if (what) {
+            void reader.cancel().catch(() => {});
+            throw new Error(`is:${what}`);
+          }
+        }
         received += value.length;
         tap?.give(value);
         give(await fixer.push(value));

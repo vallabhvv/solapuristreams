@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { isOkHeld, isOkKey } from '../services/heldOk';
+import { pageRect } from '../services/pointer';
 import { moveFocusInList } from '../services/spatialNav';
 
 export interface TvMenuItem {
@@ -17,6 +18,8 @@ interface Props {
   title: string;
   subtitle?: string;
   items: TvMenuItem[];
+  /** The item it belongs to (pageRect): the menu opens beside it. Without one: the element that has the highlight. */
+  anchor?: ReturnType<typeof pageRect>;
   onDismiss: () => void;
 }
 
@@ -24,13 +27,29 @@ interface Props {
  * Exact Android TV long-press context popup menu (TvOptionsMenu.kt):
  * 264px compact card with title, subtitle, hairline divider, and 40px focusable rows.
  */
-export function TvOptionsMenu({ title, subtitle, items: first, onDismiss }: Props) {
+export function TvOptionsMenu({ title, subtitle, items: first, anchor, onDismiss }: Props) {
   const [items, setItems] = useState(first);
   useEffect(() => {
     if (items !== first) cardRef.current?.querySelector<HTMLElement>('.tv-focusable')?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const [opener] = useState(() => {
+    const el = document.activeElement;
+    return anchor ?? (el && el !== document.body && el.getBoundingClientRect().height < window.innerHeight / 2 ? pageRect(el) : null);
+  });
+  // Below the item (above it near the bottom), a little to the right; always whole on the screen.
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const screen = card?.parentElement && pageRect(card.parentElement);
+    if (!card || !screen || !opener) return;
+    const [w, h, edge] = [card.offsetWidth, card.offsetHeight, 16];
+    const below = opener.bottom + 4;
+    const y = below + h > screen.bottom - edge ? opener.top - h - 4 : below;
+    card.style.position = 'absolute';
+    card.style.left = `${Math.max(edge, Math.min(opener.left + 10, screen.right - w - edge))}px`;
+    card.style.top = `${Math.max(edge, Math.min(y, screen.bottom - h - edge))}px`;
+  }, [items, opener]);
   // Opened by a held OK: that OK (and its repeats) never chooses a row; the next press does.
   const blockOkRef = useRef(isOkHeld());
 
@@ -55,7 +74,6 @@ export function TvOptionsMenu({ title, subtitle, items: first, onDismiss }: Prop
         position: 'fixed',
         top: 0, right: 0, bottom: 0, left: 0,
         zIndex: 65,
-        background: 'rgba(0, 0, 0, 0.35)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -92,19 +110,19 @@ export function TvOptionsMenu({ title, subtitle, items: first, onDismiss }: Prop
           }
         }}
         style={{
-          width: 280,
-          maxHeight: 380,
+          width: 264,
+          maxHeight: '78%',
           borderRadius: 10,
           background: 'var(--surface)',
           border: '1px solid var(--divider)',
           boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
-          padding: '6px 0',
+          padding: '6px 0 3px',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
         }}
       >
-        <div style={{ padding: '4px 14px 2px', fontSize: 14, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <div style={{ padding: '4px 14px 2px', fontSize: 15, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {title}
         </div>
         {subtitle && (
@@ -113,7 +131,7 @@ export function TvOptionsMenu({ title, subtitle, items: first, onDismiss }: Prop
           </div>
         )}
         <div style={{ margin: '6px 0 4px', height: 1, background: 'rgba(255,255,255,0.08)' }} />
-        <div className="no-scrollbar" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '0 6px' }}>
+        <div className="no-scrollbar" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '3px 6px' }}>
           {items.map((item) => {
             const Icon = item.icon;
             return (
@@ -137,8 +155,8 @@ export function TvOptionsMenu({ title, subtitle, items: first, onDismiss }: Prop
                   display: 'flex',
                   alignItems: 'center',
                   gap: 10,
-                  fontSize: 14,
-                  fontWeight: 500,
+                  fontSize: 15,
+                  fontWeight: 400,
                   textAlign: 'left',
                   flexShrink: 0,
                 }}

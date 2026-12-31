@@ -11,6 +11,10 @@ function supportsFlexGap(): boolean {
   return ok;
 }
 
+// A rule for each size: the children cannot take it from a variable, their own containers set the same one.
+const sizes = new Set<string>();
+const css = document.createElement('style');
+
 function mark(el: Element): void {
   const style = (el as HTMLElement).style;
   if (!style || !style.display.includes('flex')) return;
@@ -18,19 +22,17 @@ function mark(el: Element): void {
   if (!row) return;
   const down = style.flexDirection.startsWith('column');
   const size = down ? row : (column ?? row);
-  if (style.getPropertyValue('--flex-gap') !== size) style.setProperty('--flex-gap', size);
   const name = down ? 'data-gap-down' : 'data-gap-across';
-  if (!el.hasAttribute(name)) {
-    el.removeAttribute(down ? 'data-gap-across' : 'data-gap-down');
-    el.setAttribute(name, '');
-  }
+  if (el.getAttribute(name) === size) return;
+  el.removeAttribute(down ? 'data-gap-across' : 'data-gap-down');
+  el.setAttribute(name, size);
+  if (sizes.has(size)) return;
+  sizes.add(size);
+  css.append(`[data-gap-across="${size}"]>*+*{margin-left:${size}}[data-gap-down="${size}"]>*+*{margin-top:${size}}`);
 }
 
 export function installOldBrowserFixes(): void {
   if (supportsFlexGap()) return;
-  const css = document.createElement('style');
-  css.textContent =
-    '[data-gap-across]>*+*{margin-left:var(--flex-gap)}[data-gap-down]>*+*{margin-top:var(--flex-gap)}';
   document.head.append(css);
   const markAll = (node: Node) => {
     if (!(node instanceof Element)) return;

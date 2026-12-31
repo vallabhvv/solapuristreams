@@ -8,6 +8,8 @@ import java.text.Normalizer
  * 2. For playlist channels without a guide id, match the XMLTV display names against channel names
  *    (quality tags like HD/FHD/4K and punctuation ignored). Such matches are reported in [assignedByName]
  *    so the caller can store the XMLTV id on the channel.
+ * 3. Playlist channels whose guide id is not in the guide (many playlists number their channels their own way) are
+ *    matched by name too: [linkByName] for every channel, once the guide's channels are known.
  * Channels are [add]ed one by one and little is kept of each: huge playlists filled the memory of small TVs here.
  */
 class GuideMatcher(channels: List<Row> = emptyList()) {
@@ -17,6 +19,14 @@ class GuideMatcher(channels: List<Row> = emptyList()) {
     private val otherSpellings = HashMap<String, MutableSet<String>>() // normalised id -> its further keys (rare)
     private val unmatched = NameIndex()
     private val resolved = HashMap<String, Set<String>>() // normalised xmltv id -> playlist keys
+
+    // Of the guide being read: its channel ids, its channels by the hash of their names, and the keys matched by name.
+    private val guideIds = HashSet<String>()
+    private val guideNames = HashMap<Long, String>()
+    private val linked = HashMap<String, MutableSet<String>>()
+
+    /** Playlist keys that got programmes from a guide read before: [linkByName] leaves them alone. */
+    val served = HashSet<String>()
 
     /** channelId -> xmltv id assigned by display-name matching. */
     val assignedByName = LinkedHashMap<String, String>()
@@ -39,12 +49,23 @@ class GuideMatcher(channels: List<Row> = emptyList()) {
 
     val hasAnyKeys: Boolean get() = keyByNormId.isNotEmpty() || unmatched.size > 0
 
+    /** Another guide is read now. */
+    fun startGuide() {
+        guideIds.clear()
+        guideNames.clear()
+        linked.clear()
+        resolved.clear()
+    }
+
     /** Called for each `<channel>`: links unmatched playlist channels by display name. */
     fun onChannel(xmltvId: String, displayNames: List<String>) {
         val norm = normalizeId(xmltvId)
+        guideIds += norm
+        val names = displayNames.map(::normalizeName).filter { it.isNotEmpty() }
+        names.forEach { guideNames.putIfAbsent(hash(it), norm) }
         if (keyByNormId.containsKey(norm)) return
-        for (name in displayNames) {
-            val ids = unmatched.take(normalizeName(name)).ifEmpty { null } ?: continue
+        for (name in names) {
+            val ids = unmatched.take(name).ifEmpty { null } ?: continue
             ids.forEach { assignedByName[it] = xmltvId }
             keyByNormId[norm] = xmltvId
             resolved.remove(norm)
@@ -52,13 +73,19 @@ class GuideMatcher(channels: List<Row> = emptyList()) {
         }
     }
 
+    /** A playlist channel, after the guide's channels: when the guide does not know its id, it gets the guide of its name. */
+    fun linkByName(row: Row) {
+        val key = row.epgChannelId?.trim()?.ifEmpty { null } ?: return
+        if (key in served || normalizeId(key) in guideIds) return
+        val name = normalizeName(row.name).ifEmpty { return }
+        guideNames[hash(name)]?.let { linked.getOrPut(it) { LinkedHashSet() } += key }
+    }
+
     /** Playlist guide keys that should receive programmes of this XMLTV channel (empty if none). */
     fun keysFor(xmltvChannelId: String): Set<String> {
         val norm = normalizeId(xmltvChannelId)
-        return resolved.getOrPut(norm) { keyByNormId[norm]?.let { setOf(it) + otherSpellings[norm].orEmpty() } ?: emptySet() }
+        return resolved.getOrPut(norm) { setOfNotNull(keyByNormId[norm]) + otherSpellings[norm].orEmpty() + linked[norm].orEmpty() }
     }
-
-    val matchedKeyCount: Int get() = keyByNormId.size
 
     /** Channel ids by name, with a 64-bit hash kept in place of each name. */
     private class NameIndex {
@@ -92,12 +119,12 @@ class GuideMatcher(channels: List<Row> = emptyList()) {
                 }
             }
         }
-
-        /** FNV-1a. */
-        private fun hash(s: String): Long = s.fold(-3750763034362895579L) { h, c -> (h xor c.code.toLong()) * 1099511628211L }
     }
 
     companion object {
+        /** FNV-1a. */
+        private fun hash(s: String): Long = s.fold(-3750763034362895579L) { h, c -> (h xor c.code.toLong()) * 1099511628211L }
+
         fun normalizeId(id: String): String = id.trim().lowercase()
 
         private val qualityTags = Regex("""\b(hd|fhd|uhd|sd|4k|hevc|h265|1080p|720p)\b""")

@@ -11,6 +11,7 @@ import {
   RotateCw,
   SkipForward,
 } from 'lucide-react';
+import { useVodClock, type VodClock } from '../services/vodClock';
 import type { DisplayMode, VodPlaybackRequest } from '../types';
 import { formatTimeMs } from './VodDetails';
 import type { PlayerTrackState } from './LiveVideoPlayer';
@@ -21,15 +22,16 @@ import type { PlayerOverlayMode } from './PlayerOverlay';
 interface Props {
   vod: VodPlaybackRequest;
   mode: PlayerOverlayMode;
-  positionMs: number;
-  durationMs: number;
+  /** Where the video is; only this overlay redraws with it. */
+  clock: VodClock;
   skipSecs: number;
   paused: boolean;
   speed: number;
   displayMode: DisplayMode;
   audioDelayMs: number;
   sleepMinutes: number;
-  favourite: boolean;
+  /** Null: nothing that can be a favourite (a single stream). */
+  favourite: boolean | null;
   menuHidden?: string[];
   infoShowClock: boolean;
   infoMedia: boolean;
@@ -69,8 +71,7 @@ interface Props {
 export function VodPlayerOverlay({
   vod,
   mode,
-  positionMs,
-  durationMs,
+  clock,
   skipSecs,
   paused,
   speed,
@@ -107,12 +108,17 @@ export function VodPlayerOverlay({
   onDismissNextBubble,
   onInteraction,
 }: Props) {
+  const { positionMs, durationMs } = useVodClock(clock);
   const playPauseRef = useRef<HTMLButtonElement | null>(null);
   const nextBubbleRef = useRef<HTMLButtonElement | null>(null);
 
+  const chipRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (mode === 'info' && !activeChoice) {
-      const t = window.setTimeout(() => playPauseRef.current?.focus(), 50);
+      const t = window.setTimeout(() => {
+        (chipRef.current?.isConnected ? chipRef.current : playPauseRef.current)?.focus();
+        chipRef.current = null;
+      }, 50);
       return () => window.clearTimeout(t);
     }
   }, [mode, activeChoice]);
@@ -257,7 +263,7 @@ export function VodPlayerOverlay({
           onClick: () => onActiveChoiceChange('sleep'),
         }
       : null,
-    !hiddenSet.has('favourite')
+    !hiddenSet.has('favourite') && favourite !== null
       ? {
           id: 'favourite',
           icon: Heart,
@@ -450,7 +456,10 @@ export function VodPlayerOverlay({
           </div>
         )}
 
-        {/* Seek Bar */}
+        {/* Seek Bar (a live stream has none) */}
+        {vod.single && durationMs === 0 ? (
+          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text2)' }}>● Live</div>
+        ) : (
         <div
           onKeyDown={(e) => {
             if (vodChips.length === 0 && e.keyCode === 40) {
@@ -513,6 +522,7 @@ export function VodPlayerOverlay({
             {durationMs > 0 ? `−${formatTimeMs(remainingMs)}` : '--:--'}
           </span>
         </div>
+        )}
 
         {/* Exact Android TV VOD Quick Chips (Speed, Sleep timer, Favourite) */}
         {vodChips.length > 0 && (
@@ -524,6 +534,7 @@ export function VodPlayerOverlay({
                 onModeChange('options');
               }
             }}
+            data-player-buttons
             style={{ display: 'flex', gap: 8 }}
           >
             {vodChips.map((chip) => {
@@ -532,7 +543,10 @@ export function VodPlayerOverlay({
                 <button
                   key={chip.id}
                   type="button"
-                  onClick={chip.onClick}
+                  onClick={(e) => {
+                    chipRef.current = e.currentTarget;
+                    chip.onClick();
+                  }}
                   className="tv-focusable tv-pill-focus"
                   style={{
                     height: 36,

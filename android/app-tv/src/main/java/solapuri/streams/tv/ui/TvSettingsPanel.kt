@@ -52,6 +52,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 import solapuri.streams.brand.Brand
 import solapuri.streams.core.designsystem.StreamsThemeExtras
@@ -357,20 +359,38 @@ private fun SettingItemRow(
         is SetInfo -> SettingRow(item.title, item.value, modifier) {}
         is SetMove -> {
             val active = moving == item.id
+            // The row in the hand is lifted and tips the way it moves, then swings back.
+            val lifted = androidx.compose.animation.core.animateFloatAsState(if (active) 1f else 0f, solapuri.streams.core.designsystem.StreamsMotion.bouncy(), label = "lift")
+            val tilt = remember { androidx.compose.animation.core.Animatable(0f) }
+            val scope = rememberCoroutineScope()
+            val move = { step: Int ->
+                item.onMove(step)
+                onMoved()
+                scope.launch {
+                    tilt.animateTo(if (step > 0) -9f else 9f, androidx.compose.animation.core.tween(70))
+                    tilt.animateTo(0f, solapuri.streams.core.designsystem.StreamsMotion.bouncy())
+                }
+                Unit
+            }
             val side = remember { solapuri.streams.core.data.RemotePress() }
             SettingRow(
                 item.title,
-                if (active) "▲ ▼ move · Hold ◀ top, ▶ bottom · OK drop" else null,
-                modifier.onPreviewKeyEvent { e ->
+                if (active) "▲ ▼ move · Hold ◀︎ top, ▶︎ bottom · OK drop" else null,
+                modifier.graphicsLayer {
+                    rotationX = tilt.value
+                    rotationZ = tilt.value * 0.08f
+                    scaleX = 1f + 0.03f * lifted.value
+                    scaleY = 1f + 0.03f * lifted.value
+                }.onPreviewKeyEvent { e ->
                     if (!active) return@onPreviewKeyEvent false
                     val k = e.nativeKeyEvent
                     val down = k.action == android.view.KeyEvent.ACTION_DOWN
                     val step = if (k.repeatCount > 0) solapuri.streams.core.data.heldStep(k.eventTime - k.downTime, rowCount) else 1
                     when (k.keyCode) {
-                        android.view.KeyEvent.KEYCODE_DPAD_UP -> { if (down) { item.onMove(-step); onMoved() }; true }
-                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) { item.onMove(step); onMoved() }; true }
+                        android.view.KeyEvent.KEYCODE_DPAD_UP -> { if (down) move(-step); true }
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) move(step); true }
                         android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> side.handle(k, hasLong = true) { long ->
-                            if (long) { item.onMove(if (k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -rowCount else rowCount); onMoved() }
+                            if (long) move(if (k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -rowCount else rowCount)
                             true
                         }
                         else -> false

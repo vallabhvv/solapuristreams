@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
 import { useDownloadStore } from '../stores/downloadStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { useUIStore } from '../stores/uiStore';
 import { matchesSearch } from '../utils/searchNormalization';
 import i18n, { translateNativeError } from '../i18n';
 import './DownloadsPage.css';
@@ -193,7 +194,8 @@ interface DownloadsListProps {
 
 function DownloadsList({ onPlay }: DownloadsListProps) {
     useTranslation();
-    const [searchQuery, setSearchQuery] = useState('');
+    const searchQuery = useUIStore((s) => s.downloadsSearchQuery);
+    const setSearchQuery = useUIStore((s) => s.setDownloadsSearchQuery);
     const [showPosters, setShowPosters] = useState<boolean>(() => {
         try {
             return localStorage.getItem(POSTERS_PREF_KEY) !== 'false';

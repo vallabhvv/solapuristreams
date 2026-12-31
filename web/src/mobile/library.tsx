@@ -1,16 +1,17 @@
 // Playlists, their content, the guide, favourites and settings for the phone layout (saved where the TV layout saves them).
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isFilePlaylist, syncPlaylist, syncXmltvEpg } from '../tv/services/clients';
+import { guideSources, isFilePlaylist, syncPlaylist, syncXmltvEpg } from '../tv/services/clients';
 import { applyGroupCustomization } from '../tv/services/groups';
 import { keepSaved } from '../tv/services/keepSaved';
 import {
-  deletePlaylist, deleteWatchProgress, getPlaylistContent, getPlaylists, getProgrammes, getWatchProgressMap, loadChannelRenames, loadFavourites,
-  loadPlaylistGroupCustom, loadRecent, loadSettings, saveChannelRename, pushRecent, rewritePlaylistChannelUrls, saveFavourites, savePlaylistData, saveProgrammes,
+  deletePlaylist, deleteWatchProgress, getPlaylistContent, getPlaylistLive, getPlaylists, getPlaylistVod, getProgrammes, getWatchProgressMap, loadChannelRenames, loadFavourites,
+  loadPlaylistGroupCustom, loadRecent, loadSettings, ownSettings, saveChannelRename, pushRecent, rewritePlaylistChannelUrls, saveFavourites, savePlaylistData, saveProgrammes,
   saveSettings, saveWatchProgress, updatePlaylistRecord,
 } from '../tv/services/storage';
 import { oneConnection } from '../film';
 import { endLoading } from '../loading';
 import { hiddenByPin, setGrace, useParental } from '../parental';
+import { appPlaylistsReady } from '../sharedPlaylists';
 import { applyTheme } from '../tv/services/theme';
 import type { AppSettings, Channel, Group, Movie, Playlist, Programme, Series, VodGroup, WatchProgress } from '../tv/types';
 
@@ -32,15 +33,18 @@ interface Content {
   vodGroups: VodGroup[];
   movies: Movie[];
   series: Series[];
+  /** The films and series are still being read. */
+  vodLoading: boolean;
 }
 
-const EMPTY: Content = { groups: [], channels: [], vodGroups: [], movies: [], series: [] };
+const EMPTY: Content = { groups: [], channels: [], vodGroups: [], movies: [], series: [], vodLoading: false };
 
 function useLibraryState() {
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [content, setContent] = useState<Content>(EMPTY);
+  const opened = useRef<{ id: string; turn: number }>({ id: '', turn: 0 });
   const [programmes, setProgrammes] = useState<Programme[]>([]);
   const [progress, setProgress] = useState<Map<string, WatchProgress>>(new Map());
   const [favourites, setFavourites] = useState<string[]>(loadFavourites);
@@ -68,6 +72,14 @@ function useLibraryState() {
     });
   }, []);
 
+  /** Settings, favourites and more were changed in the storage: by a backup, an update or a deleted playlist. */
+  const readOwn = useCallback(() => {
+    setSettings(loadSettings());
+    setFavourites(loadFavourites());
+    setRecent(loadRecent());
+    setRenames(loadChannelRenames());
+  }, []);
+
   useEffect(() => {
     document.documentElement.style.setProperty('zoom', String(applyTheme(settings)));
     setGrace(settings.pinGraceMin);
@@ -83,13 +95,15 @@ function useLibraryState() {
 
   const refreshGuide = useCallback(
     async (pl: Playlist, channels: Channel[], tell = false) => {
-      if (guideBusy.current || (pl.kind !== 'xtream' && !pl.customEpgUrl)) return;
-      const ids = new Set(channels.map((c) => c.epgId).filter((id): id is string => Boolean(id)));
-      if (ids.size === 0) return;
+      if (guideBusy.current) return;
+      if (guideSources(pl).length === 0) {
+        if (tell) notify('This playlist has no TV guide');
+        return;
+      }
       guideBusy.current = true;
       setEpgSyncing(true);
       try {
-        const list = await syncXmltvEpg(pl, ids);
+        const list = await syncXmltvEpg(pl, channels);
         await saveProgrammes(pl.id, list);
         const updated = { ...pl, epgUpdatedAt: Date.now() };
         await updatePlaylistRecord(updated);
@@ -113,14 +127,20 @@ function useLibraryState() {
       setPlaylists(list);
       const chosen = list.find((p) => p.id === id && !p.disabled) ?? list.find((p) => !p.disabled) ?? list[0];
       if (!chosen) {
+        opened.current = { id: '', turn: opened.current.turn + 1 };
         setContent(EMPTY);
         setProgrammes([]);
         setProgress(new Map());
         setReady(true);
         return null;
       }
-      const [next, guide, seen] = await Promise.all([getPlaylistContent(chosen.id), getProgrammes(chosen.id), getWatchProgressMap(chosen.id)]);
-      setContent(next);
+      const [next, guide, seen] = await Promise.all([getPlaylistLive(chosen.id), getProgrammes(chosen.id), getWatchProgressMap(chosen.id)]);
+      // The channels show at once; the films follow. After an update the old ones stay until then.
+      const same = opened.current.id === chosen.id;
+      const turn = opened.current.turn + 1;
+      opened.current = { id: chosen.id, turn };
+      setContent((cur) => (same ? { ...cur, ...next } : { ...EMPTY, ...next, vodLoading: true }));
+      void getPlaylistVod(chosen.id).catch(() => ({})).then((vod) => turn === opened.current.turn && setContent((cur) => ({ ...cur, ...vod, vodLoading: false })));
       setProgrammes(guide);
       setProgress(seen);
       const saved = loadSettings();
@@ -141,8 +161,8 @@ function useLibraryState() {
         const synced = await syncPlaylist(pl);
         const incomplete = Object.keys(synced.failed ?? {}).length > 0;
         const { result, kept } = incomplete ? keepSaved(synced, await getPlaylistContent(pl.id)) : { result: synced, kept: [] };
-        const { updateIntervalHours, updateOnStart, disabled } = pl;
-        await savePlaylistData({ ...result.playlist, updateIntervalHours, updateOnStart, disabled }, result.groups, result.channels, result.vodGroups, result.movies, result.series);
+        await savePlaylistData({ ...result.playlist, ...ownSettings(pl) }, result.groups, result.channels, result.vodGroups, result.movies, result.series);
+        readOwn();
         await open(loadSettings().activePlaylistId ?? pl.id);
         const note = kept.length > 0 ? ` · the server did not send the ${kept.join(' and ')}, the saved ones were kept` : '';
         if (!background || note) notify(`${pl.name} updated${note}`);
@@ -154,11 +174,11 @@ function useLibraryState() {
         setSyncingId(null);
       }
     },
-    [notify, open],
+    [notify, open, readOwn],
   );
 
   useEffect(() => {
-    void open(loadSettings().activePlaylistId).then((pl) => {
+    void appPlaylistsReady().then(() => open(loadSettings().activePlaylistId)).then((pl) => {
       if (!pl || pl.disabled || isFilePlaylist(pl)) return;
       if (pl.updateOnStart || Date.now() - pl.updatedAt > (pl.updateIntervalHours ?? 24) * 3600_000) void refreshPlaylist(pl, true);
     });
@@ -190,10 +210,12 @@ function useLibraryState() {
   const channels = useMemo(() => {
     const hidden = new Set([...(custom?.hiddenLiveIds ?? []), ...lockedLive]);
     const days = playlist?.catchupDays;
-    const list = content.channels
-      .filter((c) => !hidden.has(c.groupId))
-      .map((c) => (renames[c.id] || (days && c.catchupDays) ? { ...c, name: renames[c.id] ?? c.name, catchupDays: c.catchupDays && (days ?? c.catchupDays) } : c));
-    if (settings.guideSort === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+    // With 100,000 channels only what is needed.
+    const shown = hidden.size ? content.channels.filter((c) => !hidden.has(c.groupId)) : content.channels;
+    const list = days || Object.keys(renames).length
+      ? shown.map((c) => (renames[c.id] || (days && c.catchupDays) ? { ...c, name: renames[c.id] ?? c.name, catchupDays: c.catchupDays && (days ?? c.catchupDays) } : c))
+      : shown;
+    if (settings.guideSort === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name));
     return list;
   }, [content.channels, custom, lockedLive, playlist?.catchupDays, renames, settings.guideSort]);
 
@@ -204,7 +226,7 @@ function useLibraryState() {
     for (const c of channels) counts.set(c.groupId, (counts.get(c.groupId) ?? 0) + 1);
     const own = custom ? applyGroupCustomization(content.groups, custom.hiddenLiveIds, custom.liveSort, settings.groupSortDefault, custom.liveOrder) : content.groups;
     const list: GroupItem[] = [];
-    if (settings.showFavoritesGroup) list.push({ id: FAVOURITES, name: 'Favourites', count: channels.filter((c) => favouriteSet.has(c.id)).length });
+    if (settings.showFavoritesGroup) list.push({ id: FAVOURITES, name: 'Favourites', count: favouriteSet.size ? channels.filter((c) => favouriteSet.has(c.id)).length : 0 });
     if (settings.showRecentGroup) list.push({ id: RECENT, name: 'Recent', count: recent.length });
     if (settings.showAllGroup) list.push({ id: ALL, name: 'All channels', count: channels.length });
     return [...list, ...own.map((g) => ({ id: g.id, name: g.name, count: counts.get(g.id) ?? 0, locked: lockedLive.has(g.id) }))];
@@ -224,7 +246,7 @@ function useLibraryState() {
           : applyGroupCustomization(own, custom.hiddenSeriesIds, custom.seriesSort, settings.groupSortDefault, custom.seriesOrder);
       return [
         { id: ALL, name: 'All', count: items.length },
-        { id: FAVOURITES, name: 'Favourites', count: items.filter((m) => favouriteSet.has(m.id)).length },
+        { id: FAVOURITES, name: 'Favourites', count: favouriteSet.size ? items.filter((m) => favouriteSet.has(m.id)).length : 0 },
         { id: RECENT, name: 'Continue watching', count: 0 },
         ...sorted.map((g) => ({ id: g.id, name: g.name, count: counts.get(g.id) ?? 0, locked: locked.has(g.id) })),
       ];
@@ -271,8 +293,7 @@ function useLibraryState() {
     },
     renameChannel: (id: string, name: string) => setRenames({ ...saveChannelRename(id, name) }),
     restored: async () => {
-      setSettings(loadSettings());
-      setFavourites(loadFavourites());
+      readOwn();
       await openPlaylist(loadSettings().activePlaylistId ?? '');
     },
     groupsChanged: () => setGroupsRev((v) => v + 1),
@@ -296,7 +317,8 @@ function useLibraryState() {
     },
     removePlaylist: async (id: string) => {
       await deletePlaylist(id);
-      await open(null);
+      readOwn();
+      await open(playlist?.id === id ? null : playlist?.id);
       notify('Playlist removed');
     },
     toggleFavourite: (id: string) => {
@@ -309,8 +331,9 @@ function useLibraryState() {
       setRecent(pushRecent(id, settings.recentCount));
       updateSettings({ lastChannelId: id });
     },
-    saveProgress: (entry: WatchProgress) => {
-      setProgress((prev) => new Map(prev).set(entry.id, entry));
+    /** Saved while a film runs; the screens learn it when the player closes (`tell`), so that they are not drawn again and again. */
+    saveProgress: (entry: WatchProgress, tell: boolean) => {
+      if (tell) setProgress((prev) => new Map(prev).set(entry.id, entry));
       void saveWatchProgress(entry);
     },
     forgetProgress: (ids: string[]) => {

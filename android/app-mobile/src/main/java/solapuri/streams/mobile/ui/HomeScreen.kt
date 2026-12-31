@@ -82,7 +82,7 @@ import java.util.Calendar
 import java.util.Date
 
 /** Where a dashboard tile leads. */
-enum class HomeDestination { LIVE, MOVIES, SERIES, GUIDE, CATCH_UP, MULTI, SEARCH, SETTINGS, ADD_PLAYLIST, DOWNLOADS, MYLIST }
+enum class HomeDestination { LIVE, MOVIES, SERIES, GUIDE, CATCH_UP, MULTI, SEARCH, SETTINGS, ADD_PLAYLIST, DOWNLOADS, MYLIST, STREAM }
 
 /**
  * Phone/tablet home: brand header (tap the playlist name to switch playlists), greeting with the time and date,
@@ -168,15 +168,16 @@ fun HomeScreen(onOpen: (HomeDestination) -> Unit, onOpenDetails: (ContinueItem) 
                 val quick = listOf(
                     QuickAction("TV Guide", StreamsLineIcons.Calendar, HomeDestination.GUIDE),
                     QuickAction("Catch-up", StreamsLineIcons.History, HomeDestination.CATCH_UP),
-                    QuickAction("Multi-screen", StreamsLineIcons.Grid, HomeDestination.MULTI),
+                    QuickAction("Multiview", StreamsLineIcons.Grid, HomeDestination.MULTI),
                     // Search is also in the header, so this tile opens Downloads (downloads and recordings).
                     QuickAction("Downloads", StreamsLineIcons.Download, HomeDestination.DOWNLOADS),
                     QuickAction("My list", StreamsLineIcons.Heart, HomeDestination.MYLIST),
+                    QuickAction("Single stream", StreamsLineIcons.Link, HomeDestination.STREAM),
                     QuickAction("Playlists", StreamsLineIcons.Playlist, null),
                     QuickAction("Settings", StreamsLineIcons.Settings, HomeDestination.SETTINGS),
                 )
                 if (wide) {
-                    // Landscape: one row of seven tiles.
+                    // Landscape: one row of tiles.
                     Row(horizontalArrangement = Arrangement.spacedBy(StreamsDimens.CardGap)) {
                         quick.forEachIndexed { i, a ->
                             QuickTileWide(a.label, a.icon, { if (a.destination == null) showPlaylists = true else onOpen(a.destination) }, Modifier.weight(1f).staggeredEnter(5 + i))
@@ -460,7 +461,7 @@ private fun PlaylistSheet(
     val extras = StreamsThemeExtras.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     StreamsBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 16.dp)) {
             Text("Playlists", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             names.forEach { (id, name) ->
                 val active = id == activeId

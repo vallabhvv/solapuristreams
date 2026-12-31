@@ -1,5 +1,7 @@
 import type { Channel, Category, Season, Episode } from '@solapuri/core';
-import CryptoJS from 'crypto-js';
+import MD5 from 'crypto-js/md5';
+import SHA1 from 'crypto-js/sha1';
+import SHA256 from 'crypto-js/sha256';
 import { universalFetch, universalFetchJson } from './fetch-utils';
 import {
     STALKER_MAX_RETRIES,
@@ -197,20 +199,20 @@ export class StalkerClient {
     }
 
     private generateSerial(mac: string): string {
-        return CryptoJS.MD5(mac).toString().substring(0, 13).toUpperCase();
+        return MD5(mac).toString().substring(0, 13).toUpperCase();
     }
 
     private generateDeviceId(mac: string): string {
-        return CryptoJS.SHA256(mac).toString().toUpperCase();
+        return SHA256(mac).toString().toUpperCase();
     }
 
     private generateSignature(): string {
         const data = `${this.config.mac}${this.serial}${this.deviceId}${this.deviceId2}`;
-        return CryptoJS.SHA256(data).toString().toUpperCase();
+        return SHA256(data).toString().toUpperCase();
     }
 
     private generateRandomValue(): string {
-        return CryptoJS.lib.WordArray.random(20).toString(CryptoJS.enc.Hex);
+        return Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, '0')).join('');
     }
 
     /**
@@ -725,7 +727,7 @@ export class StalkerClient {
             hw_version: '1.7-BD-00',
             not_valid_token: '0',
             metrics: this.generateMetrics(),
-            hw_version_2: CryptoJS.SHA1(this.config.mac).toString(),
+            hw_version_2: SHA1(this.config.mac).toString(),
             timestamp: Math.floor(Date.now() / 1000).toString(),
             api_signature: '262',
             prehash: '',

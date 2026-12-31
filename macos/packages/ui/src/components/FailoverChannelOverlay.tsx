@@ -349,6 +349,7 @@ export function FailoverChannelOverlay({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         setIsOpen(false);
       }
     };

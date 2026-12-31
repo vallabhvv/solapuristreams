@@ -51,6 +51,9 @@ Object.defineProperty(globalThis, 'window', {
   writable: true,
 });
 
+// A strong PC, whatever machine runs the tests.
+vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
+
 type StoreModule = typeof import('../settingsStore');
 type HydrationModule = typeof import('../settingsStoreHydration');
 let useSettingsStore: StoreModule['useSettingsStore'];
@@ -274,6 +277,42 @@ describe('settings store hydration', () => {
     const secondMigrationWrites = mockUpdate.mock.calls.filter(([patch]) =>
       (patch as Record<string, unknown>).v3DefaultMigrated === true);
     expect(secondMigrationWrites).toHaveLength(0);
+  });
+
+  it('gives a weak PC the lighter settings once and respects later choices', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 4, deviceMemory: 8 });
+    const boot = async () => {
+      vi.resetModules();
+      ({ useSettingsStore } = await import('../settingsStore'));
+      ({ ensureSettingsHydration } = await import('../settingsStoreHydration'));
+      ensureSettingsHydration();
+      await vi.waitFor(() => expect(useSettingsStore.getState().layoutSettingsLoaded).toBe(true));
+      return useSettingsStore.getState();
+    };
+    try {
+      // Fresh install: nothing stored yet.
+      let s = await boot();
+      expect(s.mpvQuality).toBe('performance');
+      expect(s.disableThemeBackdropBlur).toBe(true);
+      expect(storageBackend).toMatchObject({ epgSyncConcurrency: 1, timeshiftCacheBytes: 134_217_728 });
+
+      // Next start: the timeshift migration keeps the smaller size, the user's change stays.
+      Object.assign(storageBackend, { mpvQuality: 'balanced', disableThemeBackdropBlur: false });
+      s = await boot();
+      expect(s.mpvQuality).toBe('balanced');
+      expect(s.disableThemeBackdropBlur).toBe(false);
+      expect(s.timeshiftCacheBytes).toBe(134_217_728);
+
+      // Upgrade: a value the user chose before is not touched.
+      delete storageBackend.lightPcDefaultsApplied;
+      Object.assign(storageBackend, { mpvQuality: 'quality', timeshiftCacheBytes: 536_870_912 });
+      s = await boot();
+      expect(s.mpvQuality).toBe('quality');
+      expect(s.timeshiftCacheBytes).toBe(536_870_912);
+      expect(s.disableThemeBackdropBlur).toBe(true);
+    } finally {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 8 });
+    }
   });
 
   it('never rewrites a stored Tile Layout choice, including full-bleed', async () => {

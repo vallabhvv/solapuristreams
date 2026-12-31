@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import i18n, { translateNativeError } from '../i18n';
 import { useSettingsStore } from './settingsStore';
+import { videoExtension } from '../utils/videoExtension';
 
 export interface DownloadItem {
   id: string;
@@ -139,8 +140,7 @@ export const useDownloadStore = create<DownloadState>()(
           } else {
             const { downloadsPath, separateDownloadFolders } = useSettingsStore.getState();
 
-            const isHls = url.includes('.m3u8') || url.includes('/mono.m3u8');
-            const ext = isHls ? 'mkv' : 'mp4';
+            const ext = videoExtension(url, 'mkv');
             const sanitizedTitle = title.replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
 
             if (downloadsPath) {

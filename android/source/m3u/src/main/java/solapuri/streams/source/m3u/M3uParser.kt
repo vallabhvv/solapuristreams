@@ -23,10 +23,20 @@ data class M3uEntry(
     val tvgName: String? get() = attributes["tvg-name"].nullIfBlank()
     val logo: String? get() = attributes["tvg-logo"].nullIfBlank() ?: attributes["logo"].nullIfBlank()
     val channelNumber: Int? get() = attributes["tvg-chno"]?.trim()?.toIntOrNull()
+    /** How the archive is played ("append", "default", "shift", "xc", "flussonic"...), null when the playlist has none. */
+    val catchup: String? get() = catchupMode.takeUnless { noCatchup }
+    private val catchupMode: String? get() = attributes["catchup"].nullIfBlank() ?: attributes["catchup-type"].nullIfBlank()
+    private val noCatchup: Boolean get() = catchupMode?.lowercase() in setOf("0", "none", "disabled")
+    val catchupSource: String? get() = attributes["catchup-source"].nullIfBlank()
+    val catchupCorrection: String? get() = attributes["catchup-correction"].nullIfBlank()
     val catchupDays: Int
-        get() = attributes["catchup-days"]?.trim()?.toIntOrNull()
-            ?: attributes["timeshift"]?.trim()?.toIntOrNull()
-            ?: 0
+        get() = if (noCatchup) 0 else listOf("catchup-days", "tvg-rec", "timeshift").firstNotNullOfOrNull { attributes[it]?.trim()?.toIntOrNull() }
+            ?: if (catchup != null || catchupSource != null) DEFAULT_ARCHIVE_DAYS else 0
+
+    private companion object {
+        /** The playlist gives a way to play the archive but not its length. */
+        const val DEFAULT_ARCHIVE_DAYS = 7
+    }
 }
 
 data class M3uStats(val entries: Int, val skippedLines: Int, val hadHeader: Boolean)
@@ -39,6 +49,7 @@ class M3uReader(reader: Reader) {
     private val buffered = reader as? BufferedReader ?: BufferedReader(reader, 64 * 1024)
     private var first = true
     private var pendingInfo: ExtInf? = null
+    private var catchupDefaults: Map<String, String> = emptyMap()
     private var pendingGroup: String? = null
     private var pendingUserAgent: String? = null
     private val pendingProps = ArrayList<Pair<String, String>>()
@@ -56,7 +67,7 @@ class M3uReader(reader: Reader) {
 
     /** Guide (XMLTV) URLs announced in the header; several may be comma-separated. */
     val guideUrls: List<String>
-        get() = listOfNotNull(headerAttributes["url-tvg"], headerAttributes["x-tvg-url"])
+        get() = GUIDE_NAMES.mapNotNull { headerAttributes[it] }
             .flatMap { it.split(',') }
             .map { it.trim() }
             .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
@@ -77,7 +88,12 @@ class M3uReader(reader: Reader) {
             when {
                 line.startsWith("#EXTM3U", ignoreCase = true) -> {
                     hadHeader = true
-                    headerAttributes = ATTRIBUTE_REGEX.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
+                    // Several playlists in one file have a header each: nothing of the first ones is lost.
+                    val more = HEADER_REGEX.findAll(line).associate { m -> m.groupValues[1].lowercase() to m.groupValues.drop(2).firstOrNull { it.isNotEmpty() }.orEmpty().trim() }
+                    catchupDefaults = oneName(more.filterKeys { it in CATCHUP_NAMES })
+                    headerAttributes = more.toMutableMap().also { all ->
+                        headerAttributes.forEach { (k, v) -> all[k] = if (k in GUIDE_NAMES && k in all) v + "," + all[k] else all[k] ?: v }
+                    }
                 }
                 line.startsWith("#EXTINF:", ignoreCase = true) -> pendingInfo = parseExtInf(line.substring(8))
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> pendingGroup = line.substring(8).trim().ifEmpty { null }
@@ -100,7 +116,8 @@ class M3uReader(reader: Reader) {
                     val entry = M3uEntry(
                         title = title,
                         url = line,
-                        attributes = info?.attributes ?: emptyMap(),
+                        // Catch-up settings in the header are for every channel that has none of its own.
+                        attributes = info?.attributes.orEmpty().let { own -> if (catchupDefaults.isEmpty()) own else catchupDefaults + oneName(own) },
                         durationSecs = info?.duration ?: -1,
                         group = info?.attributes?.get("group-title")?.trim()?.ifEmpty { null } ?: pendingGroup,
                         userAgent = pendingUserAgent,
@@ -116,6 +133,9 @@ class M3uReader(reader: Reader) {
             }
         }
     }
+
+    /** "catchup-type" is another name for "catchup": under one name, a channel's own setting replaces the header's. */
+    private fun oneName(attributes: Map<String, String>) = attributes["catchup-type"]?.takeIf { "catchup" !in attributes }?.let { attributes + ("catchup" to it) } ?: attributes
 
     private data class ExtInf(val duration: Int, val attributes: Map<String, String>, val title: String)
 
@@ -153,6 +173,10 @@ class M3uReader(reader: Reader) {
 
     private companion object {
         val ATTRIBUTE_REGEX = Regex("""([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)"""")
+        /** As above, also with single quotes or none (the header has no title to mix them up with). */
+        val HEADER_REGEX = Regex("""([A-Za-z0-9_\-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))""")
+        val GUIDE_NAMES = listOf("url-tvg", "x-tvg-url", "tvg-url", "url-epg", "epg-url", "url-xml")
+        val CATCHUP_NAMES = setOf("catchup", "catchup-type", "catchup-source", "catchup-days", "catchup-correction")
         val URL_SCHEMES = setOf("http", "https", "rtmp", "rtmps", "rtsp", "udp", "rtp", "mms")
     }
 }

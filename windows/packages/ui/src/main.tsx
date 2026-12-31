@@ -8,6 +8,7 @@ import { SourceVersionProvider } from './contexts/SourceVersionContext';
 import { I18nextProvider } from 'react-i18next';
 import i18n, { i18nReady } from './i18n';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { loadLaterParts } from './components/later';
 import { RecoveryScreen } from './components/RecoveryScreen';
 import { getDbHealth, isDbUnhealthy, RECOVERY_SCREEN_ENABLED, type DbHealth } from './services/recovery';
 import { installSafeStorage } from './services/safeStorage';
@@ -101,3 +102,5 @@ i18nReady.then(() => ReactDOM.createRoot(document.getElementById('root')!).rende
     </ErrorBoundary>
   </React.StrictMode>
 ));
+
+setTimeout(loadLaterParts, 5000);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchMovieDetails, fetchSeriesDetails } from '../services/clients';
+import { isUnfinished } from '../services/progress';
 import type {
   Episode,
   Movie,
@@ -82,8 +83,7 @@ export function MovieDetailsScreen({
     };
   }, [movie, playlist]);
 
-  const canResume =
-    progress && progress.positionMs > 10_000 && (!progress.durationMs || progress.positionMs < progress.durationMs * 0.92);
+  const canResume = isUnfinished(progress);
 
   const metaChips = [
     details.releaseDate?.slice(0, 4),
@@ -94,12 +94,15 @@ export function MovieDetailsScreen({
   return (
     <div style={{ position: 'relative', height: '100%', borderRadius: 16, overflow: 'hidden', background: 'var(--bg)' }}>
       {/* Backdrop */}
-      <div style={{ position: 'absolute', inset: 0, opacity: 0.42 }}>
+      <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0.42 }}>
         <Artwork url={details.backdrop ?? details.movie.poster} title={movie.name} backdrop />
         <div
           style={{
             position: 'absolute',
-            inset: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
             background:
               'linear-gradient(90deg, var(--bg) 0%, rgba(18,17,21,0.90) 42%, rgba(18,17,21,0.52) 100%)',
           }}
@@ -108,7 +111,7 @@ export function MovieDetailsScreen({
 
       <div style={{ position: 'relative', zIndex: 2, padding: '26px 34px', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div style={{ display: 'flex', gap: 20, alignItems: 'flex-end' }}>
-          <div style={{ width: 140, aspectRatio: '2 / 3', borderRadius: 12, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
+          <div style={{ width: 140, height: 210, borderRadius: 12, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
             <Artwork url={details.movie.poster} title={movie.name} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
@@ -148,6 +151,9 @@ export function MovieDetailsScreen({
                 title: movie.name,
                 subtitle: details.genre,
                 streamUrl: movie.streamUrl,
+                headers: movie.headers,
+                manifest: movie.manifest,
+                drm: movie.drm,
                 startPositionMs: canResume ? progress.positionMs : 0,
               })
             }
@@ -219,6 +225,7 @@ export function SeriesDetailsScreen({
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
+  const favBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -233,9 +240,10 @@ export function SeriesDetailsScreen({
       .finally(() => {
         if (active) setLoading(false);
       });
-    setTimeout(() => playBtnRef.current?.focus(), 60);
+    const t = window.setTimeout(() => (playBtnRef.current ?? favBtnRef.current)?.focus(), 60);
     return () => {
       active = false;
+      window.clearTimeout(t);
     };
   }, [playlist, series]);
 
@@ -263,17 +271,26 @@ export function SeriesDetailsScreen({
     return details.episodes[0] ?? null;
   }, [details.episodes, progressMap]);
 
+  // The highlight waits on "Add to favourites" until the episodes are there, then goes to Play (unless it was moved).
+  const hasNext = nextUp !== null;
+  useEffect(() => {
+    if (hasNext && document.activeElement === favBtnRef.current) playBtnRef.current?.focus();
+  }, [hasNext]);
+
   const episodeFallback = details.series.cover ?? details.backdrop;
 
   return (
     <div style={{ position: 'relative', height: '100%', borderRadius: 16, overflow: 'hidden', background: 'var(--bg)' }}>
       {/* Backdrop */}
-      <div style={{ position: 'absolute', inset: 0, opacity: 0.42 }}>
+      <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0.42 }}>
         <Artwork url={details.backdrop ?? details.series.cover} title={series.name} backdrop />
         <div
           style={{
             position: 'absolute',
-            inset: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
             background:
               'linear-gradient(90deg, var(--bg) 0%, rgba(18,17,21,0.92) 45%, rgba(18,17,21,0.68) 100%)',
           }}
@@ -295,7 +312,7 @@ export function SeriesDetailsScreen({
         {/* Left: Series Info */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <div style={{ display: 'flex', gap: 18, alignItems: 'flex-end' }}>
-            <div style={{ width: 126, aspectRatio: '2 / 3', borderRadius: 12, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
+            <div style={{ width: 126, height: 189, borderRadius: 12, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
               <Artwork url={details.series.cover} title={series.name} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
@@ -328,10 +345,7 @@ export function SeriesDetailsScreen({
                 type="button"
                 onClick={() => {
                   const wp = progressMap.get(nextUp.id);
-                  const resumeMs =
-                    wp && wp.positionMs > 10_000 && (!wp.durationMs || wp.positionMs < wp.durationMs * 0.92)
-                      ? wp.positionMs
-                      : 0;
+                  const resumeMs = isUnfinished(wp) ? wp.positionMs : 0;
                   onPlayEpisode(nextUp, details.episodes, resumeMs);
                 }}
                 className="tv-focusable tv-pill-focus"
@@ -350,6 +364,7 @@ export function SeriesDetailsScreen({
             )}
 
             <button
+              ref={favBtnRef}
               type="button"
               onClick={onToggleFavourite}
               className="tv-focusable tv-pill-focus"
@@ -415,7 +430,7 @@ export function SeriesDetailsScreen({
                   key={ep.id}
                   type="button"
                   onClick={() => {
-                    const resumeMs = wp && wp.positionMs > 10_000 && frac < 0.92 ? wp.positionMs : 0;
+                    const resumeMs = isUnfinished(wp) ? wp.positionMs : 0;
                     onPlayEpisode(ep, details.episodes, resumeMs);
                   }}
                   className="tv-focusable"
@@ -430,7 +445,7 @@ export function SeriesDetailsScreen({
                     textAlign: 'left',
                   }}
                 >
-                  <div style={{ position: 'relative', width: 126, aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
+                  <div style={{ position: 'relative', width: 126, height: 71, borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
                     <Artwork url={ep.image} fallbackUrl={episodeFallback} title={ep.title} />
                     {frac > 0 && (
                       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, background: 'rgba(0,0,0,0.6)' }}>

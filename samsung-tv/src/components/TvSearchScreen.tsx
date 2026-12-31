@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Play } from 'lucide-react';
 import { createHeldOkState } from '../services/heldOk';
+import { TitleIndex } from '../services/search';
 import { isImeCancelKey, isImeDoneKey } from '../services/tizen';
 import type { Channel, Movie, Series } from '../types';
 import { ChannelTile, PosterTile } from './MediaTiles';
@@ -30,6 +31,24 @@ function saveSearchHistory(list: string[]): void {
     // ignore storage errors
   }
 }
+
+/** The titles of a list in memory, ready a moment after Search opens. */
+function useTitles(list: Array<{ name: string }>): TitleIndex | null {
+  const [made, setMade] = useState<{ list: unknown; index: TitleIndex } | null>(null);
+  useEffect(() => {
+    let open = true;
+    void TitleIndex.build(list).then((index) => open && setMade({ list, index }));
+    return () => {
+      open = false;
+    };
+  }, [list]);
+  return made?.list === list ? made.index : null;
+}
+
+/** With fewer titles than this that contain the text, the closest ones are shown as well. */
+const FEW = 6;
+const MAX_POSTERS = 28;
+const MAX_CHANNELS = 36;
 
 interface Props {
   query: string;
@@ -123,25 +142,39 @@ export function TvSearchScreen({
   };
 
   const trimmed = query.trim();
-  const q = trimmed.toLowerCase();
+  const q = trimmed.length >= 2 ? trimmed.toLowerCase() : '';
 
-  const matchedMovies = useMemo(
-    () => (q.length >= 2 ? movies.filter((m) => m.name.toLowerCase().includes(q)).slice(0, 28) : []),
-    [movies, q],
-  );
-  const matchedSeries = useMemo(
-    () => (q.length >= 2 ? series.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 28) : []),
-    [series, q],
-  );
-  const matchedChannels = useMemo(() => {
-    if (q.length < 2) return [];
-    const list = channels.filter((c) => c.name.toLowerCase().includes(q) || String(c.number) === q);
-    if (favoritesFirst) {
-      const favSet = new Set(favourites);
-      list.sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
-    }
-    return list.slice(0, 36);
-  }, [channels, favoritesFirst, favourites, q]);
+  const movieTitles = useTitles(movies);
+  const seriesTitles = useTitles(series);
+  const channelTitles = useTitles(channels);
+  const ready = movieTitles !== null && seriesTitles !== null && channelTitles !== null;
+
+  const exact = useMemo(() => {
+    if (!q || !movieTitles || !seriesTitles || !channelTitles) return { movies: [], series: [], channels: [] };
+    const chs = channelTitles.containing(q, favoritesFirst ? 1000 : MAX_CHANNELS);
+    // A number finds the channel with that number first.
+    const byNumber = /^\d+$/.test(q) ? channels.findIndex((c) => c.number === Number(q)) : -1;
+    if (byNumber >= 0) chs.unshift(byNumber);
+    if (favoritesFirst) chs.sort((a, b) => Number(favSet.has(channels[b].id)) - Number(favSet.has(channels[a].id)));
+    return { movies: movieTitles.containing(q, MAX_POSTERS), series: seriesTitles.containing(q, MAX_POSTERS), channels: [...new Set(chs)].slice(0, MAX_CHANNELS) };
+  }, [channelTitles, channels, favSet, favoritesFirst, movieTitles, q, seriesTitles]);
+
+  // Misspelt titles: looked for once the typing rests, and only for lists with few exact ones.
+  const [near, setNear] = useState<{ q: string; movies: number[]; series: number[]; channels: number[] } | null>(null);
+  useEffect(() => {
+    if (q.length < 3 || !movieTitles || !seriesTitles || !channelTitles) return;
+    const t = window.setTimeout(() => {
+      const more = (index: TitleIndex, found: number[]) => (found.length < FEW ? index.close(q, 20) : []);
+      setNear({ q, movies: more(movieTitles, exact.movies), series: more(seriesTitles, exact.series), channels: more(channelTitles, exact.channels) });
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [channelTitles, exact, movieTitles, q, seriesTitles]);
+
+  const pick = <T,>(list: T[], found: number[], close?: number[]) => [...new Set([...found, ...(close ?? [])])].map((i) => list[i]).filter(Boolean);
+  const nearNow = near?.q === q ? near : null;
+  const matchedMovies = pick(movies, exact.movies, nearNow?.movies);
+  const matchedSeries = pick(series, exact.series, nearNow?.series);
+  const matchedChannels = pick(channels, exact.channels, nearNow?.channels);
 
   const totalMatches = matchedMovies.length + matchedSeries.length + matchedChannels.length;
 
@@ -240,7 +273,7 @@ export function TvSearchScreen({
           )
         ) : totalMatches === 0 ? (
           <div style={{ paddingTop: 18, fontSize: 16, color: 'var(--text2)' }}>
-            No results for &ldquo;{trimmed}&rdquo;
+            {ready && (nearNow || q.length < 3) ? <>Nothing found for &ldquo;{trimmed}&rdquo;</> : 'Searching…'}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

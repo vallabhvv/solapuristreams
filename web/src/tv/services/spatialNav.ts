@@ -26,10 +26,21 @@ export function moveSpatialFocus(dir: NavDirection, scope?: HTMLElement | null):
   const cx = cur.left + cur.width / 2;
   const cy = cur.top + cur.height / 2;
 
+  // A form (data-nav-rows): Up and Down go to the next row, whatever stands in it.
+  let row = candidates;
+  if (scope?.dataset.navRows && (dir === 'UP' || dir === 'DOWN')) {
+    const away = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      return dir === 'DOWN' ? r.top - cur.bottom : cur.top - r.bottom;
+    };
+    const next = Math.min(...candidates.map(away).filter((d) => d > -4));
+    row = candidates.filter((el) => away(el) > -4 && away(el) < next + cur.height / 2);
+  }
+
   let best: HTMLElement | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
 
-  for (const el of candidates) {
+  for (const el of row) {
     if (el === active) continue;
     const r = el.getBoundingClientRect();
     const tx = r.left + r.width / 2;

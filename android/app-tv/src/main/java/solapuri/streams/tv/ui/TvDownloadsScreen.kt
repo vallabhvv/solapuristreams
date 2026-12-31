@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.tv.material3.LocalContentColor
 import androidx.compose.material.icons.filled.Refresh
@@ -52,11 +54,17 @@ fun TvDownloadsScreen() {
     val extras = StreamsThemeExtras.current
     var folder by remember { mutableStateOf<TvMediaFolder?>(null) }
     val visible = jobs.filter { it.status != MediaStatus.CANCELLED }
+    // The first row is highlighted when the page opens, not the one level with the menu item.
+    val first = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(320)
+        runCatching { first.requestFocus() }
+    }
 
     // End margin: the focused row (which grows a little) stays clear of the screen edge.
     Column(Modifier.fillMaxSize().background(extras.surfaces.background).padding(end = 48.dp)) {
         Text(
-            folder?.label ?: "Downloads",
+            folder?.label ?: TvSection.DOWNLOADS.label,
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
@@ -78,16 +86,18 @@ fun TvDownloadsScreen() {
                     ListItem(
                         selected = false,
                         onClick = { folder = item },
-                        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+                        modifier = Modifier.then(if (item == TvMediaFolder.entries.first()) Modifier.focusRequester(first) else Modifier).onFocusChanged { focused = it.isFocused },
                         headlineContent = { Text(item.label) },
                         supportingContent = {
                             val saved = inFolder.filter { it.status == MediaStatus.DONE }
                             val active = inFolder.filter { it.active }
+                            val scheduled = inFolder.count { it.status == MediaStatus.SCHEDULED }
                             Text(
                                 when {
                                     active.isNotEmpty() && item.kind == MediaKind.RECORDING -> "Recording now · ${Texts.bytes(active.sumOf { it.bytes })}"
                                     active.isNotEmpty() -> "${active.size} downloading"
-                                    saved.isNotEmpty() -> "${saved.size} saved · ${Texts.bytes(saved.sumOf { it.bytes })}"
+                                    saved.isNotEmpty() -> "${saved.size} saved · ${Texts.bytes(saved.sumOf { it.bytes })}" + if (scheduled > 0) " · $scheduled scheduled" else ""
+                                    scheduled > 0 -> "$scheduled scheduled"
                                     else -> item.emptyHint
                                 },
                                 maxLines = 1,
@@ -172,6 +182,7 @@ private fun TvMediaJobRow(job: MediaJob, onPlay: () -> Unit, onStop: () -> Unit,
                 recording && job.active -> "OK to stop" to solapuri.streams.core.designsystem.StreamsPalette.live
                 job.active -> "OK to pause" to extras.textSecondary
                 job.status == MediaStatus.PAUSED -> "OK to resume" to extras.focusRing
+                job.status == MediaStatus.SCHEDULED -> "OK to cancel" to extras.textSecondary
                 job.status == MediaStatus.FAILED -> "OK for options" to extras.textSecondary
                 else -> "" to extras.textSecondary
             }
@@ -186,6 +197,7 @@ private fun TvMediaJobRow(job: MediaJob, onPlay: () -> Unit, onStop: () -> Unit,
                     add(TvMenuItem("Play", androidx.compose.material.icons.Icons.Filled.PlayArrow, onClick = onPlay))
                     add(TvMenuItem("Delete", solapuri.streams.core.designsystem.StreamsIcons.Delete, danger = true, onClick = onDelete))
                 }
+                job.status == MediaStatus.SCHEDULED -> add(TvMenuItem("Cancel recording", androidx.compose.material.icons.Icons.Filled.Close, danger = true, onClick = onDelete))
                 recording && job.active -> add(TvMenuItem("Stop recording", solapuri.streams.core.designsystem.StreamsIcons.Stop, danger = true, onClick = onStop))
                 job.active -> {
                     add(TvMenuItem("Pause download", solapuri.streams.core.designsystem.StreamsLineIcons.Pause, onClick = onPause))
@@ -205,6 +217,7 @@ private fun TvMediaJobRow(job: MediaJob, onPlay: () -> Unit, onStop: () -> Unit,
     }
 }
 private fun tvJobStatus(job: MediaJob): String = when (job.status) {
+    MediaStatus.SCHEDULED -> Texts.scheduled(job)
     MediaStatus.QUEUED -> "Waiting to download…"
     MediaStatus.RUNNING -> if (job.kind == MediaKind.RECORDING) "Recording · ${Texts.bytes(job.bytes)}" else job.error ?: "Downloading · ${Texts.downloadProgress(job.bytes, job.totalBytes, job.speedBytesPerSec)}"
     MediaStatus.PAUSED -> job.error ?: "Paused · ${Texts.downloadProgress(job.bytes, job.totalBytes, null)}"

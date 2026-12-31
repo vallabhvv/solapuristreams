@@ -34,6 +34,39 @@
   min-width: 0;
 }
 
+/* Search results: one button per playlist */
+.vod-browse__playlists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 20px 4px;
+  flex-shrink: 0;
+}
+
+.vod-browse__playlist {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: var(--bg-tertiary, #232228);
+  border: 1px solid var(--surface-border, #2B2A31);
+  border-radius: 999px;
+  color: var(--text-secondary, #ABA7B4);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.vod-browse__playlist:hover {
+  color: var(--text-primary, #F1EFF4);
+}
+
+.vod-browse__playlist.active {
+  background: rgba(164, 143, 216, 0.16);
+  border-color: var(--accent-primary, #A48FD8);
+  color: var(--text-accent, #C3B4EA);
+  font-weight: 600;
+}
+
 .vod-browse__category-name {
   font-size: 1rem;
   font-weight: 500;

@@ -141,7 +141,8 @@ pub struct MpvStatus {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(untagged)]
 enum MpvResponse {
-    Event { event: String, name: Option<String>, data: Option<Value> },
+    // `reason` and `file_error` belong to end-file: mpv puts them beside `event`, not into `data`.
+    Event { event: String, name: Option<String>, data: Option<Value>, reason: Option<String>, file_error: Option<String> },
     Response { request_id: u64, error: Option<String>, data: Option<Value> },
 }
 
@@ -537,18 +538,7 @@ async fn try_spawn_mpv<R: Runtime>(app: &AppHandle<R>, state: &tauri::State<'_, 
         }));
     }
 
-    // Wait for startup
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-
-    // Verify process is still alive before trying IPC
-    if !is_process_alive(pid) {
-        log::error!("[MPV] mpv process (pid={}) died during startup", pid);
-        kill_and_clear_state(state);
-        return Err(format!("mpv process (pid={}) died during startup. Check that target/debug/mpv.exe is valid and not blocked by antivirus.", pid));
-    }
-
-    // Connect to IPC
-    let connect_res = connect_ipc(app, state, &socket_path).await;
+    let connect_res = connect_ipc(app, state, &socket_path, pid).await;
 
     if connect_res.is_err() {
         log::error!("[MPV] IPC connection failed: {:?}", connect_res);
@@ -572,20 +562,20 @@ async fn connect_ipc<R: Runtime>(
     app: &AppHandle<R>,
     state: &tauri::State<'_, MpvState>,
     socket_path: &str,
+    pid: u32,
 ) -> Result<(), String> {
-    let stream = {
-        let mut retries = 5;
-        loop {
-            match ClientOptions::new().open(socket_path) {
-                Ok(s) => break Ok(s),
-                Err(_) if retries > 0 => {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    retries -= 1;
-                }
-                Err(e) => break Err(format!("Failed to connect to named pipe: {}", e)),
+    // As soon as the player listens. A slow PC can need many seconds for it: only a player that is gone is a failure.
+    let started = std::time::Instant::now();
+    let stream = loop {
+        match ClientOptions::new().open(socket_path) {
+            Ok(s) => break s,
+            Err(_) if !is_process_alive(pid) => {
+                return Err(format!("mpv process (pid={}) died during startup. It may be blocked by an antivirus program.", pid));
             }
+            Err(_) if started.elapsed() < Duration::from_secs(30) => tokio::time::sleep(Duration::from_millis(50)).await,
+            Err(e) => return Err(format!("Failed to connect to named pipe: {}", e)),
         }
-    }?;
+    };
 
     let (reader, mut writer) = tokio::io::split(stream);
     let mut buf_reader = BufReader::new(reader);
@@ -643,8 +633,17 @@ async fn connect_ipc<R: Runtime>(
                 Ok(_) => {
                     if let Ok(msg) = serde_json::from_str::<MpvResponse>(&line) {
                         match msg {
-                            MpvResponse::Event { event, name, data } => {
-                                if event == "file-loaded" {
+                            MpvResponse::Event { event, name, data, reason, file_error } => {
+                                if event == "start-file" {
+                                    // mpv sends no value for what it does not know yet: without this the last stream's
+                                    // picture and position would count for the new one ("already playing").
+                                    status.position = 0.0;
+                                    status.duration = 0.0;
+                                    status.video_format = None;
+                                    status.video_track_id = None;
+                                    status.eof_reached = false;
+                                    last_eof_reached = false;
+                                } else if event == "file-loaded" {
                                     // mpv has just finished loading a new file and auto-selected
                                     // subtitle tracks (potentially activating both embedded CEA-608
                                     // closed-captions AND a soft WebVTT track simultaneously, which
@@ -727,9 +726,6 @@ async fn connect_ipc<R: Runtime>(
                                     }
                                 } else if event == "end-file" {
                                     // Parse fallback errors if stderr didn't catch them
-                                    let reason = data.clone().and_then(|d| d.get("reason").and_then(|r| r.as_str().map(|s| s.to_string())));
-                                    let file_error = data.and_then(|d| d.get("file_error").and_then(|e| e.as_str().map(|s| s.to_string())));
-
                                     // Surface every end-file event with its reason so the frontend can
                                     // distinguish a natural EOF (playback finished) from errors/stop.
                                     // Also carry the position/duration observed at end-file time: after
@@ -851,6 +847,16 @@ pub async fn init_mpv<R: Runtime>(app: AppHandle<R>, state: tauri::State<'_, Mpv
     init_mpv_with_params(app, state, Vec::new()).await
 }
 
+/// Waits while the player is being started (`spawn_mpv` always ends that). False: nothing was being started.
+async fn wait_for_start(state: &MpvState) -> bool {
+    let mut waited = false;
+    while *state.initializing.lock().unwrap() {
+        waited = true;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    waited
+}
+
 pub async fn init_mpv_with_params<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, MpvState>,
@@ -869,6 +875,11 @@ pub async fn init_mpv_with_params<R: Runtime>(
         crate::mpv_core::kill_mpv(&app).await;
     }
 
+    // Another call is starting the player right now: its connection is this one's too.
+    if wait_for_start(&state).await && *state.socket_connected.lock().unwrap() {
+        return Ok(());
+    }
+
     let (has_proc, pid) = {
         let proc = state.process.lock().unwrap();
         let pid = *state.pid.lock().unwrap();
@@ -879,7 +890,7 @@ pub async fn init_mpv_with_params<R: Runtime>(
         if pid > 0 && is_process_alive(pid) {
             log::info!("[MPV] Process alive (pid={}), reconnecting IPC...", pid);
             let socket_path = get_socket_path();
-            return connect_ipc(&app, &state, &socket_path).await;
+            return connect_ipc(&app, &state, &socket_path, pid).await;
         } else {
             log::warn!("[MPV] Previous process (pid={}) is dead; clearing state and respawning", pid);
             kill_and_clear_state(&state);
@@ -891,7 +902,10 @@ pub async fn init_mpv_with_params<R: Runtime>(
 
 pub async fn load_file<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<(), String> {
     let state = app.state::<MpvState>();
-    send_command_internal(&state, "loadfile", vec![Value::String(url)]).await.map(|_| ())
+    // A channel chosen while a slow PC still starts the player.
+    wait_for_start(&state).await;
+    let args = crate::stream_address::parse(&url).loadfile_args();
+    send_command_internal(&state, "loadfile", args.into_iter().map(Value::String).collect()).await.map(|_| ())
 }
 
 pub async fn play<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
@@ -1239,4 +1253,20 @@ pub async fn set_verbose_logging<R: Runtime>(app: &AppHandle<R>, enabled: bool) 
     )
     .await
     .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_a_file_ended_is_read() {
+        let line = r#"{"event":"end-file","reason":"error","playlist_entry_id":1,"file_error":"loading failed"}"#;
+        match serde_json::from_str::<MpvResponse>(line).unwrap() {
+            MpvResponse::Event { event, reason, file_error, .. } => {
+                assert_eq!((event.as_str(), reason.as_deref(), file_error.as_deref()), ("end-file", Some("error"), Some("loading failed")));
+            }
+            other => panic!("{:?}", other),
+        }
+    }
 }

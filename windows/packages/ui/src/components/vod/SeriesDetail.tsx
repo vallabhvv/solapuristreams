@@ -1,3 +1,4 @@
+import { isSaveable } from '@solapuri/local-adapter';
 /**
  * SeriesDetail - Full page series detail view with season/episode picker
  *
@@ -41,6 +42,8 @@ import {
   applyVodMetadataOverride,
 } from '../../stores/vodMetadataOverridesStore';
 import './SeriesDetail.css';
+import { useEscape } from '../../hooks/useEscape';
+import { videoExtension } from '../../utils/videoExtension';
 
 export interface SeriesDetailProps {
   series: StoredSeries;
@@ -225,7 +228,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
 
       // 2. Queue all episodes
       for (const episode of episodes) {
-        if (!episode.direct_url) continue;
+        if (!episode.direct_url || !isSaveable(episode.direct_url)) continue;
 
         try {
           const resolved = await resolvePlayUrl(series.source_id, episode.direct_url);
@@ -237,8 +240,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
           }
 
           const epTitle = `${series.title || series.name} - S${episode.season_num}E${episode.episode_num}`;
-          const isHls = resolved.url.includes('.m3u8') || resolved.url.includes('/mono.m3u8');
-          const ext = isHls ? 'ts' : 'mp4';
+          const ext = videoExtension(resolved.url, 'ts');
           const sanitizedTitle = epTitle.replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
           const episodeSavePath = `${seasonDir}${separator}${sanitizedTitle}.${ext}`;
 
@@ -306,7 +308,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
           : cleanBase;
 
         for (const episode of episodes) {
-          if (!episode.direct_url) continue;
+          if (!episode.direct_url || !isSaveable(episode.direct_url)) continue;
 
           try {
             const resolved = await resolvePlayUrl(series.source_id, episode.direct_url);
@@ -318,8 +320,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
             }
 
             const epTitle = `${series.title || series.name} - S${episode.season_num}E${episode.episode_num}`;
-            const isHls = resolved.url.includes('.m3u8') || resolved.url.includes('/mono.m3u8');
-            const ext = isHls ? 'ts' : 'mp4';
+            const ext = videoExtension(resolved.url, 'ts');
             const sanitizedTitle = epTitle.replace(/[<>:"/\\|?*]/g, '_').substring(0, 50);
             const episodeSavePath = `${seasonDir}${separator}${sanitizedTitle}.${ext}`;
 
@@ -361,17 +362,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
     }
   }, [seasonNumbers, selectedSeason]);
 
-  // Handle escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useEscape(true, onClose);
 
   // Lazy-load backdrop, plot, genre, rating, and credits from TMDB/TVMaze if available
   const tmdbBackdropUrl = useLazyBackdrop(series, apiKey);
@@ -1005,7 +996,7 @@ export function SeriesDetail({ series: seriesProp, onClose, onPlayEpisode, apiKe
                       )}
 
                       {/* Download button */}
-                      {episode.direct_url && (
+                      {episode.direct_url && isSaveable(episode.direct_url) && (
                         <button
                           className={`series-detail__episode-card-download ${downloadingId === episode.id ? 'downloading' : ''}`}
                           onClick={(e) => handleDownloadEpisode(episode, e)}

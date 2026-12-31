@@ -400,7 +400,12 @@
     "resultsCount_many": "{{count}} results",
     "resultsCount_two": "{{count}} results",
     "resultsCount_zero": "{{count}} results",
-    "syncPerformanceNote": "During sync, performance may be slower."
+    "syncPerformanceNote": "During sync, performance may be slower.",
+    "oneStreamNotPlaylist": "This link is a single stream, not a playlist. Open it under Single stream.",
+    "noChannelsInAnswer": "The playlist came back empty. Your channels were kept.",
+    "downloadEmpty": "The server sent nothing to save.",
+    "downloadIsPage": "The server sent a web page instead of the video.",
+    "downloadContinues": "Connection lost. Continuing by itself…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "Movies",
       "series": "Series",
       "liveTv": "Live TV",
-      "settings": "Settings"
+      "settings": "Settings",
+      "stream": "Single stream"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker Server Search",
     "stalkerServerSearchLoadAllResults": "Load all results",
     "stalkerServerSearchAllSources": "All Stalker Sources",
-    "stalkerServerSearchProgressSources": "Searching servers ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "Searching servers ({{current}}/{{total}})...",
+    "continueWatching": "Continue watching"
   },
   "dvr": {
     "resetTitle": "Reset",
@@ -3194,7 +3201,30 @@
       "fetching": "Fetching provider info...",
       "dismissHintEsc": "Auto-dismisses in {{seconds}}s · Press Esc to close",
       "dismissHint": "Auto-dismisses in {{seconds}}s · Press Esc or {{key}} to close"
-    }
+    },
+    "protectedStream": "This stream is protected and cannot be played here.",
+    "smoothStream": "This stream type (SmoothStreaming) cannot be played here.",
+    "noInternet": "No internet connection",
+    "noInternetAdvice": "Playback starts again by itself when the internet is back.",
+    "serverBusy": "The server is busy",
+    "serverBusyAdvice": "Too many viewers or a fault at the provider. Try again in a moment.",
+    "notPlayable": "This stream cannot be played",
+    "notPlayableAdvice": "It may be off air, or in a format the app cannot open.",
+    "capSound": "Sound",
+    "capSubtitles": "Subtitles",
+    "capFullScreen": "Full screen",
+    "capGuide": "Guide",
+    "capInfo": "Info",
+    "capConnection": "Connection",
+    "capPicture": "Picture",
+    "capSmallWindow": "Small window",
+    "capSpeed": "Speed",
+    "chooseChannel": "Choose a channel",
+    "layout3x2": "6 windows",
+    "layout3x2Desc": "3 across, 2 down",
+    "layout3x3": "9 windows",
+    "layout3x3Desc": "3 across, 3 down",
+    "connectionLimit": "Connections allowed by this playlist: {{count}}. More windows may not open."
   },
   "cast": {
     "disabledTitle": "Google Cast (disabled)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "All playlists",
     "pickChannel": "Choose a channel to see its past shows",
     "noChannels": "None of your playlists offer catch-up"
+  },
+  "singleStream": {
+    "url": "Stream address",
+    "hint": "Plays HLS, DASH, TS, MP4 links. The stream is not saved as a playlist.",
+    "keys": "ClearKey keys (kid:key)",
+    "ownAgent": "Own User-Agent",
+    "history": "History",
+    "saveHistory": "Save history",
+    "sortNewest": "Newest first",
+    "sortOldest": "Oldest first",
+    "sortName": "By name",
+    "deleteAll": "Delete all",
+    "deleteAllAsk": "Delete the whole history?",
+    "noHistory": "Nothing played yet.",
+    "errEmpty": "Enter an address.",
+    "errAddress": "The address must start with http://, https://, rtmp:// or rtsp://",
+    "errAgent": "Enter a User-Agent.",
+    "errKeys": "Keys look like this: kid:key, 32 characters each."
+  },
+  "playlistCard": {
+    "validUntil": "Valid until",
+    "never": "No end date",
+    "expired": "Expired",
+    "daysLeft": "Days left: {{count}}",
+    "connections": "Connections",
+    "activeOfMax": "{{active}} of {{max}} in use",
+    "atMost": "Up to {{max}}",
+    "allInUse": "All in use",
+    "channels": "Channels",
+    "updated": "Last update",
+    "choose": "Choose a channel to start watching."
   }
 }

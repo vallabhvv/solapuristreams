@@ -25,6 +25,8 @@ import solapuri.streams.core.database.SeriesEntity
 import solapuri.streams.core.database.StreamsDatabase
 import solapuri.streams.core.model.CategoryIds
 import solapuri.streams.core.model.ContentKind
+import solapuri.streams.core.model.CatchupAddress
+import solapuri.streams.core.model.StreamAddress
 import solapuri.streams.core.model.SyncCounts
 import solapuri.streams.core.model.SyncStage
 import solapuri.streams.core.model.SyncState
@@ -68,7 +70,7 @@ class SyncManager(
                 set(playlistId, SyncState.Running(SyncStage.CONNECTING, 0))
                 val counts = when (val source = playlists.source(playlistId)) {
                     is PlaylistSource.Xtream -> syncXtream(playlistId, source.credentials)
-                    is PlaylistSource.M3uUrl -> syncM3u(playlistId) { openUrl(source.url) }
+                    is PlaylistSource.M3uUrl -> syncM3u(playlistId) { openPlaylist(StreamAddress.decode(source.url)) }
                     is PlaylistSource.M3uFile -> syncM3u(playlistId) { source.file.bufferedReader() }
                     is PlaylistSource.Stalker -> syncStalker(playlistId, source.account)
                 }
@@ -309,8 +311,22 @@ class SyncManager(
 
     // --- M3U -------------------------------------------------------------------------------------
 
-    private fun openUrl(url: String): Reader {
-        val response = http.newCall(Request.Builder().url(url).get().build()).execute()
+    /** The playlist file at [address]; a link that turns out to be one stream (a DASH or HLS manifest) is refused with a hint. */
+    private fun openPlaylist(address: StreamAddress.Parsed): Reader {
+        val reader = openUrl(address.url, address.headers).buffered()
+        val head = CharArray(4_096)
+        reader.mark(head.size)
+        val read = reader.read(head)
+        reader.reset()
+        if (read > 0 && StreamAddress.manifestType(String(head, 0, read)) != null) {
+            reader.close()
+            throw UserFacingException(ONE_STREAM)
+        }
+        return reader
+    }
+
+    private fun openUrl(url: String, headers: Map<String, String>): Reader {
+        val response = http.newCall(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.get().build()).execute()
         if (!response.isSuccessful) {
             val code = response.code
             response.close()
@@ -321,12 +337,16 @@ class SyncManager(
 
     /** The entry's address with its playback properties (headers, DRM licence, manifest type), see StreamAddress. */
     private fun stored(entry: solapuri.streams.source.m3u.M3uEntry): String =
-        solapuri.streams.core.model.StreamAddress.encode(
+        StreamAddress.encode(
             entry.url,
-            entry.props.fold(LinkedHashMap<String, String>()) { acc, (kind, text) -> acc.apply { putAll(solapuri.streams.core.model.StreamAddress.propsFromLine(kind, text)) } },
+            entry.props.fold(LinkedHashMap<String, String>()) { acc, (kind, text) -> acc.apply { putAll(StreamAddress.propsFromLine(kind, text)) } }.apply {
+                entry.catchup?.let { put(CatchupAddress.MODE, it) }
+                entry.catchupSource?.let { put(CatchupAddress.SOURCE, it) }
+                entry.catchupCorrection?.let { put(CatchupAddress.CORRECTION, it) }
+            },
         )
 
-    private suspend fun syncM3u(pid: Long, open: () -> Reader): SyncCounts {
+    private suspend fun syncM3u(pid: Long, open: suspend () -> Reader): SyncCounts {
         val generation = System.currentTimeMillis()
         val liveGroups = LinkedHashMap<String, Int>()
         val movieGroups = LinkedHashMap<String, Int>()

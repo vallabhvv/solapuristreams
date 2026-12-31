@@ -13,6 +13,7 @@ import type {
   VodPlaybackRequest,
   WatchProgress,
 } from '../types';
+import { saveable } from '../services/streamAddress';
 import { Artwork } from './Artwork';
 
 function formatDuration(secs?: number): string | null {
@@ -111,7 +112,7 @@ export function MovieDetailsScreen({
 
       <div style={{ position: 'relative', zIndex: 2, padding: '26px 34px', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div style={{ display: 'flex', gap: 20, alignItems: 'flex-end' }}>
-          <div style={{ width: 140, aspectRatio: '2 / 3', borderRadius: 12, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
+          <div style={{ width: 132, height: 198, borderRadius: 8, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
             <Artwork url={details.movie.poster} title={movie.name} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
@@ -186,7 +187,7 @@ export function MovieDetailsScreen({
           >
             {favourite ? '♥  Favourite' : '♡  Add to favourites'}
           </button>
-          {canSave() && (
+          {canSave() && saveable(movie) && (
             <button
               type="button"
               onClick={() => tv.tell(download(movie.streamUrl, movie.name))}
@@ -249,11 +250,15 @@ export function SeriesDetailsScreen({
       .finally(() => {
         if (active) setLoading(false);
       });
-    setTimeout(() => playBtnRef.current?.focus(), 60);
     return () => {
       active = false;
     };
   }, [playlist, series]);
+  // Play can only take the highlight once the episodes are there.
+  useEffect(() => {
+    const t = window.setTimeout(() => (document.activeElement === document.body || !document.activeElement || loading) && playBtnRef.current?.focus(), 60);
+    return () => window.clearTimeout(t);
+  }, [loading]);
 
   const episodesInSeason = useMemo(
     () => details.episodes.filter((e) => e.season === selectedSeason),
@@ -311,7 +316,7 @@ export function SeriesDetailsScreen({
         {/* Left: Series Info */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <div style={{ display: 'flex', gap: 18, alignItems: 'flex-end' }}>
-            <div style={{ width: 126, aspectRatio: '2 / 3', borderRadius: 12, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
+            <div style={{ width: 120, height: 180, borderRadius: 8, overflow: 'hidden', flexShrink: 0, border: '1px solid rgba(255,255,255,0.16)' }}>
               <Artwork url={details.series.cover} title={series.name} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
@@ -338,6 +343,8 @@ export function SeriesDetailsScreen({
           </div>
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {/* There from the start: the page has a highlight while the episodes load. */}
+            {!nextUp && loading && <button ref={playBtnRef} type="button" className="tv-focusable tv-pill-focus" style={{ background: 'var(--raised)', color: 'var(--text2)', border: 'none', borderRadius: 999, padding: '11px 22px', fontSize: 15, fontWeight: 700 }}>▶ Play</button>}
             {nextUp && (
               <button
                 ref={playBtnRef}
@@ -448,7 +455,7 @@ export function SeriesDetailsScreen({
                     minWidth: 0,
                   }}
                 >
-                  <div style={{ position: 'relative', width: 126, aspectRatio: '16 / 9', borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
+                  <div style={{ position: 'relative', width: 126, height: 71, borderRadius: 8, overflow: 'hidden', flexShrink: 0 }}>
                     <Artwork url={ep.image} fallbackUrl={episodeFallback} title={ep.title} />
                     {frac > 0 && (
                       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, background: 'rgba(0,0,0,0.6)' }}>
@@ -481,7 +488,7 @@ export function SeriesDetailsScreen({
                     )}
                   </div>
                 </button>
-                {canSave() && (
+                {canSave() && saveable(ep) && (
                   <button
                     type="button"
                     aria-label={`Download episode ${ep.number}`}

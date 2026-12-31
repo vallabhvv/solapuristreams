@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { heldStep } from '../services/heldKeys';
+import { byPointer, usePointer } from '../services/pointer';
+import { useRows } from '../services/rows';
 import { moveFocusInList } from '../services/spatialNav';
-import { useWheelSteps } from '../services/wheel';
 import type { Channel, NowNextEpg, Programme, ScreenTab } from '../types';
 import { ChannelLogo } from './ChannelLogo';
 import type { GuideGroupItem } from './TvGuideScreen';
@@ -21,11 +22,13 @@ interface Props {
   onSelectGroup: (groupId: string) => void;
   onSelectChannel: (ch: Channel) => void;
   onSelectSection: (section: ScreenTab) => void;
+  /** Past programmes play from the archive; without it they only say when they were. */
+  onPlayCatchup?: (ch: Channel, p: Programme) => void;
   onClose: () => void;
   onInteraction: () => void;
 }
 
-const CHANNEL_WINDOW = 48;
+const ROW = 55;
 
 function formatProgTime(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -57,6 +60,7 @@ export function ChannelsSheet({
   onSelectGroup,
   onSelectChannel,
   onSelectSection,
+  onPlayCatchup,
   onClose,
   onInteraction,
 }: Props) {
@@ -66,10 +70,14 @@ export function ChannelsSheet({
   );
   const [listLevel, setListLevel] = useState<0 | 1 | 2>(0);
   const [focusedChIdx, setFocusedChIdx] = useState(initialIdx);
+  const focusedNow = useRef(focusedChIdx);
+  focusedNow.current = focusedChIdx;
   const [highlightedChannel, setHighlightedChannel] = useState<Channel>(
     () => channels[initialIdx] ?? playingChannel,
   );
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const pointer = usePointer();
+  const rows = useRows(channels.length, ROW);
 
   const menuRailRef = useRef<HTMLElement | null>(null);
   const groupRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -84,7 +92,8 @@ export function ChannelsSheet({
     const nextIdx = idx >= 0 ? idx : 0;
     setFocusedChIdx(nextIdx);
     setHighlightedChannel(channels[nextIdx] ?? playingChannel);
-  }, [selectedGroupId, channels, playingChannel]);
+    if (!byPointer() || idx < 0) rows.show(nextIdx);
+  }, [selectedGroupId, channels, playingChannel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Settings > Appearance > Player > Channels list > Autoplay channels (700ms settle).
   useEffect(() => {
@@ -103,35 +112,32 @@ export function ChannelsSheet({
       } else if (listLevel === 1) {
         groupRefs.current.get(selectedGroupId)?.focus();
       } else {
-        const target = channelRefs.current.get(focusedChIdx) ?? channelRefs.current.get(0);
-        target?.focus();
-        target?.scrollIntoView({ block: 'center' });
+        rows.show(focusedNow.current, { center: true });
+        channelRefs.current.get(focusedNow.current)?.focus({ preventScroll: true });
       }
     }, 65);
     return () => window.clearTimeout(t);
   }, [listLevel, selectedGroupId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-focus row cleanly when stepping through large windowed channel lists.
+  // The row the keys stepped to is drawn now.
   useEffect(() => {
     if (listLevel !== 0) return;
     const btn = channelRefs.current.get(focusedChIdx);
     if (btn && document.activeElement !== btn) {
-      btn.focus();
-      btn.scrollIntoView({ block: 'nearest' });
+      btn.focus({ preventScroll: true });
     }
-  }, [focusedChIdx, listLevel]);
+    // Not for listLevel: with another group the row of the old number would take the highlight.
+  }, [focusedChIdx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeGroupName = groups.find((g) => g.id === selectedGroupId)?.name ?? 'Channels';
-  // Magic Remote wheel: one channel per notch (the list only draws rows near the highlight).
-  const channelListWheelRef = useWheelSteps((d) => {
-    onInteraction();
-    setFocusedChIdx((i) => Math.max(0, Math.min(channels.length - 1, i + d)));
-  }, listLevel < 2);
-  const sliceStart = Math.max(0, Math.min(Math.max(0, channels.length - CHANNEL_WINDOW), focusedChIdx - 12));
-  const visibleChannels = useMemo(
-    () => channels.slice(sliceStart, sliceStart + CHANNEL_WINDOW),
-    [channels, sliceStart],
-  );
+  const step = (d: 1 | -1) => {
+    const next = Math.max(0, Math.min(channels.length - 1, focusedChIdx + d * heldStep(channels.length)));
+    setFocusedChIdx(next);
+    rows.show(next);
+  };
+  // The highlighted row stays drawn when the list was scrolled away from it: it holds the focus.
+  const drawn = Array.from({ length: Math.max(0, rows.to - rows.from) }, (_, i) => rows.from + i);
+  if (focusedChIdx < channels.length && (focusedChIdx < rows.from || focusedChIdx >= rows.to)) drawn.push(focusedChIdx);
 
   // Build sorted programmes + day headers for highlighted channel (last 24h .. next 24h).
   const nowMs = Date.now();
@@ -262,10 +268,11 @@ export function ChannelsSheet({
                     type="button"
                     onFocus={() => {
                       onInteraction();
+                      if (byPointer()) return;
                       if (groupFocusTimerRef.current !== null) window.clearTimeout(groupFocusTimerRef.current);
                       groupFocusTimerRef.current = window.setTimeout(() => {
                         if (g.id !== selectedGroupId) onSelectGroup(g.id);
-                      }, 180);
+                      }, 320);
                     }}
                     onClick={() => {
                       if (groupFocusTimerRef.current !== null) window.clearTimeout(groupFocusTimerRef.current);
@@ -336,15 +343,18 @@ export function ChannelsSheet({
                 textOverflow: 'ellipsis',
               }}
             >
-              {activeGroupName}
+              {pointer && listLevel === 0 ? (
+                <button type="button" className="tv-focusable tv-row-focus tv-line" aria-label="Groups" onClick={() => setListLevel(1)} style={{ maxWidth: '100%', height: 34, margin: '-7px 0 -7px -10px', padding: '0 12px', border: 'none', borderRadius: 999, background: 'rgba(255,255,255,0.08)', fontSize: 15, fontWeight: 600, color: 'var(--text)' }}>☰ {activeGroupName}</button>
+              ) : activeGroupName}
             </div>
 
             {channels.length === 0 ? (
               <div style={{ fontSize: 14, color: 'var(--text3)', padding: '8px 14px' }}>No channels in this group.</div>
             ) : (
-              <div ref={channelListWheelRef} className="no-scrollbar" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {visibleChannels.map((ch, localIdx) => {
-                  const realIdx = sliceStart + localIdx;
+              <div ref={rows.list} className="no-scrollbar" style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
+                <div style={{ height: channels.length * ROW }} />
+                {drawn.map((realIdx) => {
+                  const ch = channels[realIdx];
                   const isPlaying = ch.id === playingChannel.id;
                   const nowTitle = ch.epgId ? epgMap.get(ch.epgId)?.now?.title : undefined;
 
@@ -369,13 +379,11 @@ export function ChannelsSheet({
                         if (e.keyCode === 40) {
                           e.preventDefault();
                           e.stopPropagation();
-                          const step = heldStep(channels.length);
-                          setFocusedChIdx((i) => Math.min(channels.length - 1, i + step));
+                          step(1);
                         } else if (e.keyCode === 38) {
                           e.preventDefault();
                           e.stopPropagation();
-                          const step = heldStep(channels.length);
-                          setFocusedChIdx((i) => Math.max(0, i - step));
+                          step(-1);
                         } else if (e.keyCode === 39) {
                           e.preventDefault();
                           e.stopPropagation();
@@ -388,8 +396,11 @@ export function ChannelsSheet({
                       }}
                       className="tv-focusable tv-row-focus"
                       style={{
+                        position: 'absolute',
+                        top: realIdx * ROW,
+                        left: 0,
                         width: '100%',
-                        minHeight: 52,
+                        height: ROW - 3,
                         padding: '6px 12px',
                         borderRadius: 12,
                         border: 'none',
@@ -398,7 +409,6 @@ export function ChannelsSheet({
                         alignItems: 'center',
                         gap: 12,
                         textAlign: 'left',
-                        flexShrink: 0,
                       }}
                     >
                       <span className="tv-row-dim" style={{ width: 38, fontSize: 13, color: 'var(--text3)', flexShrink: 0 }}>
@@ -407,6 +417,7 @@ export function ChannelsSheet({
                       <ChannelLogo name={ch.name} logo={ch.logo} size={32} radius={7} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div
+                          className="tv-row-strong"
                           style={{
                             fontSize: 15,
                             fontWeight: isPlaying ? 600 : 500,
@@ -521,7 +532,11 @@ export function ChannelsSheet({
                           onSelectChannel(highlightedChannel);
                           onClose();
                         } else if (past) {
-                          setStatusNote('Programme already ended');
+                          const days = highlightedChannel.catchupDays;
+                          if (!onPlayCatchup) setStatusNote('Programme already ended');
+                          else if (!days) setStatusNote('Catch-up is not available on this channel');
+                          else if (p.startMs < nowMs - days * 24 * 3600_000) setStatusNote("Older than this channel's catch-up");
+                          else onPlayCatchup(highlightedChannel, p);
                         } else {
                           setStatusNote(`Starts at ${formatProgTime(p.startMs)}`);
                         }
@@ -568,6 +583,7 @@ export function ChannelsSheet({
                         )}
                       </div>
                       <div
+                        className="tv-row-strong"
                         style={{
                           fontSize: 14,
                           fontWeight: onAir ? 600 : 500,

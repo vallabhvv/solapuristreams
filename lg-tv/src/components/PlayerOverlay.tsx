@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+  CalendarClock,
   Captions,
   Film,
   History,
@@ -10,6 +11,7 @@ import {
   Settings,
   Volume2,
 } from 'lucide-react';
+import { guideKey, type GuideIndex, type NowNextLookup } from '../services/guide';
 import type { Channel, DisplayMode, NowNextEpg, Programme, ScreenTab } from '../types';
 import { ChannelLogo } from './ChannelLogo';
 import { ChannelsSheet } from './ChannelsSheet';
@@ -26,8 +28,8 @@ interface Props {
   channels: Channel[];
   groups: GuideGroupItem[];
   selectedGroupId: string;
-  programmes: Programme[];
-  epgMap: Map<string, NowNextEpg>;
+  guide: GuideIndex;
+  epgMap: NowNextLookup;
   playlistName: string;
   groupName: string;
   epg?: NowNextEpg;
@@ -53,6 +55,8 @@ interface Props {
   onActiveChoiceChange: (next: PlayerChoiceSheet | null) => void;
   onSelectGroup: (groupId: string) => void;
   onSelectChannel: (ch: Channel) => void;
+  onOpenCatchup: (ch: Channel) => void;
+  onPlayPast: (ch: Channel, programme: Programme) => void;
   onSelectSection: (section: ScreenTab) => void;
   onSelectVideoLevel: (idx: number) => void;
   onSelectAudioTrack: (idx: number) => void;
@@ -72,7 +76,7 @@ interface Props {
 
 /**
  * Exact Android TV Live PlayerOverlay (PlayerUi.kt TopBar + LiveBottom + ChannelStrip + TvPlayerActionRail + OptionsBar):
- *  - INFO mode: TopBar (Live chip + Clock) + LiveBottom (Logo, metadata, current/next programme, ChannelCards, circular TvPlayerActionRail)
+ *  - INFO mode: TopBar (Live chip + Clock) + LiveBottom (Logo, metadata, current/next programme, ChannelCards, player buttons)
  *  - OPTIONS mode (Hold OK / Down / Menu): PlayerOptionsRow (optionActions)
  *  - CHANNELS mode (Left / Recent): ChannelsSheet
  */
@@ -82,7 +86,7 @@ export function PlayerOverlay({
   channels,
   groups,
   selectedGroupId,
-  programmes,
+  guide,
   epgMap,
   playlistName,
   groupName,
@@ -109,6 +113,8 @@ export function PlayerOverlay({
   onActiveChoiceChange,
   onSelectGroup,
   onSelectChannel,
+  onOpenCatchup,
+  onPlayPast,
   onSelectSection,
   onSelectVideoLevel,
   onSelectAudioTrack,
@@ -157,13 +163,14 @@ export function PlayerOverlay({
         channels={channels}
         groups={groups}
         selectedGroupId={selectedGroupId}
-        programmes={programmes}
+        guide={guide}
         epgMap={epgMap}
         showPrograms={listShowPrograms}
         listAutoplay={listAutoplay}
         listStay={listStay}
         onSelectGroup={onSelectGroup}
         onSelectChannel={onSelectChannel}
+        onPlayPast={onPlayPast}
         onSelectSection={onSelectSection}
         onClose={() => onModeChange('none')}
         onInteraction={onInteraction}
@@ -196,6 +203,7 @@ export function PlayerOverlay({
         onModeChange('channels');
       },
     },
+    ...(channel.catchupDays ? [{ id: 'catchup', icon: CalendarClock, label: 'Catch-up', onClick: () => onOpenCatchup(channel) }] : []),
     { id: 'video', icon: Film, label: 'Video', active: activeChoice === 'video', onClick: () => onActiveChoiceChange('video') },
     { id: 'audio', icon: Volume2, label: 'Audio', active: activeChoice === 'audio', onClick: () => onActiveChoiceChange('audio') },
     { id: 'subtitles', icon: Captions, label: 'Subtitles', active: activeChoice === 'subtitles', onClick: () => onActiveChoiceChange('subtitles') },
@@ -379,6 +387,14 @@ export function PlayerOverlay({
             {/* Horizontal nearby ChannelCards (matching ChannelStrip lines 1005-1047) */}
             <div
               className="no-scrollbar"
+              onKeyDown={(e) => {
+                // Down goes to the first button, not to the one that happens to be below.
+                if (e.keyCode !== 40) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onInteraction();
+                railBtnRefs.current[0]?.focus();
+              }}
               style={{
                 display: 'flex',
                 gap: 10,
@@ -388,7 +404,7 @@ export function PlayerOverlay({
             >
               {stripChannels.map((ch) => {
                 const playing = ch.id === channel.id;
-                const nowTitle = ch.epgId ? epgMap.get(ch.epgId)?.now?.title : undefined;
+                const nowTitle = epgMap.get(guideKey(ch))?.now?.title;
                 return (
                   <button
                     key={ch.id}
@@ -449,14 +465,21 @@ export function PlayerOverlay({
               })}
             </div>
 
-            {/* TvPlayerActionRail: circular icon buttons where ONLY focused/active widens to show label */}
+            {/* The player's buttons */}
             <div
+              data-player-buttons
               onKeyDown={(e) => {
                 onInteraction();
                 if (e.keyCode === 40) {
                   e.preventDefault();
                   e.stopPropagation();
                   onModeChange('options');
+                  return;
+                }
+                if (e.keyCode === 38 && activeChannelBtnRef.current) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  activeChannelBtnRef.current.focus();
                   return;
                 }
                 if (e.keyCode === 37 || e.keyCode === 39) {
@@ -496,7 +519,9 @@ export function PlayerOverlay({
                     }}
                     className="tv-focusable tv-action-btn"
                   >
-                    <Icon size={19} style={{ flexShrink: 0 }} />
+                    <span className="tv-action-icon">
+                      <Icon size={19} />
+                    </span>
                     <span className="tv-action-label">{opt.label}</span>
                   </button>
                 );

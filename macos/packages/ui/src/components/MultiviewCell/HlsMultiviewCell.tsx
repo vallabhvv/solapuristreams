@@ -12,17 +12,19 @@
  *  - Shows an error badge if hls.js cannot load the stream.
  *  - Exposes the same visual API as MultiviewCell (badge, controls bar, swap-on-click).
  */
+import type { SlotId } from '../../hooks/useMultiview';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Hls from 'hls.js';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { PlayIcon, PauseIcon, ReloadIcon, StopIcon, VolumeIcon, AspectRatioIcon } from './MultiviewIcons';
 import { type AspectRatioMode, getAspectRatioLabel } from '../../services/tauri-bridge';
+import { takeSound, useOtherSound } from './multiviewSound';
 import './multiviewCellShared.css';
 import './HlsMultiviewCell.css';
 
 interface HlsMultiviewCellProps {
-    slotId: 2 | 3 | 4;
+    slotId: SlotId;
     channelName: string | null;
     channelUrl: string | null;
     sourceName: string | null;
@@ -30,6 +32,8 @@ interface HlsMultiviewCellProps {
     onSwapWithMain: () => void;
     onStop: () => void;
     onReload: () => void;
+    /** The browser cannot play this stream: the app's own player takes this window over. */
+    onUnplayable: () => void;
     hidden?: boolean;
 }
 
@@ -42,6 +46,7 @@ export function HlsMultiviewCell({
     onSwapWithMain,
     onStop,
     onReload,
+    onUnplayable,
     hidden,
 }: HlsMultiviewCellProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -154,7 +159,10 @@ export function HlsMultiviewCell({
                 if (!data.fatal) return;
                 console.warn('[HLS Error]', data.type, data.details);
 
-                if (data.type === Hls.ErrorTypes.NETWORK_ERROR || data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                // Without the list there is nothing to try again (hls.js does not ask for it a second time). Many servers
+                // do not let a web page read it at all, or have only the .ts stream.
+                const hasList = hls.levels.length > 0;
+                if (hasList && (data.type === Hls.ErrorTypes.NETWORK_ERROR || data.type === Hls.ErrorTypes.MEDIA_ERROR)) {
                     // Start a fresh streak if the previous fatal was long ago.
                     const now = Date.now();
                     if (now - lastFatalAtRef.current > FATAL_RETRY_WINDOW_MS) {
@@ -169,8 +177,8 @@ export function HlsMultiviewCell({
                             clearTimeout(fatalRetryTimerRef.current);
                             fatalRetryTimerRef.current = null;
                         }
-                        setHlsError(`Fatal stream error: ${data.details}`);
                         destroyHls();
+                        onUnplayable();
                         return;
                     }
                     console.warn(
@@ -189,8 +197,8 @@ export function HlsMultiviewCell({
                     }, 1000 * fatalRetryCountRef.current);
                 } else {
                     // Cannot recover (manifest/parser etc.)
-                    setHlsError(`Fatal stream error: ${data.details}`);
                     destroyHls();
+                    onUnplayable();
                 }
             });
 
@@ -207,7 +215,7 @@ export function HlsMultiviewCell({
             video.muted = true;
             video.play().catch(() => { });
         } else {
-            setHlsError('HLS is not supported in this environment.');
+            onUnplayable();
         }
 
         return () => {
@@ -241,6 +249,7 @@ export function HlsMultiviewCell({
         e.stopPropagation();
         const newMuted = !muted;
         setMuted(newMuted);
+        if (!newMuted) takeSound(slotId);
         if (videoRef.current) {
             videoRef.current.muted = newMuted;
             if (!newMuted && volume === 0) {
@@ -261,6 +270,12 @@ export function HlsMultiviewCell({
             if (videoRef.current) videoRef.current.muted = false;
         }
     };
+
+    // One window has the sound: it goes when another one takes it.
+    useOtherSound(slotId, () => {
+        setMuted(true);
+        if (videoRef.current) videoRef.current.muted = true;
+    });
 
     const [playing, setPlaying] = useState(true);
     const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('fill');

@@ -165,6 +165,8 @@ object Opt {
     const val RECORD_BEFORE = "record_before_min"
     const val RECORD_AFTER = "record_after_min"
     const val AUTOPLAY_NEXT = "autoplay_next_episode"
+    /** Remember the single streams played. */
+    const val STREAM_HISTORY = "stream_history"
 
     // Per playlist (key + playlist id)
     const val P_UPDATE_HOURS = "playlist_update_hours_"
@@ -195,7 +197,7 @@ object Opt {
         SHOW_FAVORITES_GROUP to true, SHOW_ALL_GROUP to true, SHOW_RECENT_GROUP to true,
         OPACITY to 100, SEEK_MEDIA_KEYS to true, SEEK_LEFT_RIGHT to true, PASSTHROUGH to true, AFR_DELAY to 0,
         SEARCH_HISTORY to true, SEARCH_FAVORITES_FIRST to true, REMIND_TIMEOUT to 10, REMIND_ACTION to "WATCH",
-        AUTOPLAY_NEXT to true, INFO_ON_SWITCH to true, INFO_PROGRAM_TEXT to true, DEINTERLACE to "auto",
+        AUTOPLAY_NEXT to true, STREAM_HISTORY to true, INFO_ON_SWITCH to true, INFO_PROGRAM_TEXT to true, DEINTERLACE to "auto",
     )
 }
 
@@ -275,14 +277,18 @@ class OptionsRepository(context: Context, scope: CoroutineScope) {
         store.edit { p -> p.asMap().keys.filter { it.name.startsWith(prefix) }.forEach { p.remove(it) } }
     }
 
-    /** Every global (not per-playlist) value, for backups. */
-    fun exportGlobal(): Map<String, Any> = options.value.raw.filterKeys { k ->
-        !k.startsWith("playlist_") && !k.startsWith("groups_")
+    /** Removes everything set for playlist [id]: it was deleted, or its number is used by a new one. */
+    suspend fun clearPlaylist(id: Long) {
+        store.edit { p -> p.asMap().keys.filter { playlistOf(it.name) == id }.forEach { p.remove(it) } }
     }
+
+    /** Every global (not per-playlist) value, for backups. */
+    fun exportGlobal(): Map<String, Any> = options.value.raw.filterKeys { playlistOf(it) == null }
 
     suspend fun importGlobal(values: Map<String, Any>) {
         store.edit { p ->
-            values.forEach { (k, v) ->
+            // Backups of older versions have a few values of the playlists of that device.
+            values.filterKeys { playlistOf(it) == null }.forEach { (k, v) ->
                 when (v) {
                     is Boolean -> p[booleanPreferencesKey(k)] = v
                     is Int -> p[intPreferencesKey(k)] = v
@@ -290,6 +296,14 @@ class OptionsRepository(context: Context, scope: CoroutineScope) {
                 }
             }
         }
+    }
+
+    internal companion object {
+        /** Per-playlist keys: a name, the playlist's number, and maybe more ("groups_sort_5_LIVE"). */
+        private val PLAYLIST_KEY = Regex("(?:playlist|groups|stalker_portal_counts)_[a-z_]*?(\\d+)(?:_.*)?", RegexOption.DOT_MATCHES_ALL)
+
+        /** The playlist a key belongs to; null for a global one. */
+        fun playlistOf(key: String): Long? = PLAYLIST_KEY.matchEntire(key)?.groupValues?.get(1)?.toLongOrNull()
     }
 
     suspend fun setLastChannelOnStart(v: Boolean) = set(Opt.LAST_CHANNEL, v)

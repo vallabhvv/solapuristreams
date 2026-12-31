@@ -63,6 +63,9 @@
         <div>Loading…</div>
       </div>
     </div>
+    <!-- The first look at the saved settings waits for the disk: begin while the app itself is still being read,
+         right after the loading screen is drawn. -->
+    <script>requestAnimationFrame(function () { setTimeout(function () { try { localStorage.length; } catch (e) {} }); });</script>
     <!-- Browser-debug only: temporarily add <script src="/tauri-mock.js"></script> here
          to run the UI in a plain browser. NEVER ship it — it replaces
          window.__TAURI_INTERNALS__ and would break the real Tauri app. -->

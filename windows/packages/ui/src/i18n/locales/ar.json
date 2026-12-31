@@ -400,7 +400,12 @@
     "resultsCount_few": "{{count}} نتائج",
     "resultsCount_many": "{{count}} نتيجة",
     "resultsCount_zero": "{{count}} نتيجة",
-    "syncPerformanceNote": "أثناء المزامنة، قد يكون الأداء أبطأ."
+    "syncPerformanceNote": "أثناء المزامنة، قد يكون الأداء أبطأ.",
+    "oneStreamNotPlaylist": "هذا الرابط بث واحد وليس قائمة تشغيل. افتحه من صفحة بث واحد.",
+    "noChannelsInAnswer": "عادت قائمة التشغيل فارغة. تم الاحتفاظ بقنواتك.",
+    "downloadEmpty": "لم يرسل الخادم شيئًا لحفظه.",
+    "downloadIsPage": "أرسل الخادم صفحة ويب بدلًا من الفيديو.",
+    "downloadContinues": "انقطع الاتصال. سيُستأنف تلقائيًا…"
   },
   "nav": {
     "epgButtons": {
@@ -422,7 +427,8 @@
       "movies": "الأفلام",
       "series": "المسلسلات",
       "liveTv": "القنوات المباشرة",
-      "settings": "الإعدادات"
+      "settings": "الإعدادات",
+      "stream": "بث واحد"
     }
   },
   "settings": {
@@ -2616,7 +2622,8 @@
     "stalkerServerSearchTab": "Stalker البحث في الخادم",
     "stalkerServerSearchLoadAllResults": "تحميل كل النتائج",
     "stalkerServerSearchAllSources": "جميع مصادر Stalker",
-    "stalkerServerSearchProgressSources": "جارٍ البحث في الخوادم ({{current}}/{{total}})..."
+    "stalkerServerSearchProgressSources": "جارٍ البحث في الخوادم ({{current}}/{{total}})...",
+    "continueWatching": "متابعة المشاهدة"
   },
   "dvr": {
     "resetTitle": "إعادة تعيين",
@@ -3194,7 +3201,30 @@
       "fetching": "جاري جلب معلومات الخادم...",
       "dismissHintEsc": "يختفي تلقائياً خلال {{seconds}} ثوانٍ · اضغط Esc للإغلاق",
       "dismissHint": "يختفي تلقائياً خلال {{seconds}} ثوانٍ · اضغط Esc أو {{key}} للإغلاق"
-    }
+    },
+    "protectedStream": "هذا البث محمي ولا يمكن تشغيله هنا.",
+    "smoothStream": "لا يمكن تشغيل هذا النوع من البث (SmoothStreaming) هنا.",
+    "noInternet": "لا يوجد اتصال بالإنترنت",
+    "noInternetAdvice": "يبدأ التشغيل من جديد تلقائيًا عند عودة الإنترنت.",
+    "serverBusy": "الخادم مشغول",
+    "serverBusyAdvice": "عدد كبير من المشاهدين أو عطل لدى المزوّد. حاول مجددًا بعد لحظات.",
+    "notPlayable": "لا يمكن تشغيل هذا البث",
+    "notPlayableAdvice": "ربما لا يبث الآن أو أن صيغته لا يستطيع التطبيق فتحها.",
+    "capSound": "الصوت",
+    "capSubtitles": "الترجمة",
+    "capFullScreen": "ملء الشاشة",
+    "capGuide": "الدليل",
+    "capInfo": "معلومات",
+    "capConnection": "الاتصال",
+    "capPicture": "الصورة",
+    "capSmallWindow": "نافذة صغيرة",
+    "capSpeed": "السرعة",
+    "chooseChannel": "اختر قناة",
+    "layout3x2": "6 نوافذ",
+    "layout3x2Desc": "3 عرضًا و2 طولًا",
+    "layout3x3": "9 نوافذ",
+    "layout3x3Desc": "3 عرضًا و3 طولًا",
+    "connectionLimit": "عدد الاتصالات المسموح بها لهذه القائمة: {{count}}. قد لا تُفتح نوافذ أخرى."
   },
   "cast": {
     "disabledTitle": "Google Cast (معطل)",
@@ -3915,5 +3945,36 @@
     "allPlaylists": "كل قوائم التشغيل",
     "pickChannel": "اختر قناة لعرض برامجها السابقة",
     "noChannels": "لا توفر أي من قوائم التشغيل لديك البث المتأخر"
+  },
+  "singleStream": {
+    "url": "عنوان البث",
+    "hint": "يشغّل روابط HLS وDASH وTS وMP4 وRTMP وRTSP. لا يُحفظ البث كقائمة تشغيل.",
+    "keys": "مفاتيح ClearKey (kid:key)",
+    "ownAgent": "User-Agent خاص بك",
+    "history": "السجل",
+    "saveHistory": "حفظ السجل",
+    "sortNewest": "الأحدث أولًا",
+    "sortOldest": "الأقدم أولًا",
+    "sortName": "حسب الاسم",
+    "deleteAll": "حذف الكل",
+    "deleteAllAsk": "هل تريد حذف السجل بالكامل؟",
+    "noHistory": "لم يُشغَّل شيء بعد.",
+    "errEmpty": "أدخل عنوانًا.",
+    "errAddress": "يجب أن يبدأ العنوان بـ http:// أو https:// أو rtmp:// أو rtsp://",
+    "errAgent": "أدخل User-Agent.",
+    "errKeys": "تكون المفاتيح بهذا الشكل: kid:key، كل منها 32 حرفًا."
+  },
+  "playlistCard": {
+    "validUntil": "صالحة حتى",
+    "never": "بلا تاريخ انتهاء",
+    "expired": "منتهية",
+    "daysLeft": "الأيام المتبقية: {{count}}",
+    "connections": "الاتصالات",
+    "activeOfMax": "{{active}} من {{max}} قيد الاستخدام",
+    "atMost": "حتى {{max}}",
+    "allInUse": "كلها قيد الاستخدام",
+    "channels": "القنوات",
+    "updated": "آخر تحديث",
+    "choose": "اختر قناة لبدء المشاهدة."
   }
 }

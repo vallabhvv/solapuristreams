@@ -1,10 +1,9 @@
 import { useRef, useState, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HlsMultiviewCell } from '../MultiviewCell/HlsMultiviewCell';
-import { CanvasMultiviewCell } from '../MultiviewCell/CanvasMultiviewCell';
 import { PlayIcon, PauseIcon, ReloadIcon, StopIcon, VolumeIcon, AspectRatioIcon } from '../MultiviewCell/MultiviewIcons';
 import { type AspectRatioMode, getAspectRatioLabel } from '../../services/tauri-bridge';
-import { ViewerSlot, type MultiviewEngineMode } from '../../hooks/useMultiview';
+import { gridOf, type LayoutMode, type SlotId, type ViewerSlot, type MultiviewEngineMode } from '../../hooks/useMultiview';
 import { useDraggable } from '../../hooks/useDraggable';
 import { useResizable } from '../../hooks/useResizable';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -12,7 +11,7 @@ import '../MultiviewCell/multiviewCellShared.css';
 import './MultiviewLayout.css';
 
 interface HlsAbsoluteWrapperProps {
-    slotId: 2 | 3 | 4;
+    slotId: SlotId;
     activeView: string;
     layout: string;
     hidden?: boolean;
@@ -128,7 +127,7 @@ function HlsAbsoluteWrapper({ slotId, activeView, layout, hidden, active, childr
 }
 
 interface MultiviewLayoutProps {
-    layout: 'main' | 'pip' | '2x2' | 'bigbottom' | 'sbs';
+    layout: LayoutMode;
     slots: ViewerSlot[];
     engineMode: MultiviewEngineMode;
     mainChannelName: string | null;
@@ -140,14 +139,16 @@ interface MultiviewLayoutProps {
     onMainTogglePlayPause: () => void;
     onMainToggleMute: () => void;
     onMainSetVolume: (vol: number) => void;
-    onSwapWithMain: (slotId: 2 | 3 | 4) => void;
+    onSwapWithMain: (slotId: SlotId) => void;
     onMainStop: () => void;
     onMainReload: () => void;
-    onStop: (slotId: 2 | 3 | 4) => void;
-    onReload: (slotId: 2 | 3 | 4) => void;
-    onSetProperty: (slotId: 2 | 3 | 4, property: string, value: any) => void;
+    onStop: (slotId: SlotId) => void;
+    onReload: (slotId: SlotId) => void;
+    /** An empty window was clicked. */
+    onChoose: (slotId: SlotId) => void;
+    onSetProperty: (slotId: SlotId, property: string, value: any) => void;
     onReposition?: () => void;
-    onSwitchLayout?: (layout: 'main' | 'pip' | '2x2' | 'bigbottom' | 'sbs') => void;
+    onSwitchLayout?: (layout: LayoutMode) => void;
     hidden?: boolean;
     activeView: string;
     syncMpvGeometry?: () => void;
@@ -171,6 +172,7 @@ export function MultiviewLayout({
     onMainReload,
     onStop,
     onReload,
+    onChoose,
     onSetProperty,
     onReposition,
     onSwitchLayout,
@@ -227,9 +229,6 @@ export function MultiviewLayout({
         };
     }, [layout, activeView, syncMpvGeometry]);
 
-    const isHls = engineMode === 'hls';
-    const isCanvas = engineMode === 'mpv_canvas';
-
     // Render slot placeholder inside the layouts for in-DOM positioning
     const cell = (slot: ViewerSlot) => (
         <div 
@@ -237,7 +236,14 @@ export function MultiviewLayout({
             id={`multiview-slot-container-${slot.id}`} 
             className="multiview-cell-container hls-cell-container"
             style={{ background: 'transparent' }}
-        />
+        >
+            {!slot.active && (
+                <button type="button" className="multiview-choose" onClick={() => onChoose(slot.id)}>
+                    <span className="multiview-choose-plus" aria-hidden="true">+</span>
+                    {t('chooseChannel')}
+                </button>
+            )}
+        </div>
     );
 
     if (layout === 'main') {
@@ -362,22 +368,27 @@ export function MultiviewLayout({
             );
         }
 
-        if (layout === '2x2') {
+        const grid = gridOf(layout);
+        if (grid) {
             return (
-                <div className="layout-2x2-cells" data-engine={engineMode} style={{ display: hidden || activeView !== 'none' ? 'none' : undefined }}>
+                <div
+                    className="layout-2x2-cells"
+                    data-engine={engineMode}
+                    style={{
+                        display: hidden || activeView !== 'none' ? 'none' : undefined,
+                        gridTemplateColumns: `repeat(${grid.columns}, 1fr)`,
+                        gridTemplateRows: `repeat(${grid.rows}, 1fr)`,
+                    }}
+                >
                     {/* Top-left grid cell: occupied by primary MPV (renders behind this div).
-                        Must always be rendered so slots 2/3/4 land in the correct grid positions.
-                        CSS removes the box-shadow curtain in HLS mode. */}
+                        Must always be rendered so the other windows land in the correct grid positions. */}
                     <div className="layout-mpv-placeholder layout-2x2-mpv">
                         {mainControls}
                     </div>
-                    {cell(slot2)}
-                    {cell(slot3)}
-                    {cell(slot4)}
+                    {slots.slice(0, grid.columns * grid.rows - 1).map(cell)}
                 </div>
             );
         }
-
         if (layout === 'sbs') {
             return (
                 <div className="layout-sbs-cells" data-engine={engineMode} style={{ display: hidden || activeView !== 'none' ? 'none' : undefined }}>
@@ -424,49 +435,30 @@ export function MultiviewLayout({
 
     return (
         <>
-            {isHls && slots.map(slot => (
-                <HlsAbsoluteWrapper 
-                    key={slot.id} 
-                    slotId={slot.id as 2 | 3 | 4} 
-                    activeView={activeView}
-                    layout={layout}
-                    hidden={hidden}
-                    active={slot.active}
-                >
-                    <HlsMultiviewCell
-                        slotId={slot.id as 2 | 3 | 4}
-                        channelName={slot.channelName}
-                        channelUrl={slot.channelUrl}
-                        sourceName={slot.sourceName}
-                        active={slot.active}
-                        onSwapWithMain={() => onSwapWithMain(slot.id)}
-                        onStop={() => onStop(slot.id)}
-                        onReload={() => onReload(slot.id)}
-                    />
-                </HlsAbsoluteWrapper>
-            ))}
-            {isCanvas && slots.map(slot => (
-                <HlsAbsoluteWrapper 
-                    key={slot.id} 
-                    slotId={slot.id as 2 | 3 | 4} 
-                    activeView={activeView}
-                    layout={layout}
-                    hidden={hidden}
-                    active={slot.active}
-                >
-                    <CanvasMultiviewCell
-                        slotId={slot.id as 2 | 3 | 4}
-                        channelName={slot.channelName}
-                        channelUrl={slot.channelUrl}
-                        sourceName={slot.sourceName}
-                        active={slot.active}
-                        onSwapWithMain={() => onSwapWithMain(slot.id)}
-                        onStop={() => onStop(slot.id)}
-                        onReload={() => onReload(slot.id)}
+            {slots.map(slot => {
+                const shared = {
+                    slotId: slot.id,
+                    channelName: slot.channelName,
+                    channelUrl: slot.channelUrl,
+                    sourceName: slot.sourceName,
+                    active: slot.active,
+                    onSwapWithMain: () => onSwapWithMain(slot.id),
+                    onStop: () => onStop(slot.id),
+                    onReload: () => onReload(slot.id),
+                };
+                return (
+                    <HlsAbsoluteWrapper
+                        key={slot.id}
+                        slotId={slot.id}
+                        activeView={activeView}
+                        layout={layout}
                         hidden={hidden}
-                    />
-                </HlsAbsoluteWrapper>
-            ))}
+                        active={slot.active}
+                    >
+                        <HlsMultiviewCell {...shared} />
+                    </HlsAbsoluteWrapper>
+                );
+            })}
             {layoutContent}
         </>
     );

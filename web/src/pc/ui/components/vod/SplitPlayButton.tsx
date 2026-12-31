@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import './SplitPlayButton.css';
+import { useEscape } from '../../hooks/useEscape';
 
 export type VodPlayerMode = 'embedded' | 'popout' | 'external';
 
@@ -35,6 +36,7 @@ export function SplitPlayButton({
 }: SplitPlayButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  useEscape(isOpen, () => setIsOpen(false));
   const { t } = useTranslation('player');
 
   // Close dropdown on click outside
@@ -47,17 +49,9 @@ export function SplitPlayButton({
       }
     };
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsOpen(false);
-      }
-    };
-
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -304,6 +298,7 @@ export function TrailerSplitButton({
 }: TrailerSplitButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  useEscape(isOpen, () => setIsOpen(false));
   const { t } = useTranslation('player');
 
   useEffect(() => {
@@ -313,14 +308,9 @@ export function TrailerSplitButton({
         setIsOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
-    };
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -488,6 +478,7 @@ export function SetPlayerDropdown({
 }: SetPlayerDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  useEscape(isOpen, () => setIsOpen(false));
   const { t } = useTranslation('player');
 
   useEffect(() => {
@@ -499,17 +490,9 @@ export function SetPlayerDropdown({
       }
     };
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsOpen(false);
-      }
-    };
-
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 

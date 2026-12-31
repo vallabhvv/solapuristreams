@@ -2,27 +2,25 @@ package solapuri.streams.feature.catalog
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import solapuri.streams.core.data.AppGraph
 import solapuri.streams.core.data.media.MediaJob
 import solapuri.streams.core.data.media.MediaKind
 import solapuri.streams.core.data.userMessage
+import solapuri.streams.core.model.Channel
 import solapuri.streams.core.model.PlaybackRequest
+import solapuri.streams.core.model.Programme
 
-/** Downloads and recordings: the Downloads screen and the Download buttons (phone and TV). */
+/**
+ * Downloads and recordings: the Downloads screen and the Download buttons (phone and TV). Each action says in a short
+ * message that it started, or why it could not.
+ */
 class MediaViewModel(private val graph: AppGraph) : ViewModel() {
     private val media = graph.media
     val jobs: StateFlow<List<MediaJob>> = media.jobs
-
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
-    fun clearMessage() {
-        _message.value = null
-    }
 
     /** The newest job for an item (to show its download state next to it). */
     fun jobFor(list: List<MediaJob>, kind: MediaKind, itemId: String): MediaJob? =
@@ -49,6 +47,17 @@ class MediaViewModel(private val graph: AppGraph) : ViewModel() {
             media.record(playlistId, channelId, stopAtMs + pad, programme)
         }
 
+    /** Records [p], which has not started yet; scheduled already: cancels that. */
+    fun toggleSchedule(channel: Channel, p: Programme) {
+        val job = scheduled(jobs.value, channel, p)
+        launch(if (job != null) "Scheduled recording cancelled" else "Recording scheduled for ${Texts.time(p.startMs)}") {
+            if (job != null) media.remove(job.id, deleteFile = true)
+            else media.schedule(channel.playlistId, channel.id, p.title, p.startMs, p.stopMs, graph.options.options.value)
+        }
+    }
+
+    fun scheduled(list: List<MediaJob>, channel: Channel, p: Programme): MediaJob? = list.firstOrNull { it.isScheduledFor(channel.playlistId, channel.id, p.startMs) }
+
     fun stopRecording(id: Long) = media.stopRecording(id)
     fun cancel(id: Long) = media.cancel(id)
     fun retry(id: Long) = media.retry(id)
@@ -58,12 +67,15 @@ class MediaViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun launch(done: String, block: suspend () -> Unit) {
         viewModelScope.launch {
-            _message.value = try {
+            val text = try {
                 block()
                 done
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.userMessage()
             }
+            android.widget.Toast.makeText(graph.appContext, text, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }

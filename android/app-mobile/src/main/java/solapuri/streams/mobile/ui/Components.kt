@@ -2,7 +2,10 @@ package solapuri.streams.mobile.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,9 +32,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,27 +53,42 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlin.math.abs
 import solapuri.streams.core.designsystem.GrabHandle
+import solapuri.streams.core.designsystem.PosterHandoff
 import solapuri.streams.core.designsystem.ProgressLine
 import solapuri.streams.core.designsystem.RatingBadge
+import solapuri.streams.core.designsystem.SkeletonCover
 import solapuri.streams.core.designsystem.StreamsDimens
 import solapuri.streams.core.designsystem.StreamsLineIcons
+import solapuri.streams.core.designsystem.StreamsMotion
 import solapuri.streams.core.designsystem.StreamsThemeExtras
 import solapuri.streams.core.designsystem.controlTween
+import solapuri.streams.core.designsystem.pressScale
 import solapuri.streams.core.model.SyncState
 import solapuri.streams.feature.catalog.CategoryItem
 import solapuri.streams.feature.catalog.Texts
@@ -141,7 +162,8 @@ fun Artwork(
     val fallback = fallbackUrl?.takeIf { it.isNotBlank() && it != url && !failedFallback.value && (primaryUrl == null || !loadedPrimary.value) }
     Box(modifier.background(extras.surfaces.containerMid), contentAlignment = Alignment.Center) {
         if (primaryUrl == null && fallback == null) {
-            Text(initials(title), style = MaterialTheme.typography.titleMedium, color = extras.textMuted)
+            // Two wide letters in a small tile: the second one went to a line that is not seen.
+            Text(initials(title), style = MaterialTheme.typography.titleMedium, color = extras.textMuted, maxLines = 1, softWrap = false, modifier = Modifier.wrapContentWidth(unbounded = true))
         } else {
             if (fallback != null) {
                 AsyncImage(
@@ -162,6 +184,7 @@ fun Artwork(
                     onError = { failedPrimary.value = true },
                 )
             }
+            SkeletonCover(ready = primaryUrl == null || loadedPrimary.value || fallback != null)
         }
     }
 }
@@ -183,17 +206,18 @@ fun PosterCard(
 ) {
     val x = StreamsThemeExtras.current
     val shape = RoundedCornerShape(StreamsDimens.RadiusPoster)
+    val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Column(
         Modifier
             .clip(RoundedCornerShape(StreamsDimens.RadiusCard))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = { PosterHandoff.leave(place[0]?.takeIf { it.isAttached }?.boundsInWindow()); onClick() }, onLongClick = onLongClick),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(StreamsDimens.PosterAspect).clip(shape)) {
+        Box(Modifier.onPlaced { place[0] = it }.fillMaxWidth().aspectRatio(StreamsDimens.PosterAspect).clip(shape)) {
             Artwork(image, title, Modifier.fillMaxSize())
             rating?.let { RatingBadge(it, Modifier.align(Alignment.TopStart).padding(6.dp)) }
             if (favorite) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.78f)),
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(Color.Black.copy(alpha = 0.78f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { Text("♥", color = x.accentText, style = MaterialTheme.typography.labelSmall) }
             }
@@ -334,68 +358,93 @@ fun BarIconButton(icon: ImageVector, description: String, onClick: () -> Unit, e
 data class NavItem(val label: String, val icon: ImageVector)
 
 /**
- * Bottom navigation, 72 high, on surface with a 1 dp divider. Active tab: a 56 × 30 selected pill slides behind its
- * icon; icon and label in the text colour (others text3).
+ * Bottom navigation: a floating pill with the tabs inside. The highlight glides to the chosen tab: its front edge
+ * leaves first and the back edge follows, so it stretches on the way and settles with a soft spring.
  */
 @Composable
 fun StreamsNavigationBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
     val x = StreamsThemeExtras.current
-    Column(Modifier.fillMaxWidth().background(x.surfaces.container)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(x.divider))
-        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).height(StreamsDimens.BottomNavHeight)) {
-            val slot = maxWidth / items.size
-            // No pill when no tab is selected (the bar on Home).
-            val pillX by animateDpAsState(slot * selected.coerceAtLeast(0) + (slot - StreamsDimens.NavPillWidth) / 2, controlTween(), label = "pill")
-            Box(
+    // No highlight when no tab is selected (the bar on Home).
+    val target = selected.coerceAtLeast(0).toFloat()
+    val front = animateFloatAsState(target, spring(dampingRatio = 0.78f, stiffness = 520f), label = "tabFront")
+    val back = animateFloatAsState(target, spring(dampingRatio = 0.86f, stiffness = 210f), label = "tabBack")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = StreamsDimens.ScreenMargin, vertical = StreamsDimens.Space8)
+            .height(64.dp)
+            .clip(CircleShape)
+            .background(x.surfaces.containerMid)
+            .border(1.dp, x.divider, CircleShape)
+            .padding(5.dp)
+            .drawBehind {
+                if (selected !in items.indices) return@drawBehind
+                val slot = size.width / items.size
+                val from = minOf(front.value, back.value) * slot
+                val to = (maxOf(front.value, back.value) + 1f) * slot
+                drawRoundRect(x.selected, topLeft = Offset(from, 0f), size = Size(to - from, size.height), cornerRadius = CornerRadius(size.height / 2))
+            }
+            .selectableGroup(),
+    ) {
+        items.forEachIndexed { i, item ->
+            val active = i == selected
+            val tint by animateColorAsState(if (active) x.accentText else x.textSecondary, controlTween(), label = "navTint")
+            val lift by animateFloatAsState(if (active) 1.1f else 1f, StreamsMotion.bouncy(), label = "navLift")
+            val press = remember { MutableInteractionSource() }
+            Column(
                 Modifier
-                    .graphicsLayer { alpha = if (selected in items.indices) 1f else 0f }
-                    .offset(x = pillX, y = 12.dp)
-                    .size(StreamsDimens.NavPillWidth, StreamsDimens.NavPillHeight)
-                    .clip(CircleShape)
-                    .background(x.selected),
-            )
-            Row(Modifier.fillMaxSize()) {
-                items.forEachIndexed { i, item ->
-                    val active = i == selected
-                    val tint by animateColorAsState(if (active) x.text else x.textMuted, controlTween(), label = "navTint")
-                    val iconTint by animateColorAsState(if (active) x.accentText else x.textMuted, controlTween(), label = "navIcon")
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.padding(top = 12.dp).height(StreamsDimens.NavPillHeight), contentAlignment = Alignment.Center) {
-                            Icon(item.icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(StreamsDimens.IconBar))
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(item.label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                }
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pressScale(press, 0.9f)
+                    .selectable(active, interactionSource = press, indication = null, role = Role.Tab) { onSelect(i) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(StreamsDimens.IconBar).graphicsLayer { scaleX = lift; scaleY = lift })
+                Spacer(Modifier.height(3.dp))
+                Text(item.label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
         }
     }
 }
 
-/** Landscape / tablet rail: same items stacked, selected pill behind the icon, label under it. */
+/** Landscape / tablet rail: same items stacked, label under each; the highlight glides like in the bottom pill. */
 @Composable
 fun StreamsNavigationRail(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val x = StreamsThemeExtras.current
+    val target = selected.coerceAtLeast(0).toFloat()
+    val front = animateFloatAsState(target, spring(dampingRatio = 0.78f, stiffness = 520f), label = "railFront")
+    val back = animateFloatAsState(target, spring(dampingRatio = 0.86f, stiffness = 210f), label = "railBack")
+    // Where the first tab is and how far apart they are (all tabs have the same height).
+    val tops = remember { mutableStateListOf(0f, 0f) }
     Row(modifier.fillMaxHeight()) {
         Column(
-            Modifier.width(80.dp).fillMaxHeight().background(x.surfaces.container),
+            Modifier.width(80.dp).fillMaxHeight().background(x.surfaces.container).drawBehind {
+                val step = tops[1] - tops[0]
+                if (selected !in items.indices || step <= 0f) return@drawBehind
+                val pill = Size(StreamsDimens.NavPillWidth.toPx(), StreamsDimens.NavPillHeight.toPx())
+                val top = tops[0] + 6.dp.toPx() + minOf(front.value, back.value) * step
+                val stretch = abs(front.value - back.value) * step
+                drawRoundRect(x.selected, topLeft = Offset((size.width - pill.width) / 2, top), size = Size(pill.width, pill.height + stretch), cornerRadius = CornerRadius(pill.height / 2))
+            },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) {
             items.forEachIndexed { i, item ->
                 val active = i == selected
-                val pill by animateColorAsState(if (active) x.selected else Color.Transparent, controlTween(), label = "railPill")
                 val iconTint by animateColorAsState(if (active) x.accentText else x.textMuted, controlTween(), label = "railIcon")
                 val tint by animateColorAsState(if (active) x.text else x.textMuted, controlTween(), label = "railText")
                 Column(
-                    Modifier.clip(RoundedCornerShape(StreamsDimens.RadiusCard)).clickable { onSelect(i) }.padding(vertical = 6.dp, horizontal = 4.dp),
+                    Modifier
+                        .onPlaced { if (i < 2) it.positionInParent().y.let { y -> if (tops[i] != y) tops[i] = y } }
+                        .clip(RoundedCornerShape(StreamsDimens.RadiusCard))
+                        .selectable(active, role = Role.Tab) { onSelect(i) }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        Modifier.size(StreamsDimens.NavPillWidth, StreamsDimens.NavPillHeight).clip(CircleShape).background(pill),
+                        Modifier.size(StreamsDimens.NavPillWidth, StreamsDimens.NavPillHeight),
                         contentAlignment = Alignment.Center,
                     ) { Icon(item.icon, contentDescription = item.label, tint = iconTint, modifier = Modifier.size(StreamsDimens.IconBar)) }
                     Spacer(Modifier.height(4.dp))

@@ -17,6 +17,9 @@ export interface Playlist {
   updateOnStart?: boolean;
   disabled?: boolean;
   expiresAt?: string;
+  expiresMs?: number;
+  /** M3U: TV guide links from the first line(s) of the file. */
+  guideUrls?: string[];
   maxConnections?: string;
   activeConnections?: string;
   updatedAt: number;
@@ -54,6 +57,8 @@ export interface Channel {
   epgId?: string;
   /** Xtream: how many days back the channel's recordings go (catch-up); none when missing. */
   catchupDays?: number;
+  /** M3U: how the playlist says the archive is played (services/catchupAddress.ts). */
+  catchup?: { mode?: string; source?: string; correction?: number };
   /** Playlist playback properties (headers, DASH/HLS hint, DRM marker) — M3U only. */
   headers?: Record<string, string>;
   manifest?: 'mpd' | 'hls';
@@ -166,6 +171,8 @@ export interface VodPlaybackRequest {
   season?: number;
   number?: number;
   allEpisodes?: Episode[];
+  /** A stream opened by its address: it may be live, belongs to no playlist and leaves no position. */
+  single?: boolean;
   /** A past programme from the channel's archive. The seek bar covers the whole programme. */
   catchup?: {
     channel: Channel;
@@ -175,8 +182,8 @@ export interface VodPlaybackRequest {
     offsetMs: number;
     /** The archive starts at a whole minute: skip this much once it is loaded. */
     skipMs: number;
-    /** The same recording at the panel's other address. */
-    altUrl: string;
+    /** The same recording at the panel's other address (Xtream). */
+    altUrl?: string;
     /** Counts the seeks, so asking for the same minute again still reopens the stream. */
     seq: number;
   };
@@ -186,7 +193,7 @@ export interface VodPlaybackRequest {
   drm?: boolean;
 }
 
-export type ScreenTab = 'search' | 'live' | 'movies' | 'shows' | 'mylist' | 'settings';
+export type ScreenTab = 'search' | 'live' | 'movies' | 'shows' | 'mylist' | 'stream' | 'settings';
 
 export type DisplayMode =
   | 'normal'
@@ -272,4 +279,7 @@ export interface AppSettings {
   searchShowHistory: boolean;
   searchFavoritesFirst: boolean;
   searchStay: boolean;
+  streamHistory: boolean;
+  /** Which one-time changes of saved settings were made. */
+  rev: number;
 }

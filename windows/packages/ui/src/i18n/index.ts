@@ -137,6 +137,12 @@ export function translateNativeError(msg: string | null | undefined): string {
       return i18n.t('settings:proxy.notEnabled');
     case 'Download not found or already finished':
       return i18n.t('common:downloadNotFoundOrFinished');
+    case 'The server sent nothing to save':
+      return i18n.t('common:downloadEmpty');
+    case 'The server sent a web page instead of the video':
+      return i18n.t('common:downloadIsPage');
+    case 'Connection lost. Continuing by itself...':
+      return i18n.t('common:downloadContinues');
     case 'Recording not found':
       return i18n.t('common:recordingNotFound');
     case 'Interrupted by app restart':

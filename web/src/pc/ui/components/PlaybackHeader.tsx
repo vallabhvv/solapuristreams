@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { SourceView } from '../hooks/useNavigation';
 import './PlaybackHeader.css';
 
 export interface PlaybackHeaderProps {
   visible: boolean;
-  sourceView: 'movies' | 'series' | 'downloads' | 'catchup' | null;
+  sourceView: SourceView | null;
   title?: string | null;
   subtitle?: string | null;
   quality?: string | null;

@@ -55,7 +55,8 @@ export interface PlayerOptionsProps {
   speed?: number;
   sleepMinutes: number;
   paused: boolean;
-  favourite: boolean;
+  /** Null: nothing that can be a favourite (a single stream). */
+  favourite: boolean | null;
   menuHidden?: string[];
   activeChoice: PlayerChoiceSheet | null;
   onActiveChoiceChange: (next: PlayerChoiceSheet | null) => void;
@@ -174,6 +175,7 @@ export function buildPlayerChoiceConfig(params: {
             detail: `Use ${formatDisplayModeLabel(displayMode)} by default`,
             selected: false,
             dividerBefore: true,
+            closes: true,
             onPick: () => onApplyDisplayModeToAll(displayMode),
           },
         ],
@@ -208,6 +210,7 @@ export function buildPlayerChoiceConfig(params: {
           label: paused ? 'Resume playback' : 'Pause playback',
           detail: paused ? 'Stream is paused' : 'Pause the video picture',
           selected: false,
+          closes: true,
           onPick: onTogglePause,
         },
         {
@@ -215,6 +218,7 @@ export function buildPlayerChoiceConfig(params: {
           label: 'Reload stream',
           detail: 'Reconnect to the provider',
           selected: false,
+          closes: true,
           onPick: onReload,
         },
       ];
@@ -294,8 +298,7 @@ export function PlayerChoiceHost(props: {
 }
 
 /**
- * Exact Android TV OptionsBar + bottom-right ChoiceCard (PlayerUi.kt optionActions lines 1398-1441):
- * Round 42px icon buttons where ONLY the focused or active button widens to show its label.
+ * Android TV OptionsBar (PlayerUi.kt optionActions): round icon buttons with their names under them.
  * Order: Lock -> Video -> Audio -> Audio delay -> Subtitles -> Display mode -> (Speed) -> Sleep timer -> Favourite -> Channel/Stream options -> Settings.
  */
 export function PlayerOptionsRow({
@@ -417,13 +420,14 @@ export function PlayerOptionsRow({
     },
   ];
 
-  const items = allItems.filter((item) => item.id === 'settings' || !hidden.has(item.id));
+  const items = allItems.filter((item) => item.id === 'settings' || (!hidden.has(item.id) && (item.id !== 'favourite' || favourite !== null)));
 
   return (
     <>
       <div
         ref={rowRef}
         data-overlay-scope="options"
+        data-player-buttons
         onKeyDown={(e) => {
           onInteraction();
           if (activeChoice) return;
@@ -480,8 +484,10 @@ export function PlayerOptionsRow({
               }}
               className="tv-focusable tv-action-btn"
             >
-              <Icon size={19} style={{ flexShrink: 0 }} />
-              <span className="tv-action-label">{opt.label}</span>
+              <span className="tv-action-icon">
+                <Icon size={19} />
+              </span>
+              <span className="tv-action-label">{opt.id === 'options' ? 'Options' : opt.label}</span>
             </button>
           );
         })}

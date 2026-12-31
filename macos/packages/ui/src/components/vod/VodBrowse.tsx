@@ -72,7 +72,7 @@ function usePosterSizePreference(): [VodPosterSizeValue, (value: VodPosterSizeVa
   return [size, setSizeAndSave];
 }
 
-function useDebouncedValue<T>(value: T, delay: number): T {
+export function useDebouncedValue<T>(value: T, delay: number): T {
   const [debouncedValue, setDebouncedValue] = useState(value);
 
   useEffect(() => {
@@ -87,6 +87,7 @@ export interface VodBrowseProps {
   type: 'movies' | 'series';
   categoryId: string | null;
   categoryName: string;
+  /** Already debounced: every change runs a query. */
   search?: string;
   onItemClick: (item: StoredMovie | StoredSeries) => void;
 }
@@ -108,10 +109,11 @@ export function VodBrowse({
   // or starting playback, which unmounts the whole page — returns to the spot
   // the user left. The search text is part of the key: results are a different
   // list from the unfiltered one.
+  const [playlist, setPlaylist] = useState<string | null>(null);
   const listKey = useMemo(() => {
     const list = categoryId ? `cat:${categoryId}` : 'all';
-    return `vod:${type}:${list}:q:${search ?? ''}`;
-  }, [type, categoryId, search]);
+    return `vod:${type}:${list}:q:${search ?? ''}:p:${playlist ?? ''}`;
+  }, [type, categoryId, search, playlist]);
 
   const [posterSize, setPosterSize] = usePosterSizePreference();
 
@@ -170,16 +172,15 @@ export function VodBrowse({
   const vodShowSourceBadge = useSettingsStore((s) => s.vodShowSourceBadge);
   const sourceNameMap = useSourceNameMap();
 
-  const debouncedSearch = useDebouncedValue(search, 300);
-
   const { syncing: lazyLoading, progress, message, completed, hasCache } = useLazyStalkerLoader(
     type === 'movies' ? 'movies' : 'series',
     categoryId
   );
 
   const hookSort = sortBy === 'added' ? 'added' : 'name';
-  const moviesData = usePaginatedMovies(type === 'movies' ? categoryId : null, debouncedSearch, hookSort, completed);
-  const seriesData = usePaginatedSeries(type === 'series' ? categoryId : null, debouncedSearch, hookSort, completed);
+  // Only the list on screen: the other one is the whole library.
+  const moviesData = usePaginatedMovies(categoryId, search, hookSort, completed, type !== 'movies');
+  const seriesData = usePaginatedSeries(categoryId, search, hookSort, completed, type !== 'series');
 
   const { items, loading: dataLoading, hasMore, loadMore } = type === 'movies' ? moviesData : seriesData;
   const loading = dataLoading || lazyLoading;
@@ -197,9 +198,21 @@ export function VodBrowse({
 
   const lastWatchedMap = useVodLastWatchedMap(type === 'movies' ? 'movie' : 'series');
 
+  // Search results: how many titles each playlist has.
+  const playlistCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (search) for (const item of items) counts.set(item.source_id, (counts.get(item.source_id) ?? 0) + 1);
+    return counts;
+  }, [items, search]);
+  // A picked playlist without results for the new text falls back to all of them.
+  const activePlaylist = playlist && playlistCounts.has(playlist) ? playlist : null;
+
   const sortedItems = useMemo(
-    () => sortVodItems(items, type === 'movies' ? 'movie' : 'series', sortBy, sortDirection, { lastWatchedMap }),
-    [items, type, sortBy, sortDirection, lastWatchedMap]
+    () => sortVodItems(
+      activePlaylist ? items.filter((item) => item.source_id === activePlaylist) : items,
+      type === 'movies' ? 'movie' : 'series', sortBy, sortDirection, { lastWatchedMap }
+    ),
+    [items, activePlaylist, type, sortBy, sortDirection, lastWatchedMap]
   );
 
   const allFavorites = useVodFavoritesStore((s) => s.favorites);
@@ -284,7 +297,7 @@ export function VodBrowse({
         '--marquee-visible-width': `${cardDimensions.cardWidth}px`,
       } as React.CSSProperties;
 
-      const showBadge = vodShowSourceBadge || (includeSourceInVodSearch && search && search.trim());
+      const showBadge = vodShowSourceBadge || (search && (includeSourceInVodSearch || playlistCounts.size > 1));
       const sourceName = showBadge
         ? (item.source_id === 'local' ? 'Local' : sourceNameMap?.get(item.source_id))
         : undefined;
@@ -320,7 +333,7 @@ export function VodBrowse({
         />
       );
     },
-    [type, onItemClick, posterSize, cardDimensions, favoritedIds, addFavorite, removeFavorite, includeSourceInVodSearch, vodShowSourceBadge, search, sourceNameMap]
+    [type, onItemClick, posterSize, cardDimensions, favoritedIds, addFavorite, removeFavorite, includeSourceInVodSearch, vodShowSourceBadge, search, playlistCounts, sourceNameMap]
   );
 
   const gridStyle = useMemo(() => ({
@@ -423,6 +436,23 @@ export function VodBrowse({
           <PosterSizeSlider value={posterSize} presets={VOD_POSTER_SIZE_PRESETS} onChange={(v) => setPosterSize(v as VodPosterSizeValue)} />
         </div>
       </div>
+
+      {playlistCounts.size > 1 && (
+        <div className="vod-browse__playlists" role="group" aria-label={i18n.t('catchup:allPlaylists')}>
+          {[null, ...playlistCounts.keys()].map((id) => (
+            <button
+              key={id ?? 'all'}
+              type="button"
+              className={`vod-browse__playlist ${id === activePlaylist ? 'active' : ''}`}
+              aria-pressed={id === activePlaylist}
+              onClick={() => setPlaylist(id)}
+            >
+              <span>{id === null ? i18n.t('catchup:allPlaylists') : sourceNameMap?.get(id) ?? id}</span>
+              <span>{id === null ? items.length : playlistCounts.get(id)}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <div
         ref={scrollRef}

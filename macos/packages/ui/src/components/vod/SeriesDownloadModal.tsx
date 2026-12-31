@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import './SeriesDownloadModal.css';
+import { useEscape } from '../../hooks/useEscape';
 
 export interface SeriesDownloadModalProps {
   isOpen: boolean;
@@ -36,19 +37,7 @@ export function SeriesDownloadModal({
     }
   }, [isOpen]);
 
-  // Handle escape key
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onCancel();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCancel]);
+  useEscape(isOpen, onCancel);
 
   const handleConfirm = useCallback(() => {
     onConfirm(organizeByFolder);

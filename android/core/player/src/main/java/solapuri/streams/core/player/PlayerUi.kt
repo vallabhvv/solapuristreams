@@ -99,6 +99,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -148,6 +150,9 @@ internal class PlayerUiState {
     var touch by mutableIntStateOf(0)
 
     var isLive by mutableStateOf(false)
+    /** A single stream opened by its address (it may be live or a video). */
+    var single by mutableStateOf(false)
+    var canFavourite by mutableStateOf(true)
     var isTv = false
     var canPip = false
     var title by mutableStateOf("")
@@ -188,6 +193,8 @@ internal class PlayerUiState {
     var sleepLabel by mutableStateOf("Off")
     var speed by mutableFloatStateOf(1f)
     var audioDelayMs by mutableIntStateOf(0)
+    /** Goes up whenever the player's tracks change (an open Audio or Subtitles card shows them). */
+    var tracks by mutableIntStateOf(0)
 
     var message by mutableStateOf<PlayerMessage?>(null)
     var pill by mutableStateOf<String?>(null)
@@ -219,7 +226,9 @@ internal class PlayerUiState {
     var skipMs = 10_000L
     /** The title playing can be saved to the device (movie, episode, catch-up). */
     var downloadable by mutableStateOf(false)
-    /** Settings is open over the picture (TV); the stream keeps playing. */
+    /** A live channel that can be recorded (no button otherwise). */
+    var recordable by mutableStateOf(false)
+    /** Settings is open beside the picture; the stream keeps playing. */
     var settingsOpen by mutableStateOf(false)
     /** Live picture behind the live edge (rewindable streams), in ms; 0 = live. */
     var liveBehindMs by mutableLongStateOf(0L)
@@ -251,6 +260,8 @@ internal class PlayerUiState {
     var programText = true
     var programTextOnSwitchOnly = false
     var switchedAt = 0L
+    /** Where the button is that opened the choice card (null: opened with a key), so the card opens out of it. */
+    var anchor by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
     /** Which action button had the remote last (-1: the channel row), to return there when a choice card closes. */
     var railFocus = -1
 
@@ -327,7 +338,15 @@ private object Ui {
 }
 
 private val topScrim = Brush.verticalGradient(listOf(Color(0xD9000000), Color(0x8C000000), Color.Transparent))
-private val bottomScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000), Color(0xE6000000)))
+private val bottomScrim = Brush.verticalGradient(0f to Color.Transparent, 0.3f to Color(0xA6000000), 1f to Color(0xE6000000))
+
+/** Tells the overlay where the button is that was just pressed (see [PlayerUiState.anchor]). */
+private val LocalMenuAnchor = androidx.compose.runtime.compositionLocalOf<(androidx.compose.ui.geometry.Rect) -> Unit> { {} }
+
+/** 1 normally, 0 while a choice card is open: the texts over the picture fade so the stream can be watched. */
+@Composable
+private fun quietWhileCard(state: PlayerUiState): androidx.compose.runtime.State<Float> =
+    animateFloatAsState(if (state.sheet?.isCard == true) 0f else 1f, tween(200, easing = Ui.easing), label = "quiet")
 
 // ---------------------------------------------------------------------------------------------------------------
 // Root
@@ -342,6 +361,7 @@ internal fun PlayerOverlay(state: PlayerUiState, actions: PlayerActions, castBut
         if (state.sheet == null) state.overlay = Overlay.NONE
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalMenuAnchor provides { state.anchor = it }) {
     Box(Modifier.fillMaxSize()) {
         // While a new stream opens, the last picture stays (set-top-box style) until the new channel's first frame;
         // if that takes longer than 3 s, or the stream fails, it fades to dark so the previous channel's frame is never
@@ -458,6 +478,16 @@ internal fun PlayerOverlay(state: PlayerUiState, actions: PlayerActions, castBut
             CircularProgressIndicator(Modifier.size(34.dp), color = Ui.Text, strokeWidth = 2.dp, trackColor = Color(0x33FFFFFF))
         }
 
+        // A choice card is open: a tap beside it closes it. Under the buttons, so another button opens its card at once.
+        if (state.sheet?.isCard == true) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.sheet = null }
+                    .focusProperties { canFocus = false },
+            )
+        }
+
         // Info overlay: top bar + live card and channel strip, or VOD controls.
         AnimatedVisibility(
             // A choice card (Display mode, Audio…) opens over the info, like the design; the channel list hides it.
@@ -508,26 +538,15 @@ internal fun PlayerOverlay(state: PlayerUiState, actions: PlayerActions, castBut
                     .background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.92f), 0.45f to Color.Black.copy(alpha = 0.78f), 0.8f to Color.Black.copy(alpha = 0.35f), 1f to Color.Black.copy(alpha = 0.2f))),
             )
         }
-        if (sheet != null) {
+        if (sheet != null && !sheet.isCard) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.sheet = null },
             )
         }
-        AnimatedVisibility(
-            visible = sheet != null && sheet.isCard,
-            enter = fadeIn(tween(180)) + scaleIn(tween(260, easing = Ui.easing), initialScale = 0.9f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)),
-            exit = fadeOut(tween(160)) + scaleOut(tween(200, easing = Ui.easing), targetScale = 0.94f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(end = if (state.isTv) 48.dp else 28.dp, bottom = if (state.isTv) 100.dp else 84.dp),
-        ) {
-            val shown = remember { mutableStateOf(Sheet.VIDEO) }
-            if (sheet != null && sheet.isCard) shown.value = sheet
-            ChoiceCard(shown.value, state, actions)
-        }
+        AnchoredCard(state, actions)
+
         AnimatedVisibility(
             visible = sheet == Sheet.CHANNELS || sheet == Sheet.RECENT,
             enter = slideInHorizontally(tween(300, easing = Ui.easing)) { -it } + fadeIn(tween(200)),
@@ -544,11 +563,13 @@ internal fun PlayerOverlay(state: PlayerUiState, actions: PlayerActions, castBut
         LaunchedEffect(state.message) {
             if (state.message?.actions?.isNotEmpty() == true && state.sheet != null) state.sheet = null
         }
+        // Above the channel's name and programme while those are on screen, else in the middle.
+        val messageBias by animateFloatAsState(if (state.isLive && state.overlay == Overlay.INFO) -0.56f else 0f, tween(240, easing = Ui.easing), label = "messageBias")
         AnimatedVisibility(
             visible = state.message != null,
             enter = fadeIn(tween(220)) + scaleIn(tween(260, easing = Ui.easing), initialScale = 0.94f),
             exit = fadeOut(tween(180)) + scaleOut(tween(200), targetScale = 0.96f),
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.align(androidx.compose.ui.BiasAlignment(0f, messageBias)),
         ) {
             val last = remember { mutableStateOf<PlayerMessage?>(null) }
             state.message?.let { last.value = it }
@@ -561,15 +582,30 @@ internal fun PlayerOverlay(state: PlayerUiState, actions: PlayerActions, castBut
         // Programme reminders set in the guide (Watch switches to that channel here).
         if (!state.settingsOpen) ReminderPopupHost(onWatch = { actions.playRequest(it) })
 
-        // Settings over the playing stream (TV).
+        // Settings beside the playing stream.
         val panel = PlayerHooks.settingsPanel
         if (state.settingsOpen && panel != null) {
             panel({ state.settingsOpen = false }, { destination -> actions.openInApp(destination) })
         }
     }
+    }
 }
 
 private fun Modifier.animateEnter(): Modifier = this
+
+/**
+ * Leaves room of [height] and builds [content] some frames later: the parts of the controls come one after the other
+ * while they fade in, instead of holding up the picture for the time all of them take on a slow TV stick.
+ */
+@Composable
+private fun AfterFrames(frames: Int, height: Dp, content: @Composable () -> Unit) {
+    var due by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        repeat(frames) { androidx.compose.runtime.withFrameNanos { } }
+        due = true
+    }
+    if (due) content() else Spacer(Modifier.height(height))
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Top bar
@@ -629,20 +665,19 @@ private fun TopBar(state: PlayerUiState, actions: PlayerActions, castButton: Vie
         if (state.infoClock) Clock()
         if (!state.isTv) {
             Spacer(Modifier.width(6.dp))
-            if (!state.isLive) {
-                // Phone movies and episodes: the most used options as icons (the same as in the options row).
-                RoundIcon(PlayerIcons.Subtitles, "Subtitles", size = 44.dp) { state.sheet = Sheet.SUBTITLES }
-                RoundIcon(PlayerIcons.Audio, "Audio", size = 44.dp) { state.sheet = Sheet.AUDIO }
-                RoundIcon(PlayerIcons.Aspect, "Display mode", size = 44.dp) { state.sheet = Sheet.ASPECT }
-                RoundIcon(PlayerIcons.Lock, "Lock", size = 44.dp) {
-                    state.sheet = null
-                    state.overlay = Overlay.NONE
-                    state.locked = true
-                    state.lockHint++
+            if (state.isLive) {
+                if (state.canPip) RoundIcon(PlayerIcons.Pip, "Picture-in-picture", size = 44.dp) { actions.enterPip() }
+            } else {
+                // Phone movies and episodes: the most used options from the options row, with their names where they fit.
+                val all = optionActions(state, actions)
+                val named = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 640
+                val quick = listOf("Subtitles", "Audio", "Display mode", "Lock", "Picture-in-picture").mapNotNull { name -> all.find { it.label == name } } +
+                    ActionItem(PlayerIcons.More, "More") { state.show(Overlay.OPTIONS) }
+                quick.forEach { item ->
+                    val onClick = { pressOption(state, item) }
+                    if (named) CaptionedButton(item, Modifier, onClick) else RoundIcon(item.icon, item.label, size = 44.dp, onClick)
                 }
             }
-            if (state.canPip) RoundIcon(PlayerIcons.Pip, "Picture-in-picture", size = 44.dp) { actions.enterPip() }
-            if (!state.isLive) RoundIcon(PlayerIcons.More, "Player options", size = 44.dp) { state.show(Overlay.OPTIONS) }
         } else if (!state.isLive) {
             Spacer(Modifier.width(6.dp))
             RoundIcon(PlayerIcons.More, "Player options", size = 44.dp) { state.show(Overlay.OPTIONS) }
@@ -735,6 +770,7 @@ private fun LiveBottom(state: PlayerUiState, actions: PlayerActions, modifier: M
     val channel = state.channel
     val tv = state.isTv
     val side = if (tv) 40.dp else 22.dp
+    val quiet = quietWhileCard(state)
     Column(
         modifier
             .fillMaxWidth()
@@ -743,13 +779,13 @@ private fun LiveBottom(state: PlayerUiState, actions: PlayerActions, modifier: M
                     // Card style: a rounded panel with a margin, the picture visible around it.
                     Modifier.padding(horizontal = 28.dp, vertical = 18.dp).clip(RoundedCornerShape(16.dp)).background(Ui.GlassStrong).padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 14.dp)
                 } else {
-                    Modifier.background(bottomScrim)
+                    Modifier.drawBehind { drawRect(bottomScrim, alpha = 0.35f + 0.65f * quiet.value) }
                         .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(start = side, end = side, top = if (tv) 40.dp else 24.dp, bottom = if (tv) 18.dp else 8.dp)
+                        .padding(start = side, end = side, top = if (tv) 48.dp else 40.dp, bottom = if (tv) 18.dp else 8.dp)
                 },
             ),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.graphicsLayer { alpha = quiet.value }, verticalAlignment = Alignment.Bottom) {
             Logo(channel, if (tv) 48.dp else 38.dp, corner = if (tv) 10.dp else 8.dp)
             Spacer(Modifier.width(if (tv) 14.dp else 12.dp))
             Column(Modifier.weight(1f)) {
@@ -787,7 +823,7 @@ private fun LiveBottom(state: PlayerUiState, actions: PlayerActions, modifier: M
             }
         }
         val description = current?.description?.takeIf { it.isNotBlank() && state.programText && (!state.programTextOnSwitchOnly || now - state.switchedAt < 8_000) }
-        if (description != null) Text(description, style = Ui.style(if (tv) 13 else 12, color = Ui.TextDim), maxLines = if (tv) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (tv) 62.dp else 50.dp, top = if (tv) 6.dp else 3.dp))
+        if (description != null) Text(description, style = Ui.style(if (tv) 13 else 12, color = Ui.TextDim), maxLines = if (tv) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.graphicsLayer { alpha = quiet.value }.padding(start = if (tv) 62.dp else 50.dp, top = if (tv) 6.dp else 3.dp))
 
         // TV: programme progress with a LIVE button, hidden until Up is pressed on the channel row.
         var seekShown by remember { mutableStateOf(tv && state.liveBehindMs > 5_000) }
@@ -808,7 +844,7 @@ private fun LiveBottom(state: PlayerUiState, actions: PlayerActions, modifier: M
         }
         Spacer(Modifier.height(if (tv) 10.dp else 8.dp))
         Box(
-            Modifier.onPreviewKeyEvent { e ->
+            Modifier.graphicsLayer { alpha = quiet.value }.onPreviewKeyEvent { e ->
                 val k = e.nativeKeyEvent
                 if (tv && !seekShown && k.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP && k.action == android.view.KeyEvent.ACTION_DOWN) {
                     state.touch++
@@ -818,7 +854,7 @@ private fun LiveBottom(state: PlayerUiState, actions: PlayerActions, modifier: M
                     false
                 }
             },
-        ) { ChannelStrip(state, actions) }
+        ) { AfterFrames(1, 46.dp) { ChannelStrip(state, actions) } }
         Spacer(Modifier.height(if (tv) 10.dp else 6.dp))
         if (tv) {
             Box(
@@ -830,9 +866,9 @@ private fun LiveBottom(state: PlayerUiState, actions: PlayerActions, modifier: M
                         false
                     }
                 },
-            ) { TvPlayerActionRail(state, actions) }
+            ) { AfterFrames(3, 50.dp) { TvPlayerActionRail(state, actions) } }
         } else {
-            ActionRow(phoneLiveActions(state, actions), state, focusFirst = false)
+            AfterFrames(2, 68.dp) { ActionRow(phoneLiveActions(state, actions), state, focusFirst = false) }
         }
     }
 }
@@ -891,7 +927,7 @@ private fun TvPlayerActionRail(state: PlayerUiState, actions: PlayerActions) {
         add(ActionItem(PlayerIcons.Recent, "Recent", state.sheet == Sheet.RECENT) { state.sheet = Sheet.RECENT })
         add(ActionItem(PlayerIcons.Multiview, "Multiview") { actions.openMultiview() })
         if (state.catchupAvailable) add(ActionItem(PlayerIcons.History, "Catch-up", state.sheet == Sheet.CATCH_UP) { state.sheet = Sheet.CATCH_UP })
-        add(ActionItem(PlayerIcons.Record, if (state.recording) "Recording" else "Record", state.sheet == Sheet.RECORD) { state.sheet = Sheet.RECORD })
+        if (state.recordable) add(ActionItem(PlayerIcons.Record, if (state.recording) "Recording" else "Record", state.sheet == Sheet.RECORD) { state.sheet = Sheet.RECORD })
         add(ActionItem(PlayerIcons.Video, "Video", state.sheet == Sheet.VIDEO) { state.sheet = Sheet.VIDEO })
         add(ActionItem(PlayerIcons.Audio, "Audio", state.sheet == Sheet.AUDIO) { state.sheet = Sheet.AUDIO })
         add(ActionItem(PlayerIcons.Subtitles, "Subtitles", state.sheet == Sheet.SUBTITLES) { state.sheet = Sheet.SUBTITLES })
@@ -904,7 +940,16 @@ private fun TvPlayerActionRail(state: PlayerUiState, actions: PlayerActions) {
 }
 
 /** One round action button: icon, a label when it is focused (TV) or the active / first one (phone). */
-private data class ActionItem(val icon: ImageVector, val label: String, val active: Boolean = false, val onClick: () -> Unit)
+private data class ActionItem(val icon: ImageVector, val label: String, val active: Boolean = false, val onClick: () -> Unit) {
+    /** Under the phone's round button (one line). */
+    val caption: String get() = when (label) { "Picture-in-picture" -> "Mini player"; "Channel options", "Stream options" -> "Options"; "Display mode" -> "Display"; else -> label }
+}
+
+/** The button of the open card closes it again. */
+private fun pressOption(state: PlayerUiState, item: ActionItem) {
+    state.touch++
+    if (item.active && state.sheet?.isCard == true) state.sheet = null else item.onClick()
+}
 
 @Composable
 private fun ActionRow(items: List<ActionItem>, state: PlayerUiState, focusFirst: Boolean) {
@@ -923,41 +968,39 @@ private fun ActionRow(items: List<ActionItem>, state: PlayerUiState, focusFirst:
             runCatching { requesters[state.railFocus].requestFocus() }
         }
     }
-    val anyActive = items.any { it.active }
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (state.isTv) 8.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
-        modifier = Modifier.fillMaxWidth(),
+        // Down from the channels above goes to the first button, not to the one that happens to be below.
+        modifier = Modifier.fillMaxWidth()
+            .focusProperties { onEnter = { if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Down) runCatching { requesters.firstOrNull()?.requestFocus() } } }
+            .focusGroup(),
     ) {
         itemsIndexed(items, key = { _, it -> it.label }) { index, item ->
-            ActionButton(
-                item,
-                labelled = if (state.isTv) null else (item.active || (!anyActive && index == 0)),
-                size = if (state.isTv) 42.dp else 38.dp,
-                modifier = Modifier.focusRequester(requesters[index]),
-                onFocus = { if (it) state.railFocus = index },
-            ) {
-                state.touch++
-                item.onClick()
+            val onClick = { pressOption(state, item) }
+            if (state.isTv) {
+                ActionButton(item, size = 42.dp, modifier = Modifier.focusRequester(requesters[index]), onFocus = { if (it) state.railFocus = index }, onClick = onClick)
+            } else {
+                CaptionedButton(item, Modifier.focusRequester(requesters[index]), onClick)
             }
         }
     }
 }
 
 @Composable
-private fun ActionButton(item: ActionItem, labelled: Boolean?, size: Dp, modifier: Modifier, onFocus: (Boolean) -> Unit, onClick: () -> Unit) {
+private fun ActionButton(item: ActionItem, size: Dp, modifier: Modifier, onFocus: (Boolean) -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val expanded = labelled ?: (focused || item.active)
+    val expanded = focused || item.active
     Focusable(
         onClick,
         modifier.height(size),
         CircleShape,
-        background = if (labelled == true) Ui.Primary else Color.Black.copy(alpha = 0.5f),
+        background = Color.Black.copy(alpha = 0.5f),
         fill = true,
         onFocus = { focused = it; onFocus(it) },
     ) {
-        val tint = if (labelled == true) Ui.OnPrimary else fg(Ui.Text)
+        val tint = fg(Ui.Text)
         Row(
             Modifier
                 .fillMaxHeight()
@@ -971,6 +1014,20 @@ private fun ActionButton(item: ActionItem, labelled: Boolean?, size: Dp, modifie
                 Spacer(Modifier.width(8.dp))
                 Text(item.label, style = Ui.style(14, FontWeight.Medium, tint), maxLines = 1)
             }
+        }
+    }
+}
+
+/** Phone: round icon with its name under it (nothing moves when a card opens); the open card's button is filled. */
+@Composable
+private fun CaptionedButton(item: ActionItem, modifier: Modifier, onClick: () -> Unit) {
+    val fill by androidx.compose.animation.animateColorAsState(if (item.active) Ui.Primary else Color.Black.copy(alpha = 0.5f), tween(180), label = "captionFill")
+    Focusable(onClick, modifier.width(66.dp), RoundedCornerShape(12.dp), Color.Transparent) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(38.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(item.icon, item.label, tint = if (item.active) Ui.OnPrimary else Ui.Text, modifier = Modifier.size(19.dp))
+            }
+            Text(item.caption, style = Ui.style(10, color = if (item.active) Ui.Accent else Ui.Text).copy(lineHeight = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -1099,8 +1156,9 @@ private fun VodControls(state: PlayerUiState, actions: PlayerActions) {
         runCatching { focus.requestFocus() }
     }
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-            SkipButton(PlayerIcons.Rewind, "Back ${state.skipMs / 1000} seconds") { actions.seekBy(-state.skipMs); state.touch++ }
+        val quiet = quietWhileCard(state)
+        Row(Modifier.align(Alignment.Center).graphicsLayer { alpha = quiet.value }, verticalAlignment = Alignment.CenterVertically) {
+            SkipButton(PlayerIcons.Rewind, "Back", state.skipMs / 1000) { actions.seekBy(-state.skipMs); state.touch++ }
             Spacer(Modifier.width(44.dp))
             Focusable(
                 onClick = { actions.togglePlay(); state.touch++ },
@@ -1114,7 +1172,7 @@ private fun VodControls(state: PlayerUiState, actions: PlayerActions) {
                 }
             }
             Spacer(Modifier.width(44.dp))
-            SkipButton(PlayerIcons.Forward, "Forward ${state.skipMs / 1000} seconds") { actions.seekBy(state.skipMs); state.touch++ }
+            SkipButton(PlayerIcons.Forward, "Forward", state.skipMs / 1000) { actions.seekBy(state.skipMs); state.touch++ }
         }
         Column(
             Modifier
@@ -1140,7 +1198,8 @@ private fun VodControls(state: PlayerUiState, actions: PlayerActions) {
             val chips = buildList {
                 add(Triple(PlayerIcons.Speed, "Speed", if (state.speed == 1f) "Normal" else "${state.speed}×") to { state.sheet = Sheet.SPEED })
                 add(Triple(PlayerIcons.Sleep, "Sleep timer", state.sleepLabel) to { state.sheet = Sheet.SLEEP })
-                add(Triple(if (state.favourite) PlayerIcons.HeartFilled else PlayerIcons.Heart, "Favourite", null) to { actions.toggleFavourite() })
+                if (state.canFavourite) add(Triple(if (state.favourite) PlayerIcons.HeartFilled else PlayerIcons.Heart, "Favourite", null) to { actions.toggleFavourite() })
+                if (state.single) add(Triple(PlayerIcons.Multiview, "Multiview", null) to { actions.openMultiview() })
                 if (state.downloadable) add(Triple(PlayerIcons.Download, "Download", null) to { actions.download() })
             }.filterNot { menuIdOf(it.first.second) in state.menuHidden }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1296,11 +1355,11 @@ private fun NextEpisodeBubble(state: PlayerUiState, actions: PlayerActions, modi
 }
 
 @Composable
-private fun SkipButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.size(50.dp), shape = CircleShape, background = Color.Transparent, fill = true) {
+private fun SkipButton(icon: ImageVector, direction: String, seconds: Long, onClick: () -> Unit) {
+    Focusable(onClick, Modifier.size(52.dp), shape = CircleShape, background = Color.Black.copy(alpha = 0.45f), fill = true) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(icon, description, tint = fg(Ui.Text), modifier = Modifier.size(30.dp))
-            Text("10", style = Ui.style(8, FontWeight.SemiBold, fg(Ui.Text)), modifier = Modifier.padding(top = 3.dp))
+            Icon(icon, "$direction $seconds seconds", tint = fg(Ui.Text), modifier = Modifier.size(30.dp))
+            Text("$seconds", style = Ui.style(8, FontWeight.SemiBold, fg(Ui.Text)), modifier = Modifier.padding(top = 3.dp))
         }
     }
 }
@@ -1387,7 +1446,7 @@ internal fun menuIdOf(label: String): String = when (label) {
     "Audio" -> "audio"
     "Audio delay" -> "audiodelay"
     "Subtitles" -> "subtitles"
-    "Picture" -> "picture"
+    "Display mode" -> "picture"
     "Speed" -> "speed"
     "Sleep timer", "Sleep" -> "sleep"
     "Favourite" -> "favourite"
@@ -1399,9 +1458,9 @@ internal fun menuIdOf(label: String): String = when (label) {
 
 /** Every player option for the options row (long press / Menu key; the phone live row uses the same list). */
 private fun optionActions(state: PlayerUiState, actions: PlayerActions): List<ActionItem> = buildList {
-    if (state.isLive) add(ActionItem(PlayerIcons.Multiview, "Multiview") { actions.openMultiview() })
+    if (state.isLive || state.single) add(ActionItem(PlayerIcons.Multiview, "Multiview") { actions.openMultiview() })
     if (state.canPip) add(ActionItem(PlayerIcons.Pip, "Picture-in-picture") { actions.enterPip() })
-    if (state.isLive) add(ActionItem(PlayerIcons.Record, if (state.recording) "Recording" else "Record", state.sheet == Sheet.RECORD) { state.sheet = Sheet.RECORD })
+    if (state.recordable) add(ActionItem(PlayerIcons.Record, if (state.recording) "Recording" else "Record", state.sheet == Sheet.RECORD) { state.sheet = Sheet.RECORD })
     if (state.downloadable) add(ActionItem(PlayerIcons.Download, "Download") { actions.download() })
     if (state.catchupAvailable && (state.isLive || state.catchup)) add(ActionItem(PlayerIcons.History, "Catch-up", state.sheet == Sheet.CATCH_UP) { state.sheet = Sheet.CATCH_UP })
     add(ActionItem(PlayerIcons.Lock, "Lock") {
@@ -1417,7 +1476,7 @@ private fun optionActions(state: PlayerUiState, actions: PlayerActions): List<Ac
     add(ActionItem(PlayerIcons.Aspect, "Display mode", state.sheet == Sheet.ASPECT) { state.sheet = Sheet.ASPECT })
     if (!state.isLive) add(ActionItem(PlayerIcons.Speed, "Speed", state.sheet == Sheet.SPEED) { state.sheet = Sheet.SPEED })
     add(ActionItem(PlayerIcons.Sleep, "Sleep timer", state.sheet == Sheet.SLEEP) { state.sheet = Sheet.SLEEP })
-    add(ActionItem(if (state.favourite) PlayerIcons.HeartFilled else PlayerIcons.Heart, "Favourite") { actions.toggleFavourite() })
+    if (state.canFavourite) add(ActionItem(if (state.favourite) PlayerIcons.HeartFilled else PlayerIcons.Heart, "Favourite") { actions.toggleFavourite() })
     add(ActionItem(PlayerIcons.Tune, if (state.isLive) "Channel options" else "Stream options", state.sheet == Sheet.STREAM_OPTIONS) { state.sheet = Sheet.STREAM_OPTIONS })
     add(ActionItem(PlayerIcons.Settings, "Settings") { actions.openSettings() })
 }.filterNot { menuIdOf(it.label) in state.menuHidden }
@@ -1467,32 +1526,96 @@ private fun SheetFrame(title: String, modifier: Modifier, wide: Boolean = false,
 
 private val Sheet.isCard: Boolean get() = this != Sheet.CHANNELS && this != Sheet.RECENT
 
-/** A compact card in the bottom-right corner for one option (Display mode, Audio, Subtitles…), the video around it. */
+/**
+ * The open choice card (Display mode, Audio, Subtitles…). It grows out of the button that was pressed: above it, or
+ * below it for buttons at the top of the screen, and never covers the button. Opened with a remote key while no
+ * button is on screen: the bottom-right corner. At most 60 % of the height; long lists scroll inside.
+ */
+@Composable
+private fun AnchoredCard(state: PlayerUiState, actions: PlayerActions) {
+    val wanted = state.sheet?.takeIf { it.isCard }
+    var shown by remember { mutableStateOf(wanted) }
+    if (wanted != null && shown != wanted) shown = wanted
+    val open = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(wanted) {
+        if (wanted != null) {
+            open.snapTo(minOf(open.value, 0.35f))
+            open.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.76f, stiffness = 480f))
+        } else {
+            open.animateTo(0f, tween(140, easing = Ui.easing))
+            shown = null
+            state.anchor = null
+        }
+    }
+    val sheet = shown ?: return
+    val origin = remember { mutableStateOf(androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) }
+    val tv = state.isTv
+    androidx.compose.ui.layout.Layout(
+        content = {
+            Box(
+                Modifier.graphicsLayer {
+                    val p = open.value
+                    alpha = (p * 1.4f).coerceIn(0f, 1f)
+                    scaleX = 0.4f + 0.6f * p
+                    scaleY = 0.4f + 0.6f * p
+                    transformOrigin = origin.value
+                },
+            ) {
+                // Rows inside the card must not move it.
+                androidx.compose.runtime.CompositionLocalProvider(LocalMenuAnchor provides {}) { ChoiceCard(sheet, state, actions) }
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) { measurables, constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val gap = 8.dp.roundToPx()
+        val edge = (if (tv) 40.dp else 14.dp).roundToPx()
+        val button = state.anchor
+        val below = button != null && button.center.y < h / 2f
+        val room = when {
+            button == null -> h - 2 * edge
+            below -> h - button.bottom.toInt() - gap - edge
+            else -> button.top.toInt() - gap - edge
+        }
+        val card = measurables.first().measure(androidx.compose.ui.unit.Constraints(maxWidth = w - 2 * edge, maxHeight = minOf(room, h * 6 / 10).coerceAtLeast(0)))
+        val center = button?.center?.x ?: (w - edge - card.width / 2f)
+        val x = (center - card.width / 2f).toInt().coerceIn(edge, (w - edge - card.width).coerceAtLeast(edge))
+        val y = when {
+            button == null -> h - card.height - (if (tv) 100.dp else 84.dp).roundToPx()
+            below -> button.bottom.toInt() + gap
+            else -> button.top.toInt() - gap - card.height
+        }
+        origin.value = androidx.compose.ui.graphics.TransformOrigin(((center - x) / card.width.coerceAtLeast(1)).coerceIn(0f, 1f), if (below) 0f else 1f)
+        layout(w, h) { card.place(x, y) }
+    }
+}
+
+/** One option's rows in a compact card, the video around it (placed by [AnchoredCard]). */
 @Composable
 private fun ChoiceCard(sheet: Sheet, state: PlayerUiState, actions: PlayerActions) {
-    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
+    val wide = sheet == Sheet.AUDIO_DELAY || sheet == Sheet.CATCH_UP || sheet == Sheet.RECORD || sheet == Sheet.STREAM_OPTIONS
     Column(
         Modifier
-            .width(300.dp)
-            .heightIn(max = (screenH - if (state.isTv) 170 else 130).coerceAtLeast(200).dp)
+            .width(if (wide) 276.dp else 216.dp)
             .clip(shape)
-            .background(Ui.Solid)
+            .background(Ui.GlassStrong)
             .border(1.dp, Ui.Hairline, shape)
             // The remote stays in the card while it is open (Back closes it).
             .focusProperties { onExit = { cancelFocusChange() } }
             .focusGroup()
-            .padding(top = 16.dp, bottom = 10.dp),
+            .padding(top = 12.dp, bottom = 6.dp),
     ) {
-        Text(sheet.title, style = Ui.style(18, FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 20.dp))
-        Spacer(Modifier.height(8.dp))
+        Text(sheet.title, style = Ui.style(15, FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 18.dp))
+        Spacer(Modifier.height(4.dp))
         if (sheet == Sheet.AUDIO_DELAY) {
             AudioDelayContent(state, actions)
             Spacer(Modifier.height(8.dp))
             return@Column
         }
         // Rebuilt when the player state the rows depend on changes.
-        val choices = remember(sheet, state.videoLabel, state.audioLabel, state.subtitleLabel, state.aspectLabel, state.sleepLabel, state.speed, state.touch) { actions.choices(sheet) }
+        val choices = remember(sheet, state.videoLabel, state.audioLabel, state.subtitleLabel, state.aspectLabel, state.sleepLabel, state.speed, state.touch, state.tracks) { actions.choices(sheet) }
         val focus = remember { FocusRequester() }
         val first = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
         LaunchedEffect(sheet) {
@@ -1502,7 +1625,28 @@ private fun ChoiceCard(sheet: Sheet, state: PlayerUiState, actions: PlayerAction
         // After a set of radio rows, an action row ("Apply to all…") sits below a divider.
         val hasRadio = choices.any { it.radio }
         val dividerAt = if (hasRadio) choices.indexOfFirst { !it.radio } else -1
-        LazyColumn(contentPadding = PaddingValues(bottom = 4.dp)) {
+        // Opens on the choice in use; more rows below fade at the edge, so it is clear that the list goes on.
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = (first - 1).coerceAtLeast(0))
+        // The highlight glides to the row that is chosen and stretches on the way, like the one of the bottom bar.
+        val chosen = choices.indexOfFirst { it.selected }
+        val front = animateFloatAsState(chosen.coerceAtLeast(0).toFloat(), androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 520f), label = "choiceFront")
+        val back = animateFloatAsState(chosen.coerceAtLeast(0).toFloat(), androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 210f), label = "choiceBack")
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(bottom = 4.dp),
+            modifier = Modifier.drawBehind {
+                if (chosen < 0) return@drawBehind
+                val rows = list.layoutInfo.visibleItemsInfo
+                val a = rowSpan(rows, front.value) ?: return@drawBehind
+                val b = rowSpan(rows, back.value) ?: return@drawBehind
+                val top = minOf(a.first, b.first)
+                drawRoundRect(Ui.Selected, topLeft = Offset(6.dp.toPx(), top), size = Size(size.width - 12.dp.toPx(), maxOf(a.second, b.second) - top), cornerRadius = CornerRadius(10.dp.toPx()))
+            }.drawWithContent {
+                drawContent()
+                val fade = 26.dp.toPx()
+                if (list.canScrollForward) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Ui.Solid), startY = size.height - fade, endY = size.height), topLeft = Offset(0f, size.height - fade), size = Size(size.width, fade))
+            },
+        ) {
             itemsIndexed(choices) { index, c ->
                 if (index == dividerAt && index > 0) {
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(Ui.Hairline))
@@ -1516,6 +1660,16 @@ private fun ChoiceCard(sheet: Sheet, state: PlayerUiState, actions: PlayerAction
     }
 }
 
+/** Top and bottom of the row at [position] (between two rows while the highlight moves); null when it is scrolled away. */
+private fun rowSpan(rows: List<androidx.compose.foundation.lazy.LazyListItemInfo>, position: Float): Pair<Float, Float>? {
+    val at = position.toInt()
+    val here = rows.firstOrNull { it.index == at }
+    val next = rows.firstOrNull { it.index == at + 1 } ?: here ?: return null
+    val from = here ?: next
+    val part = position - at
+    return Pair(from.offset + (next.offset - from.offset) * part, from.offset + from.size + (next.offset + next.size - from.offset - from.size) * part)
+}
+
 @Composable
 private fun SideSheet(sheet: Sheet, state: PlayerUiState, actions: PlayerActions) = ChoiceCard(sheet, state, actions)
 
@@ -1524,29 +1678,32 @@ private fun ChoiceRow(choice: Choice, modifier: Modifier, onClick: () -> Unit) {
     val enabled = choice.onPick != null
     Focusable(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        shape = RoundedCornerShape(10.dp),
         background = Color.Transparent,
         enabled = enabled,
         fill = true,
         scaleOnFocus = 1.02f,
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (choice.radio) {
                 val ring = fg(if (choice.selected) Ui.Primary else Ui.TextDim)
                 Box(Modifier.size(20.dp).border(1.75.dp, ring, CircleShape), contentAlignment = Alignment.Center) {
                     if (choice.selected) Box(Modifier.size(10.dp).background(ring, CircleShape))
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(
                     choice.label,
-                    style = Ui.style(16, if (choice.selected) FontWeight.SemiBold else FontWeight.Normal, fg(when { choice.selected -> Ui.Accent; enabled -> Ui.Text; else -> Ui.TextDim })),
+                    style = Ui.style(15, if (choice.selected) FontWeight.SemiBold else FontWeight.Normal, fg(when { choice.selected -> Ui.Accent; enabled -> Ui.Text; else -> Ui.TextDim })),
                 )
-                if (!choice.radio) choice.detail?.let { Text(it, style = Ui.style(12, color = fg(Ui.TextFaint, dim = true))) }
+                if (!choice.radio) choice.detail?.let { Text(it, style = Ui.style(12, color = fg(Ui.TextDim, dim = true))) }
             }
-            if (choice.selected) Icon(PlayerIcons.Check, "Selected", tint = fg(Ui.Accent), modifier = Modifier.size(18.dp))
+            if (!choice.radio) {
+                val tick by animateFloatAsState(if (choice.selected) 1f else 0f, StreamsMotion.bouncy(), label = "tick")
+                if (tick > 0.01f) Icon(PlayerIcons.Check, "Selected", tint = fg(Ui.Accent), modifier = Modifier.size(18.dp).graphicsLayer { alpha = tick.coerceIn(0f, 1f); scaleX = tick; scaleY = tick })
+            }
         }
     }
 }
@@ -1833,6 +1990,7 @@ private fun ListMenuPane(state: PlayerUiState, actions: PlayerActions, focus: Fo
         Triple(PlayerHooks.Destination.SHOWS, "Shows", solapuri.streams.core.designsystem.StreamsLineIcons.Library),
         Triple(PlayerHooks.Destination.DOWNLOADS, "Recordings", solapuri.streams.core.designsystem.StreamsLineIcons.Download),
         Triple(PlayerHooks.Destination.MYLIST, "My list", solapuri.streams.core.designsystem.StreamsLineIcons.Heart),
+        Triple(PlayerHooks.Destination.STREAM, "Single stream", solapuri.streams.core.designsystem.StreamsLineIcons.Link),
         Triple(PlayerHooks.Destination.SETTINGS, "Settings", solapuri.streams.core.designsystem.StreamsLineIcons.Settings),
     )
     Column(Modifier.fillMaxHeight().width(MENU_PANE_WIDTH).padding(top = 28.dp)) {
@@ -2222,6 +2380,8 @@ private fun Focusable(
 ) {
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
+    val anchor = LocalMenuAnchor.current
+    val place = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     // Read only while drawing (graphicsLayer / drawBehind): the highlight animates without rebuilding the row.
     val scale = animateFloatAsState(if (focused) scaleOnFocus else 1f, tween(160, easing = Ui.easing), label = "focusScale")
     val bg = androidx.compose.animation.animateColorAsState(
@@ -2240,6 +2400,7 @@ private fun Focusable(
     }
     Box(
         modifier
+            .onPlaced { place[0] = it }
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
@@ -2249,7 +2410,10 @@ private fun Focusable(
             .drawBehind { drawRect(bg.value) }
             .then(if (outline != null) Modifier.border(if (focused) 2.dp else 1.5.dp, outline, shape) else Modifier)
             .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
-            .clickable(enabled = enabled, interactionSource = interaction, indication = androidx.compose.material3.ripple(color = Color.White), onClick = onClick),
+            .clickable(enabled = enabled, interactionSource = interaction, indication = androidx.compose.material3.ripple(color = Color.White)) {
+                place[0]?.takeIf { it.isAttached }?.let { anchor(it.boundsInRoot()) }
+                onClick()
+            },
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalFocusFill provides (focused && fill)) { content() }
     }

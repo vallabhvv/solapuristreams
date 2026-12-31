@@ -152,6 +152,16 @@ fun heldStep(heldMs: Long, size: Int): Int = when {
 }.coerceAtMost(1 + size / 40)
 
 /**
+ * How far a list is scrolled so that a row from [top] to [bottom] is in view with [margin] beyond it: [from] when it
+ * already is. [height]: the part of the list on screen; [end]: where its last row ends.
+ */
+fun listScroll(top: Int, bottom: Int, from: Int, height: Int, margin: Int, end: Int): Int = when {
+    top - margin < from -> top - margin
+    bottom + margin > from + height -> bottom + margin - height
+    else -> from
+}.coerceIn(0, (end - height).coerceAtLeast(0))
+
+/**
  * Held OK (and the other [keys]) on remotes that send no repeats while a key is held: once the key has been down for the
  * long-press time without a repeat or a release, one repeat is sent through [dispatch] (the activity's own key handling),
  * so every screen sees a held key exactly as from other remotes. A real repeat or the release cancels it.

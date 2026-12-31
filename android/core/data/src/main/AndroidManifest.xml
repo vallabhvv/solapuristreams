@@ -24,6 +24,14 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+        <!-- After an update: compiles the new version ahead of its first start. -->
+        <receiver
+            android:name="solapuri.streams.core.data.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- In-app updates (direct builds): result of the PackageInstaller session. Not exported. -->
         <receiver
             android:name="solapuri.streams.core.data.update.InstallResultReceiver"

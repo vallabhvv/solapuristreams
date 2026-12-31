@@ -14,6 +14,7 @@ import { useRpdbSettings } from '../../hooks/useRpdbSettings';
 import { getRpdbPosterUrl } from '../../services/rpdb';
 import type { StoredMovie } from '../../db';
 import { resolvePlayUrl } from '../../services/stream-resolver';
+import { isSaveable } from '@solapuri/local-adapter';
 import { useDownloadStore } from '../../stores/downloadStore';
 import { useVodFavoritesStore } from '../../stores/vodFavoritesStore';
 import { useActiveTmdbToken } from '../../hooks/useTmdbLists';
@@ -32,6 +33,7 @@ import {
   applyVodMetadataOverride,
 } from '../../stores/vodMetadataOverridesStore';
 import './MovieDetail.css';
+import { useEscape } from '../../hooks/useEscape';
 
 export interface MovieDetailProps {
   movie: StoredMovie;
@@ -58,17 +60,7 @@ export function MovieDetail({ movie: movieProp, onClose, onPlay, apiKey, onCastC
   const metadataVersion = metadataOverride?.updated_at ?? 0;
   const overrideTmdbId = metadataOverride?.tmdb_id ?? undefined;
 
-  // Handle escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  useEscape(true, onClose);
 
   // Lazy-load backdrop, plot, genre from TMDB if available
   const tmdbBackdropUrl = useLazyBackdrop(movie, apiKey);
@@ -364,7 +356,7 @@ export function MovieDetail({ movie: movieProp, onClose, onPlay, apiKey, onCastC
                 {i18n.t('vod:addToPlaylist')}
               </button>
 
-              {movie.direct_url && (
+              {movie.direct_url && isSaveable(movie.direct_url) && (
                 <button
                   className="movie-detail__btn movie-detail__btn--secondary"
                   onClick={handleDownload}

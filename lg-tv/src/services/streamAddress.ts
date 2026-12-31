@@ -17,7 +17,8 @@ export type PropLine = ['vlc' | 'kodi' | 'http', string];
 const FORBIDDEN = new Set(['user-agent', 'referer', 'origin', 'cookie', 'host', 'connection', 'content-length']);
 
 function canonicalHeader(name: string): string {
-  return name
+  const known: Record<string, string> = { useragent: 'User-Agent', referrer: 'Referer' };
+  return known[name.trim().toLowerCase()] ?? name
     .trim()
     .split('-')
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : p))
@@ -54,11 +55,16 @@ export function parseStreamAddress(rawUrl: string, lines: PropLine[] = []): Stre
 
   // Kodi style headers after "|" in the address itself.
   const pipe = url.indexOf('|');
-  if (pipe > 0 && /^https?:/i.test(url)) {
+  if (pipe > 0 && url.slice(0, pipe).includes('://')) {
     const tail = url.slice(pipe + 1);
     if (tail === '' || tail.includes('=')) {
       url = url.slice(0, pipe);
-      Object.assign(headers, parseHeaderList(tail));
+      // Some playlists write licence details here too (drmScheme=…&drmLicense=…): those are not headers.
+      const parts = tail.split(/[&|]/);
+      if (parts.some((p) => /^(drm_?scheme|drm_?license(_uri)?|license_(type|key))=./i.test(p))) drm = true;
+      const type = parts.map((p) => /^manifest_type=(\w+)/i.exec(p)?.[1].toLowerCase()).find(Boolean);
+      if (type) manifest = type === 'mpd' || type === 'dash' ? 'mpd' : type === 'hls' ? 'hls' : manifest;
+      Object.assign(headers, parseHeaderList(parts.filter((p) => !/^(drm_?|license_|manifest_type)/i.test(p)).join('&')));
     }
   }
 
@@ -104,4 +110,57 @@ export function sendableHeaders(headers?: Record<string, string>): Record<string
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) if (!FORBIDDEN.has(k.toLowerCase())) out[k] = v;
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** How a stream is played: which built-in player opens it. */
+export type StreamKind = 'hls' | 'dash' | 'smooth' | 'ts' | 'file';
+
+const FILES = /\.(mp4|mkv|m4v|webm|flv|avi|mov|mp3|aac)$/;
+
+/** Protocols no TV web player opens. */
+export function isUnsupportedProtocol(url: string): boolean {
+  return /^(rtsps?|rtmps?|udp|rtp|mms):/i.test(url);
+}
+
+/** The kind of stream its address shows, or null: then the server's answer tells (kindOfAnswer). */
+export function kindOfAddress(url: string, manifest?: 'mpd' | 'hls'): StreamKind | null {
+  const lower = url.toLowerCase();
+  const path = lower.split(/[?#]/)[0];
+  if (manifest === 'mpd' || path.endsWith('.mpd') || lower.includes('format=mpd')) return 'dash';
+  if (manifest === 'hls' || lower.includes('.m3u8') || lower.includes('format=m3u8')) return 'hls';
+  if (/\.isml?(\/|$)/.test(path)) return 'smooth';
+  if (path.endsWith('.ts')) return 'ts';
+  return FILES.test(path) ? 'file' : null;
+}
+
+/** What the first bytes of a server's answer (and its content type) say the stream is. */
+export function kindOfAnswer(head: Uint8Array, contentType = ''): StreamKind | null {
+  const raw = Array.from(head.subarray(0, 2048), (b) => String.fromCharCode(b)).join('');
+  const text = raw.split('\u0000').join(''); // a manifest may be UTF-16
+  if (text.includes('<MPD')) return 'dash';
+  if (text.includes('#EXT-X-')) return 'hls';
+  if (text.includes('<SmoothStreamingMedia')) return 'smooth';
+  if (head[0] === 0x47 && (head.length <= 188 || head[188] === 0x47)) return 'ts';
+  if (raw.slice(4, 8) === 'ftyp' || (head[0] === 0x1a && head[1] === 0x45)) return 'file';
+  const type = contentType.toLowerCase();
+  if (type.includes('mpegurl')) return 'hls';
+  if (type.includes('dash+xml')) return 'dash';
+  if (type.includes('mp2t')) return 'ts';
+  return null;
+}
+
+/** True for a link that is one stream, not a playlist file. `.m3u8` can be either (looked at when it is opened). */
+export function isSingleStream(url: string): boolean {
+  if (isUnsupportedProtocol(url)) return true;
+  const kind = kindOfAddress(url);
+  return kind !== null && kind !== 'hls';
+}
+
+export const ONE_STREAM = 'This is a link to one stream, not a playlist. Open it with Single stream.';
+
+/** The file or stream name in an address, for the player's title and the history. */
+export function streamName(url: string): string {
+  const clean = url.trim().split(/[|?#]/)[0].replace(/^[^:]*:\/\//, '').replace(/\/+$/, '');
+  const at = clean.indexOf('/');
+  return at < 0 ? clean : `${clean.slice(clean.lastIndexOf('/') + 1)} · ${clean.slice(0, at)}`;
 }

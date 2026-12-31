@@ -75,7 +75,7 @@ export function BackgroundContextMenu({
       }
     }
     function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
     }
 
     document.addEventListener('mousedown', handleClickOutside);

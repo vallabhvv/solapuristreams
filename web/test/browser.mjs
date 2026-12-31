@@ -1,8 +1,9 @@
 // Drives a real (headless) Edge or Chrome for the layout tests, without any package.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PROGRAM = [
   process.env.BROWSER, 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -17,9 +18,13 @@ const KEYS = {
 
 export async function openBrowser({ width, height, ua, touch = false, scale = 1, shots, args = [] }) {
   const profile = mkdtempSync(path.join(process.env.TEMP || os.tmpdir(), 'solapuri-web-'));
+  // BROWSER=<electron.exe>: the engine of an old TV (Electron 4 is Chromium 69, 6 is 76, 10 is 85, 11 is 87).
+  const old = /electron(\.exe)?$/i.test(PROGRAM);
   const child = spawn(PROGRAM, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--autoplay-policy=no-user-gesture-required',
-    '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-features=msSmartScreenProtection', ...args, 'about:blank',
+    ...(old ? [fileURLToPath(new URL('./old-engine', import.meta.url))] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--autoplay-policy=no-user-gesture-required',
+    '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-features=msSmartScreenProtection,OptimizationHints,Translate',
+    // Nothing of its own on the disk: a busy hard disk makes the first start of a profile very slow.
+    '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions', '--disable-breakpad', '--no-pings', '--disk-cache-size=1', ...args, ...(old ? [] : ['about:blank']),
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((resolve, reject) => {
     let text = '';
@@ -30,7 +35,18 @@ export async function openBrowser({ width, height, ua, touch = false, scale = 1,
       if (m) (clearTimeout(timer), resolve(`http://127.0.0.1:${m[1]}`));
     });
   });
-  const page = (await (await fetch(`${address}/json/list`)).json()).find((t) => t.type === 'page');
+  // MEMORY=1: a private window. What the page saves stays in memory, so a busy disk does not decide the test.
+  let context;
+  if (process.env.MEMORY && !old) {
+    const own = new WebSocket((await (await fetch(`${address}/json/version`)).json()).webSocketDebuggerUrl);
+    await new Promise((res, rej) => ((own.onopen = res), (own.onerror = rej)));
+    const ask = (id, method, params) => new Promise((res) => { own.addEventListener('message', ({ data }) => { const m = JSON.parse(data); if (m.id === id) res(m.result); }); own.send(JSON.stringify({ id, method, params })); });
+    const { browserContextId } = await ask(1, 'Target.createBrowserContext', {});
+    context = browserContextId;
+    await ask(2, 'Target.createTarget', { url: 'about:blank#memory', browserContextId, width, height });
+  }
+  const pages = (await (await fetch(`${address}/json/list`)).json()).filter((t) => t.type === 'page');
+  const page = pages.find((t) => t.url.endsWith('#memory')) ?? pages[0];
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = rej)));
 
@@ -50,7 +66,7 @@ export async function openBrowser({ width, height, ua, touch = false, scale = 1,
       // Now and then a browser without a window never answers, mostly for a picture.
       const late = setTimeout(() => rej(new Error(`: no answer`)), 60_000);
       waiting.set(id, (m) => (clearTimeout(late), waiting.delete(id), m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
-      ws.send(JSON.stringify({ id, method, params }));
+      ws.send(JSON.stringify({ id, method, params: context && method === 'Browser.setDownloadBehavior' ? { ...params, browserContextId: context } : params }));
     });
 
   await send('Page.enable');
@@ -118,9 +134,15 @@ export async function openBrowser({ width, height, ua, touch = false, scale = 1,
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await sleep(200);
     },
+    async type(text) {
+      // Chromium 69 has no insertText.
+      await send('Input.insertText', { text }).catch(async () => {
+        for (const c of text) await send('Input.dispatchKeyEvent', { type: 'char', text: c });
+      });
+    },
     async fill(target, text, inside) {
       await b.click(target, { inside });
-      await send('Input.insertText', { text });
+      await b.type(text);
       await sleep(80);
     },
     async key(name, { times = 1, hold = 40, gap = 160 } = {}) {
@@ -194,6 +216,14 @@ export async function openBrowser({ width, height, ua, touch = false, scale = 1,
           break;
         } catch {
           await sleep(200);
+        }
+      }
+      // Electron makes these empty folders for the user, whatever it is told. rmdir leaves a folder with anything in it.
+      for (const d of old ? ['Electron/Dictionaries', 'Electron/logs', 'Electron', 'old-engine/Dictionaries', 'old-engine'] : []) {
+        try {
+          rmdirSync(path.join(process.env.APPDATA ?? profile, d));
+        } catch {
+          // Not there, or in use.
         }
       }
     },

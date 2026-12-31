@@ -20,6 +20,8 @@ export interface Saved {
   /** A recording that starts later, and when a recording ends. */
   from?: number;
   until?: number;
+  /** From the playlist, what a browser may send. */
+  headers?: Record<string, string>;
   /** For the name of its file. */
   channel?: string;
   programme?: string;
@@ -99,7 +101,7 @@ async function runNext(): Promise<void> {
   const next = [...list].reverse().find((s) => s.state === 'waiting' && s.kind !== 'recording');
   if (busy || !next?.url) return;
   busy = true;
-  const { id, url, file } = next;
+  const { id, url, file, headers } = next;
   change(id, { state: 'saving' });
   try {
     const worker = await helper();
@@ -113,11 +115,11 @@ async function runNext(): Promise<void> {
       };
       const noAnswer = window.setTimeout(() => fail('The provider did not answer'), 30_000);
       stops.set(id, () => worker.postMessage({ type: 'stop', id }));
-      port1.onmessage = ({ data }: MessageEvent<{ status?: number; size?: number; done?: number; end?: 'saved' | 'stopped' | 'failed' }>) => {
+      port1.onmessage = ({ data }: MessageEvent<{ status?: number | 'page' | 'empty'; size?: number; done?: number; waiting?: boolean; end?: 'saved' | 'stopped' | 'failed' }>) => {
         if (data.status !== undefined) {
           window.clearTimeout(noAnswer);
           if (data.status !== 200) {
-            fail(data.status ? `The provider refused it (HTTP ${data.status}). Often the account is in use on another device.` : 'The provider does not allow websites to save its files');
+            fail(data.status === 'page' ? 'The provider sent a message instead of the file' : data.status === 'empty' ? 'The provider sent an empty file' : data.status ? `The provider refused it (HTTP ${data.status}). Often the account is in use on another device.` : 'The provider does not allow websites to save its files');
             return;
           }
           change(id, { size: data.size ?? 0 });
@@ -125,9 +127,9 @@ async function runNext(): Promise<void> {
         } else if (data.end) {
           change(id, { state: data.end, done: data.done ?? 0, note: data.end === 'failed' ? 'The connection was lost' : undefined });
           finished();
-        } else change(id, { done: data.done ?? 0 }, false);
+        } else change(id, { done: data.done ?? 0, note: data.waiting ? 'the connection broke, going on by itself…' : undefined }, false);
       };
-      worker.postMessage({ type: 'film', id, url, name: file }, [port2]);
+      worker.postMessage({ type: 'film', id, url, name: file, headers }, [port2]);
     });
   } catch (err) {
     change(id, { state: 'failed', note: err instanceof Error ? err.message : String(err) });
@@ -138,14 +140,14 @@ async function runNext(): Promise<void> {
 }
 
 /** Saves a film or episode on the viewer's device, straight from the provider. Gives what to tell the viewer. */
-export function download(url: string, title: string, kind: SavedKind = 'movie', poster?: string): string {
+export function download(url: string, title: string, kind: SavedKind = 'movie', poster?: string, headers?: Record<string, string>): string {
   if (!canSave()) {
     openFile(url);
     return 'Opened in a new tab. If it starts playing, choose Download in the menu of the video.';
   }
   if (list.some((s) => s.url === url && isRunning(s))) return 'Already downloading';
   const waits = list.some((s) => s.kind !== 'recording' && isRunning(s));
-  show([{ id: crypto.randomUUID(), kind, title, file: fileName(title, endingOf(url)), url, at: Date.now(), state: 'waiting', done: 0, size: 0, poster }, ...list]);
+  show([{ id: crypto.randomUUID(), kind, title, file: fileName(title, endingOf(url)), url, at: Date.now(), state: 'waiting', done: 0, size: 0, poster, headers }, ...list]);
   void runNext();
   return waits ? 'Added to Downloads: it starts after the one before it' : 'Downloading. Keep this page open until it is finished.';
 }
@@ -163,7 +165,7 @@ export function saveAgain(id: string): string | null {
   const s = list.find((x) => x.id === id);
   if (!s?.url) return null;
   show(list.filter((x) => x.id !== id));
-  return download(s.url, s.title, s.kind, s.poster);
+  return download(s.url, s.title, s.kind, s.poster, s.headers);
 }
 
 // ---- Recording ---------------------------------------------------------------------------------------------------------
@@ -190,7 +192,7 @@ export function schedule(url: string, channel: string, programme: string, from: 
   show([{ id: crypto.randomUUID(), kind: 'recording', title: [programme, channel].join(' \u00b7 '), file: '', url, at: from, state: 'waiting', done: 0, size: 0, from, until, channel, programme }, ...list]);
   return `Recording starts at ${new Date(from).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Keep this page open.`;
 }
-export const isScheduled = (all: Saved[], url: string, programme: string): boolean => all.some((s) => s.kind === 'recording' && s.state === 'waiting' && s.url === url && s.programme === programme);
+export const scheduledOf = (all: Saved[], url: string, programme: string): Saved | undefined => all.find((s) => s.kind === 'recording' && s.state === 'waiting' && s.url === url && s.programme === programme);
 window.setInterval(() => {
   const now = Date.now();
   for (const s of list) {
@@ -213,7 +215,7 @@ export async function record(url: string, channel: string, programme: string | u
   const stamp = `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())} ${two(day.getHours())}-${two(day.getMinutes())}`;
   const id = crypto.randomUUID();
   const file = fileName([channel, programme, stamp].filter(Boolean).join(' - '), 'ts');
-  show([{ id, kind: 'recording', title: [programme, channel].filter(Boolean).join(' \u00b7 '), file, url, at: Date.now(), state: 'saving', done: 0, size: 0 }, ...list]);
+  show([{ id, kind: 'recording', title: [programme, channel].filter(Boolean).join(' \u00b7 '), file, url, at: Date.now(), state: 'saving', done: 0, size: 0, note: 'waiting for the channel' }, ...list]);
 
   // Where it goes: straight to the disk where the browser can, otherwise it is saved at the end.
   const worker = await helper().catch(() => null);
@@ -236,8 +238,12 @@ export async function record(url: string, channel: string, programme: string | u
   let done = 0;
   let told = 0;
   let over = false;
+  /** Said to be recording only once something came. */
+  let tellStart: (text: string) => void = () => {};
+  const started = new Promise<string>((r) => (tellStart = r));
   const take: Taker = (part) => {
     if (over) return;
+    if (!done) tellStart('Recording. Keep this page open until it is finished.');
     done += part.length;
     if (port) {
       const copy = part.slice();
@@ -245,7 +251,7 @@ export async function record(url: string, channel: string, programme: string | u
     } else pieces.push(new Blob([part as BlobPart]));
     if (Date.now() - told > 1000) {
       told = Date.now();
-      change(id, { done }, false);
+      change(id, { done, note: undefined }, false);
     }
     if (Date.now() >= until) finish('saved');
   };
@@ -253,6 +259,7 @@ export async function record(url: string, channel: string, programme: string | u
   function finish(state: 'saved' | 'stopped' | 'failed', note?: string): void {
     if (over) return;
     over = true;
+    tellStart(done ? '' : `Not recorded: ${note ?? 'nothing was received'}`);
     window.clearTimeout(timer);
     stop.abort();
     playing.get(url)?.delete(take);
@@ -279,6 +286,7 @@ export async function record(url: string, channel: string, programme: string | u
     void (async () => {
       const res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal });
       if (!res.ok || !res.body) throw new Error(`The provider refused it (HTTP ${res.status})`);
+      if (/text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error('The provider sent a message instead of the channel (HTTP 200)');
       if (/mpegurl/i.test(res.headers.get('content-type') ?? '')) throw new Error('This channel comes in pieces (HLS) and cannot be recorded here');
       const reader = res.body.getReader();
       for (;;) {
@@ -292,5 +300,5 @@ export async function record(url: string, channel: string, programme: string | u
       finish('failed', err instanceof Error && /HTTP|HLS/.test(err.message) ? err.message : 'The connection was lost');
     });
   }
-  return 'Recording. Keep this page open until it is finished.';
+  return Promise.race([started, new Promise<string>((r) => window.setTimeout(() => r('Waiting for the channel. The Downloads list shows when it records.'), 15_000))]);
 }

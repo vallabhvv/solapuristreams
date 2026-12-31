@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { db, type StoredChannel, type StoredCategory } from '../db';
 import { buildSearchQueryClauses } from '../utils/searchNormalization';
 import { useSettingsStore, DEFAULT_MAX_SEARCH_RESULTS } from '../stores/settingsStore';
+import { useEscape } from '../hooks/useEscape';
+import i18n from '../i18n';
 import './CustomGroupManager.css'; // Reuse the same styles
 
 interface ChannelSelectorModalProps {
@@ -108,7 +110,7 @@ function SearchResults({ query, selectedChannelId, onSelect, enabledSourceIdsKey
   }, [query, enabledSourceIdsKey]);
 
   if (!results) return <div className="cgm-empty">{t('searching')}</div>;
-  if (results.length === 0) return <div className="cgm-empty">No results for "{query}"</div>;
+  if (results.length === 0) return <div className="cgm-empty">{i18n.t('common:noResultsFound')}</div>;
 
   // Group results by source
   const sourceNameMap = new Map(sources.map(s => [s.id, s.name]));
@@ -259,6 +261,7 @@ function TreeView({ sourcesAndCategories, searchQuery, expandedNodes, toggleNode
 // ── Main ChannelSelectorModal ───────────────────────────────────────────────────
 
 export function ChannelSelectorModal({ currentChannelName, networkName, onSelect, onClose }: ChannelSelectorModalProps) {
+  useEscape(true, onClose);
   const { t } = useTranslation('live');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});

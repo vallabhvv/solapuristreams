@@ -42,6 +42,7 @@ export interface WebApisAVPlay {
   setStreamingProperty: (type: string, param: string) => void;
   setListener: (listener: AVPlayListener) => void;
   setTimeoutForBuffering?: (seconds: number) => void;
+  setSilentSubtitle?: (silent: boolean) => void;
   setSelectTrack: (type: 'VIDEO' | 'AUDIO' | 'TEXT', index: number) => void;
   getTotalTrackInfo: () => AVPlayTrackInfo[];
   getCurrentStreamInfo: () => AVPlayTrackInfo[];

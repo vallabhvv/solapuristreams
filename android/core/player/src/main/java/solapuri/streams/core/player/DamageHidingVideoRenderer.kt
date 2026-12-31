@@ -1,11 +1,13 @@
 package solapuri.streams.core.player
 
 import android.content.Context
+import android.media.MediaFormat
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.ParsableNalUnitBitArray
 import androidx.media3.decoder.DecoderInputBuffer
@@ -29,8 +31,15 @@ internal class DamageHidingVideoRenderer(
     builder: MediaCodecVideoRenderer.Builder,
     private val scan: StreamScan,
     private val hide: Boolean,
+    /** The deinterlacing pipeline does not report the picture size (Media3 1.11): told here instead. */
+    private val onSize: ((VideoSize) -> Unit)? = null,
 ) : MediaCodecVideoRenderer(builder) {
     private val hider = DamageHider(scan.breaks)
+
+    override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+        super.onOutputFormatChanged(format, mediaFormat)
+        if (onSize != null && format.width > 0 && format.height > 0) onSize.invoke(squarePixels(format.width, format.height, format.pixelWidthHeightRatio))
+    }
 
     override fun canReuseCodec(codecInfo: MediaCodecInfo, oldFormat: Format, newFormat: Format, flag: Boolean): DecoderReuseEvaluation =
         if (needsNewDecoder(oldFormat, newFormat)) {
@@ -95,7 +104,12 @@ internal class DamageHidingVideoRenderer(
                 .setMaxDroppedFramesToNotify(50),
             scan,
             hide,
+            onSize = if (hide) null else { size -> eventHandler.post { eventListener.onVideoSizeChanged(size) } },
         )
+
+        /** The size the effects pipeline gives its pictures: pixels that are not square are widened (or heightened). */
+        internal fun squarePixels(width: Int, height: Int, ratio: Float): VideoSize =
+            if (ratio > 1f) VideoSize((width * ratio).toInt(), height) else if (ratio > 0f && ratio < 1f) VideoSize(width, (height / ratio).toInt()) else VideoSize(width, height)
 
         /**
          * Media3 keeps the running decoder when the stream switches quality. Some decoders then paint green / coloured

@@ -242,3 +242,31 @@
     pointer-events: all;
 }
 
+/* An empty window */
+.multiview-choose {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    border: 1px solid var(--divider, #2B2A31);
+    background: var(--bg-primary, #121115);
+    color: var(--text-secondary, #ABA7B4);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.multiview-choose:hover,
+.multiview-choose:focus-visible {
+    color: var(--text-primary, #F1EFF4);
+    border-color: var(--accent-primary, #A48FD8);
+}
+
+.multiview-choose-plus {
+    font-size: 1.8rem;
+    line-height: 1;
+}

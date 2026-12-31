@@ -88,7 +88,10 @@ internal class StreamsExtractorsFactory(private val scan: StreamScan) : Extracto
  * What the stream readers learned about the stream playing in one player (shown in Stream options; the automatic
  * deinterlacing follows [interlaced]). Written on the loading thread, read on the main thread.
  */
-class StreamScan {
+class StreamScan(joinFields: () -> Boolean = { true }) {
+    /** Whether this device's decoder wants both fields of an interlaced frame in one sample ([FieldJoining]). */
+    internal val joinFields: Boolean by lazy(joinFields)
+
     /** "Progressive", "Interlaced (fields)", "Interlaced (MBAFF)" or "Interlaced (MPEG-2)"; null until known. */
     @Volatile
     var scan: String? = null
@@ -174,10 +177,22 @@ private class BreakWatchingReader(private val reader: TsPayloadReader, private v
 }
 
 /**
+ * How a decoder wants the two field pictures of an interlaced H.264 frame. Android's own TS player sends each field as
+ * its own sample, so that is what decoders are made for. Qualcomm's (seen on a vivo I2126) mis-decode that and need
+ * both fields in one sample; MediaTek's (Fire TV) play joined samples well. Samsung's Exynos decodes only the first
+ * field of a joined sample: every second line stays empty, shown as green lines over the whole picture (measured on a
+ * Galaxy A30: rows of the second field all 0 when joined, identical to the software decoder when separate).
+ */
+internal object FieldJoining {
+    private val JOINED = listOf("qcom", "qti", "mtk", "mediatek")
+
+    fun wantedBy(decoderName: String): Boolean = JOINED.any { it in decoderName.lowercase() }
+}
+
+/**
  * Interlaced broadcast H.264 is often field-coded (PAFF): each frame is sent as two separate field pictures. The TS
- * reader outputs every field as its own sample, and hardware decoders such as Qualcomm's then mis-decode
- * (green/magenta blocks, halves of different pictures). This output joins the two fields of a frame into one sample
- * — how interlaced H.264 is stored in files and what decoders expect — and passes everything else through.
+ * reader outputs every field as its own sample. For decoders that need it ([FieldJoining]) this output joins the two
+ * fields of a frame into one sample, and passes everything else through.
  *
  * Fields are paired the way the H.264 standard (and FFmpeg) does: the second field of a frame has the opposite
  * parity, the same frame_num and the same reference status as the first, and is never an IDR picture. Pairing by
@@ -364,7 +379,7 @@ internal class FieldMergingTrackOutput(private val real: TrackOutput, private va
             if (samples % 500 == 0L) ScanLog.i("stats samples=$samples fieldSamples=$fieldSamples merged=${scan.mergedFields} idrFields=$idrFields scan=${scan.scan}")
         }
         when {
-            field == null -> {
+            field == null || !scan.joinFields -> {
                 flushHeld()
                 emit(sample, timeUs, flags)
             }

@@ -85,6 +85,7 @@
 }
 
 .track-modal-content {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   padding: 8px;
@@ -139,9 +140,37 @@
   background: rgba(255, 255, 255, 0.05);
 }
 
-.track-item.selected {
-  background: rgba(59, 130, 246, 0.2);
-  border-left: 3px solid #3b82f6;
+.track-item.selected .track-name {
+  color: var(--accent-text, #C3B4EA);
+}
+
+/* One mark for the whole list: it glides to the new choice. */
+.track-mark {
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  border-radius: 8px;
+  background: rgba(164, 143, 216, 0.14);
+  box-shadow: inset 3px 0 0 var(--accent-primary, #A48FD8);
+  pointer-events: none;
+  transition: transform 0.18s ease-out, height 0.18s ease-out;
+}
+
+/* Opened from a player button: it grows out of that button, and the video stays clear. */
+.track-modal-overlay.anchored {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.track-modal-overlay.anchored .track-modal {
+  width: 440px;
+  animation: npb-menu-grow 0.16s ease-out;
+}
+
+.track-modal-overlay.anchored .track-modal-content {
+  padding-bottom: 4px;
 }
 
 .track-name {
@@ -156,8 +185,8 @@
 .track-badge {
   font-size: 0.7rem;
   padding: 2px 6px;
-  background: rgba(59, 130, 246, 0.3);
-  color: #60a5fa;
+  background: rgba(164, 143, 216, 0.3);
+  color: var(--text-accent, #C3B4EA);
   border-radius: 4px;
   font-weight: 600;
   text-transform: uppercase;
@@ -284,9 +313,9 @@
 }
 
 .audio-sync-reset {
-  background: rgba(59, 130, 246, 0.15);
-  border: 1px solid rgba(59, 130, 246, 0.25);
-  color: #60a5fa;
+  background: rgba(164, 143, 216, 0.15);
+  border: 1px solid rgba(164, 143, 216, 0.25);
+  color: var(--text-accent, #C3B4EA);
   font-size: 0.85rem;
   font-weight: 600;
   padding: 8px 14px;
@@ -297,8 +326,8 @@
 }
 
 .audio-sync-reset:hover {
-  background: rgba(59, 130, 246, 0.25);
-  border-color: rgba(59, 130, 246, 0.4);
+  background: rgba(164, 143, 216, 0.25);
+  border-color: rgba(164, 143, 216, 0.4);
 }
 
 /* Audio Device / Track Selector Tabs */
@@ -329,8 +358,8 @@
 }
 
 .track-modal-tab.active {
-  color: #3b82f6;
-  border-bottom-color: #3b82f6;
+  color: var(--accent-primary, #A48FD8);
+  border-bottom-color: var(--accent-primary, #A48FD8);
   font-weight: 600;
 }
 
@@ -379,7 +408,7 @@
 
 .subtitle-setting-control input[type="range"] {
   width: 140px;
-  accent-color: #3b82f6;
+  accent-color: var(--accent-primary, #A48FD8);
   cursor: pointer;
 }
 
@@ -439,7 +468,7 @@
 }
 
 .subtitle-toggle input:checked + .subtitle-toggle-slider {
-  background: #3b82f6;
+  background: var(--accent-primary, #A48FD8);
 }
 
 .subtitle-toggle input:checked + .subtitle-toggle-slider:before {
@@ -452,8 +481,8 @@
 }
 
 .active-align {
-  background: rgba(59, 130, 246, 0.3) !important;
-  border-color: #3b82f6 !important;
-  color: #60a5fa !important;
+  background: rgba(164, 143, 216, 0.3) !important;
+  border-color: var(--accent-primary, #A48FD8) !important;
+  color: var(--text-accent, #C3B4EA) !important;
 }
 

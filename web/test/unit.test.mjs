@@ -87,7 +87,7 @@ test('players are tried in a useful order', () => {
   assert.equal(show('http://h/live/u/p/1.m3u8', blocked)[0], 'native live/u/p/1.m3u8');
   // Firefox does not play HLS itself.
   assert.equal(engines('http://h/live/u/p/1.ts', { ...all, nativeHls: false }), 'ts hls native');
-  assert.equal(engines('http://h/x', all, 'mpd'), 'native');
+  assert.equal(engines('http://h/x', all, 'mpd'), 'dash native');
   assert.equal(engines('http://h/live/u/p/1.m3u8?token=a.b'), 'hls ts native');
   assert.equal(engines('http://h/movie/u/p/1.mkv'), 'native');
   assert.equal(engines('http://h/u/p/123'), 'ts hls native native');

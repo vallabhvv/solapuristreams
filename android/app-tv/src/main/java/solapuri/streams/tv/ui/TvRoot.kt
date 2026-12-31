@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +69,12 @@ fun TvRoot() {
     Box(Modifier.fillMaxSize().background(StreamsThemeExtras.current.surfaces.background).padding(horizontal = TV_SAFE_INSET)) {
         when (val s = state) {
             RootState.Loading -> Text("Loading…", modifier = Modifier.align(Alignment.Center))
-            RootState.NoPlaylists -> TvOnboardingScreen(firstRun = true, onDone = {}, onCancel = null)
+            RootState.NoPlaylists -> {
+                // A single stream plays without any playlist.
+                var single by rememberSaveable { mutableStateOf(false) }
+                androidx.activity.compose.BackHandler(enabled = single) { single = false }
+                if (single) Box(Modifier.padding(20.dp)) { TvSingleStreamScreen() } else TvOnboardingScreen(firstRun = true, onDone = {}, onCancel = null, onSingleStream = { single = true })
+            }
             is RootState.Ready -> {
                 val nav = rememberNavController()
                 // A section asked for while the main screen is open (it keeps its own section state).
@@ -86,6 +92,7 @@ fun TvRoot() {
                             PlayerHooks.Destination.MOVIES -> TvSection.MOVIES
                             PlayerHooks.Destination.SHOWS -> TvSection.SERIES
                             PlayerHooks.Destination.MYLIST -> TvSection.MYLIST
+                            PlayerHooks.Destination.STREAM -> TvSection.STREAM
                         }
                         if (nav.currentDestination?.route != TvRoutes.HOME) nav.popBackStack(TvRoutes.HOME, inclusive = false)
                         if (section != null) sectionRequest = section
@@ -117,7 +124,16 @@ fun TvRoot() {
                     if (request.kind == solapuri.streams.core.model.ContentKind.SERIES) nav.navigate(TvRoutes.series(request.playlistId, request.itemId))
                     else Playback.start(context, request)
                 })
-                NavHost(
+                // Building the first screen takes a slow stick a moment: it waits for the logo and texts of the start
+                // animation to arrive (or for a key that ends it), instead of freezing them half-way.
+                var build by remember { mutableStateOf(!intro) }
+                LaunchedEffect(Unit) {
+                    val skips = solapuri.streams.feature.catalog.BrandIntro.skipRequests
+                    val before = skips.value
+                    if (!build) kotlinx.coroutines.withTimeoutOrNull(1_000) { skips.first { it != before } }
+                    build = true
+                }
+                if (build) NavHost(
                     navController = nav,
                     // TV opens straight on the guide.
                     startDestination = TvRoutes.HOME,
@@ -137,8 +153,8 @@ fun TvRoot() {
                             onSectionRequestHandled = { sectionRequest = null },
                             state = s,
                             onRefresh = root::refresh,
-                            onOpenMovie = { nav.navigate(TvRoutes.movie(it.playlistId, it.id)) },
-                            onOpenSeries = { nav.navigate(TvRoutes.series(it.playlistId, it.id)) },
+                            onOpenMovie = { solapuri.streams.feature.catalog.DetailsSeed.movie = it; nav.navigate(TvRoutes.movie(it.playlistId, it.id)) },
+                            onOpenSeries = { solapuri.streams.feature.catalog.DetailsSeed.series = it; nav.navigate(TvRoutes.series(it.playlistId, it.id)) },
                             onAddPlaylist = { nav.navigate(TvRoutes.ADD) },
                         )
                     }

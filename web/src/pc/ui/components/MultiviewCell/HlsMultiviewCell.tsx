@@ -12,20 +12,26 @@
  *  - Shows an error badge if hls.js cannot load the stream.
  *  - Exposes the same visual API as MultiviewCell (badge, controls bar, swap-on-click).
  */
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import type { SlotId } from '../../hooks/useMultiview';
+import { lazy, Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Hls from 'hls.js';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { PlayIcon, PauseIcon, ReloadIcon, StopIcon, VolumeIcon, AspectRatioIcon } from './MultiviewIcons';
 import { type AspectRatioMode, getAspectRatioLabel } from '../../services/tauri-bridge';
+import { needsMpv } from '@solapuri/local-adapter';
+import { takeSound, useOtherSound } from './multiviewSound';
 import './multiviewCellShared.css';
 import { hlsLoader } from '../../../../loaders';
 import { canReadStreams, noteStreams } from '../../../../net';
 import { hlsTwin } from '../../../../streams';
 import './HlsMultiviewCell.css';
 
+/** What hls.js cannot play (MPEG-TS without a list, DASH, addresses with headers), the player of the TV and phone layout plays. */
+const LiveVideoPlayer = lazy(() => import('../../../../tv/components/LiveVideoPlayer').then((m) => ({ default: m.LiveVideoPlayer })));
+
 interface HlsMultiviewCellProps {
-    slotId: 2 | 3 | 4;
+    slotId: SlotId;
     channelName: string | null;
     channelUrl: string | null;
     sourceName: string | null;
@@ -49,6 +55,11 @@ export function HlsMultiviewCell({
 }: HlsMultiviewCellProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const hlsRef = useRef<Hls | null>(null);
+    const otherRef = useRef<HTMLDivElement>(null);
+    const [refused, setRefused] = useState<string | null>(null);
+    const onUnplayable = () => setRefused(channelUrl);
+    const other = active && channelUrl !== null && (refused === channelUrl || needsMpv(channelUrl));
+    const shown = () => (other ? otherRef.current?.querySelector('video') : videoRef.current);
     const fatalRetryCountRef = useRef(0);
     const fatalRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // Timestamp of the last fatal error, so the retry budget counts *consecutive*
@@ -100,7 +111,7 @@ export function HlsMultiviewCell({
         lastFatalAtRef.current = 0;
         setHlsError(null);
 
-        if (!channelUrl || !active || hidden) {
+        if (!channelUrl || !active || hidden || other) {
             video.pause();
             video.src = '';
             try {
@@ -177,8 +188,8 @@ export function HlsMultiviewCell({
                             clearTimeout(fatalRetryTimerRef.current);
                             fatalRetryTimerRef.current = null;
                         }
-                        setHlsError(`Fatal stream error: ${data.details}`);
                         destroyHls();
+                        onUnplayable();
                         return;
                     }
                     console.warn(
@@ -197,8 +208,8 @@ export function HlsMultiviewCell({
                     }, 1000 * fatalRetryCountRef.current);
                 } else {
                     // Cannot recover (manifest/parser etc.)
-                    setHlsError(`Fatal stream error: ${data.details}`);
                     destroyHls();
+                    onUnplayable();
                 }
             });
 
@@ -212,14 +223,14 @@ export function HlsMultiviewCell({
         } else if (canPlayHls) {
             playNatively();
         } else {
-            setHlsError('HLS is not supported in this environment.');
+            onUnplayable();
         }
 
         return () => {
             destroyHls();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [channelUrl, active, hidden]);
+    }, [channelUrl, active, hidden, other]);
 
     // Reset volume & mute when new channel is loaded
     useEffect(() => {
@@ -246,11 +257,13 @@ export function HlsMultiviewCell({
         e.stopPropagation();
         const newMuted = !muted;
         setMuted(newMuted);
-        if (videoRef.current) {
-            videoRef.current.muted = newMuted;
+        if (!newMuted) takeSound(slotId);
+        const video = shown();
+        if (video) {
+            video.muted = newMuted;
             if (!newMuted && volume === 0) {
                 setVolume(100);
-                videoRef.current.volume = 1;
+                video.volume = 1;
             }
         }
     };
@@ -258,14 +271,23 @@ export function HlsMultiviewCell({
     const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const newVol = parseInt(e.target.value, 10);
         setVolume(newVol);
-        if (videoRef.current) {
-            videoRef.current.volume = newVol / 100;
+        const video = shown();
+        if (video) {
+            video.volume = newVol / 100;
         }
         if (newVol > 0 && muted) {
             setMuted(false);
-            if (videoRef.current) videoRef.current.muted = false;
+            takeSound(slotId);
+            if (video) video.muted = false;
         }
     };
+
+    // One window has the sound: it goes when another one takes it.
+    useOtherSound(slotId, () => {
+        setMuted(true);
+        const video = shown();
+        if (video) video.muted = true;
+    });
 
     const [playing, setPlaying] = useState(true);
     const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('fill');
@@ -273,12 +295,14 @@ export function HlsMultiviewCell({
 
     const handlePlay = (e?: React.MouseEvent) => {
         e?.stopPropagation();
-        videoRef.current?.play().catch(() => { });
+        setPlaying(true);
+        if (!other) videoRef.current?.play().catch(() => { });
     };
 
     const handlePause = (e?: React.MouseEvent) => {
         e?.stopPropagation();
-        videoRef.current?.pause();
+        setPlaying(false);
+        if (!other) videoRef.current?.pause();
     };
 
     const handleTogglePlayPause = (e: React.MouseEvent) => {
@@ -308,8 +332,15 @@ export function HlsMultiviewCell({
                 muted
                 playsInline
                 onPlay={() => setPlaying(true)}
-                onPause={() => setPlaying(false)}
+                onPause={() => other || setPlaying(false)}
             />
+            {other && !hidden && (
+                <div ref={otherRef} className="hls-cell-other" style={{ '--fit': aspectRatio === 'fill' ? 'cover' : aspectRatio === 'stretch' ? 'fill' : 'contain' } as React.CSSProperties}>
+                    <Suspense fallback={null}>
+                        <LiveVideoPlayer channel={{ id: channelUrl, playlistId: '', groupId: '', number: 0, name: channelName ?? '', streamUrl: channelUrl }} displayMode="normal" fullscreen={false} muted={muted} paused={!playing} reloadKey={0} />
+                    </Suspense>
+                </div>
+            )}
 
             {/* Transparent interaction overlay — same id used by geometry helpers */}
             <div
@@ -447,8 +478,8 @@ export function HlsMultiviewCell({
                 <HlsCellContextMenu
                     position={contextMenu}
                     channelName={channelName}
-                    onPlay={() => { videoRef.current?.play().catch(() => {}); setContextMenu(null); }}
-                    onPause={() => { videoRef.current?.pause(); setContextMenu(null); }}
+                    onPlay={() => { handlePlay(); setContextMenu(null); }}
+                    onPause={() => { handlePause(); setContextMenu(null); }}
                     onReload={() => { onReload(); setContextMenu(null); }}
                     onStop={() => { onStop(); setContextMenu(null); }}
                     onClose={() => setContextMenu(null)}

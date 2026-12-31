@@ -58,9 +58,6 @@ export const PosterTile = forwardRef<HTMLButtonElement, TileProps & { image?: st
         <div
           className="tv-poster-box"
           style={{
-            position: 'relative',
-            width: '100%',
-            aspectRatio: '2 / 3',
             borderRadius: 8,
             overflow: 'hidden',
             background: 'var(--raised)',

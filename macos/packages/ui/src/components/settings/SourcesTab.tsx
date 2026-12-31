@@ -25,7 +25,8 @@ import {
 import { useToastStore } from '../../stores/toastStore';
 import { releasePinsForFeed } from '../../services/epg-overrides';
 import { forgetDeletedSource } from '../../services/sourceRemoval';
-import { DEFAULT_USER_AGENT, parseM3U, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
+import { DEFAULT_USER_AGENT, isSingleStream, isStreamManifest, parseM3U, XtreamClient, StalkerClient } from '@solapuri/local-adapter';
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { CategoryManager } from './CategoryManager';
 import { DataRefreshTab } from './DataRefreshTab';
 import { StalkerPrefsTab } from './StalkerPrefsTab';
@@ -180,6 +181,19 @@ function isExpiryWarning(dateString?: string): boolean {
 }
 
 // Helper to detect LAN URLs (RFC 1918 private IPs, localhost, etc)
+/** Whether the link opens one stream. .m3u8 is used for both, so its first lines decide; no answer means 
+o. */
+async function isOneStream(url: string, userAgent: string): Promise<boolean> {
+  if (isSingleStream(url)) return true;
+  if (!/\.m3u8$/i.test(url.split(/[?#|]/)[0])) return false;
+  try {
+    const answer = await tauriFetch(url, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(10_000) });
+    return answer.ok && isStreamManifest(await answer.text());
+  } catch {
+    return false;
+  }
+}
+
 function isLanUrl(urlString: string): boolean {
   try {
     const url = new URL(urlString);
@@ -1056,6 +1070,10 @@ export function SourcesTab({
     }
     if (formData.type === 'stalker' && !formData.mac.trim()) {
       setError(i18n.t('settings:sources.errMacRequired'));
+      return;
+    }
+    if (formData.type === 'm3u' && !importedM3U && (await isOneStream(formData.url.trim(), formData.userAgent.trim() || DEFAULT_USER_AGENT))) {
+      setError(i18n.t('common:oneStreamNotPlaylist'));
       return;
     }
 

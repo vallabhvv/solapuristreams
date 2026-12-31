@@ -33,6 +33,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 html,
 body,
 #root {
@@ -58,6 +62,8 @@ input {
   cursor: pointer;
 }
 
+/* Cards that only hold the focus; TVs up to 2021 draw a frame around them. */
+[tabindex="-1"]:focus,
 .tv-focusable:focus,
 .tv-focusable.is-focused {
   outline: none;
@@ -111,10 +117,17 @@ input {
   color: var(--on-primary) !important;
 }
 
+.tv-pill-focus:focus .tv-row-dim,
 .tv-row-focus:focus .tv-row-dim,
 .tv-row-focus.is-focused .tv-row-dim {
   color: var(--on-primary) !important;
   opacity: 0.78;
+}
+
+/* Before Chrome 86 a button lets stacked content grow to the width of its text. */
+.tv-poster-focus,
+.tv-row-focus {
+  align-items: stretch;
 }
 
 .tv-poster-focus:focus,
@@ -124,8 +137,7 @@ input {
 
 .tv-poster-focus:focus .tv-poster-box,
 .tv-poster-focus.is-focused .tv-poster-box {
-  box-shadow: 0 0 0 2.5px var(--focus);
-  transform: scale(1.045);
+  box-shadow: 0 0 0 2px var(--primary);
 }
 
 .tv-pill-focus:focus,
@@ -147,7 +159,6 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
@@ -157,6 +168,7 @@ input {
 
 .tv-action-btn .tv-action-label {
   display: none;
+  margin-left: 8px;
 }
 
 .tv-action-btn[data-active="true"] {
@@ -164,7 +176,6 @@ input {
   color: var(--accent-text);
   box-shadow: 0 0 0 1.5px var(--focus);
   padding: 0 16px;
-  gap: 8px;
 }
 
 .tv-action-btn[data-active="true"] .tv-action-label {
@@ -178,7 +189,6 @@ input {
   box-shadow: 0 0 0 2px var(--focus) !important;
   transform: scale(1.04);
   padding: 0 16px;
-  gap: 8px;
 }
 
 .tv-action-btn:focus .tv-action-label,
@@ -188,6 +198,171 @@ input {
 
 .tv-focusable:hover:not(:focus):not(.is-focused) {
   background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Beside the menu: moves aside while the menu is open (Android: besideRail). With the pointer it stays: what one aims at must not move. */
+.tv-rail ~ * {
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html:not(.by-pointer) .tv-rail:focus-within ~ * {
+  transform: translateX(140px);
+}
+
+/* The guide draws its own highlight. */
+.tv-grid,
+.tv-grid:focus {
+  box-shadow: none !important;
+  background: transparent !important;
+  cursor: default;
+}
+
+@keyframes tv-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tv-group.is-marked {
+  background: var(--primary) !important;
+  color: var(--on-primary) !important;
+}
+
+.tv-group {
+  display: block;
+  line-height: 36px;
+  width: 100%;
+  height: 36px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 15px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-lines-2,
+.tv-lines-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.tv-lines-3 {
+  -webkit-line-clamp: 3;
+}
+
+/* 2:3 without aspect-ratio, which TVs up to 2022 do not know. */
+.tv-poster-box {
+  position: relative;
+  width: 100%;
+  height: 0;
+  padding-top: 150%;
+}
+
+.tv-poster-box > :first-child {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+}
+
+/* With the pointer the buttons keep their width (a wider one would push the next away from it): the name stands above. */
+.by-pointer .tv-action-btn,
+.by-pointer .tv-action-btn:focus,
+.by-pointer .tv-action-btn[data-active="true"] {
+  position: relative;
+  padding: 0 11px;
+  transform: none;
+}
+
+.by-pointer .tv-action-btn .tv-action-label {
+  display: none;
+}
+
+.by-pointer .tv-action-btn:focus .tv-action-label {
+  display: block;
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin: 0 0 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #fff;
+}
+
+.by-pointer .tv-action-rail {
+  padding-top: 36px !important;
+  margin-top: -28px;
+}
+
+/* Used with the pointer (services/pointer.ts): options of the highlighted row, and the arrows at the edges of lists. */
+.tv-dots {
+  width: 30px;
+  height: 24px;
+  margin-left: 6px;
+  border: none;
+  border-radius: 6px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 20px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tv-arrow {
+  position: fixed;
+  z-index: 85;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tv-arrow svg {
+  width: 26px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--raised2);
+  fill: none;
+  stroke: var(--accent-text);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+}
+
+.tv-arrow:hover svg {
+  background: var(--primary);
+  stroke: var(--on-primary);
+}
+
+.tv-arrow--up { background: linear-gradient(180deg, rgba(18, 17, 21, 0.92), rgba(18, 17, 21, 0)); }
+.tv-arrow--down { background: linear-gradient(0deg, rgba(18, 17, 21, 0.92), rgba(18, 17, 21, 0)); }
+.tv-arrow--left { background: linear-gradient(90deg, rgba(18, 17, 21, 0.92), rgba(18, 17, 21, 0)); }
+.tv-arrow--right { background: linear-gradient(270deg, rgba(18, 17, 21, 0.92), rgba(18, 17, 21, 0)); }
+.tv-arrow--up svg { transform: rotate(180deg); }
+.tv-arrow--left svg { transform: rotate(90deg); }
+.tv-arrow--right svg { transform: rotate(-90deg); }
+
+/* A text box is not highlighted by the pointer alone (it would open the TV's keyboard): it shows that it can be clicked. */
+.by-pointer input.tv-focusable:hover:not(:focus) {
+  box-shadow: 0 0 0 2px var(--focus);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -207,7 +382,7 @@ input {
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at 50% 44%, rgba(164, 143, 216, 0.22) 0%, rgba(164, 143, 216, 0) 62%), var(--bg);
-  transition: opacity 380ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 300ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .brand-intro--backdrop {
@@ -220,7 +395,7 @@ input {
   align-items: center;
   text-align: center;
   padding: 0 32px;
-  transition: opacity 700ms cubic-bezier(0.4, 0, 0.2, 1), transform 700ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 450ms cubic-bezier(0.4, 0, 0.2, 1), transform 450ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .brand-intro--exit .brand-intro__content,
@@ -233,7 +408,7 @@ input {
   width: 128px;
   height: 128px;
   border-radius: 50%;
-  animation: intro-logo 800ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: intro-logo 600ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .brand-intro__name {
@@ -241,14 +416,14 @@ input {
   font-size: 34px;
   font-weight: 700;
   color: var(--text);
-  animation: intro-rise 750ms cubic-bezier(0.4, 0, 0.2, 1) 350ms both;
+  animation: intro-rise 550ms cubic-bezier(0.4, 0, 0.2, 1) 200ms both;
 }
 
 .brand-intro__tagline {
   margin-top: 10px;
   font-size: 18px;
   color: var(--accent-text);
-  animation: intro-rise-small 750ms cubic-bezier(0.4, 0, 0.2, 1) 700ms both;
+  animation: intro-rise-small 550ms cubic-bezier(0.4, 0, 0.2, 1) 400ms both;
 }
 
 .brand-intro__track {
@@ -258,7 +433,7 @@ input {
   border-radius: 99px;
   overflow: hidden;
   background: rgba(241, 239, 244, 0.1);
-  animation: intro-fade 750ms cubic-bezier(0.4, 0, 0.2, 1) 700ms both;
+  animation: intro-fade 550ms cubic-bezier(0.4, 0, 0.2, 1) 400ms both;
 }
 
 .brand-intro__fill {
@@ -266,7 +441,7 @@ input {
   height: 100%;
   background: var(--primary);
   transform-origin: left center;
-  animation: intro-fill var(--intro-fill-ms, 3400ms) linear 900ms both;
+  animation: intro-fill var(--intro-fill-ms, 3400ms) linear 500ms both;
 }
 
 @keyframes intro-logo {

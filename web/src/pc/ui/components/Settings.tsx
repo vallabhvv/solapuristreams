@@ -35,6 +35,8 @@ interface SettingsProps {
   // ── i18n entry point ────────────────────────────────────────────────
   // `language` is the active BCP-47 code (src/i18n SUPPORTED_LOCALES);
   // `onLanguageChange` persists AND applies it live via i18next.changeLanguage().
+  /** A video fills the window: the settings stand beside it, and it goes on. */
+  besideVideo?: boolean;
   language: string;
   onLanguageChange: (lang: string) => void | Promise<void>;
   onClose: () => void;
@@ -129,6 +131,7 @@ interface SettingsProps {
 }
 
 export function Settings({
+  besideVideo = false,
   language,
   onLanguageChange,
   onClose,
@@ -2486,7 +2489,7 @@ export function Settings({
   }
 
   return (
-    <div className={`settings-overlay${isFullScreen ? ' settings-overlay--fullscreen' : ''}${activeTab === 'theme' ? ' settings-overlay--no-blur' : ''}`}>
+    <div className={`settings-overlay${isFullScreen ? ' settings-overlay--fullscreen' : besideVideo ? ' settings-overlay--beside' : ''}${activeTab === 'theme' ? ' settings-overlay--no-blur' : ''}`}>
       <div className={`settings-panel settings-panel--sidebar${isFullScreen ? ' settings-panel--fullscreen' : ''}`}>
         <div className="settings-header">
           <div className="settings-header-left">

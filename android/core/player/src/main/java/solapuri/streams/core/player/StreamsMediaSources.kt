@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import okhttp3.OkHttpClient
+import solapuri.streams.core.data.StreamCookies
 import solapuri.streams.core.model.StreamDrm
 
 /** Playlist details a media item carries to [StreamsMediaSourceFactory] (as its tag). */
@@ -34,9 +35,10 @@ internal data class StreamTag(val headers: Map<String, String>, val drm: StreamD
 @OptIn(UnstableApi::class)
 internal class StreamsMediaSourceFactory(
     private val context: Context,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val scan: StreamScan,
 ) : MediaSource.Factory {
+    private val client = StreamCookies.client(client)
     private val extractors = StreamsExtractorsFactory(scan)
     private var loadErrorPolicy: LoadErrorHandlingPolicy? = null
 

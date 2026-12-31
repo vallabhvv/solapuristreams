@@ -1194,6 +1194,7 @@ export function EpgEditorModal({
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        e.preventDefault();
         if (showResetConfirm) {
           setShowResetConfirm(false);
           return;

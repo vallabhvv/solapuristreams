@@ -1,3 +1,4 @@
+import { slotsOf, type SlotId, type LayoutMode } from '../hooks/useMultiview';
 import { useState, useEffect, useRef, useLayoutEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { db, updateChannelAlias } from '../db';
@@ -7,12 +8,14 @@ import { useModal } from './Modal';
 import { addChannelsToGroup } from '../services/custom-groups';
 import { addChannelToFailoverGroup, createFailoverGroup } from '../services/failover-groups';
 import { addToRecentChannels } from '../utils/recentChannels';
-import { EpgEditorModal } from './EpgEditorModal';
 import { useEpgClockFormat } from '../stores/uiStore';
 import { quickProbeChannel, formatProbeResultSummary, activeQuickProbes } from '../services/stream-probe';
 import { useToastStore } from '../stores/toastStore';
 import { useTranslation } from 'react-i18next';
 import i18n, { translateNativeError } from '../i18n';
+import { later } from './later';
+
+const EpgEditorModal = later(() => import('./EpgEditorModal').then((m) => m.EpgEditorModal));
 import './ProgramContextMenu.css'; // Reuse the same styles
 
 type MenuView = 'main' | 'group' | 'failover';
@@ -22,8 +25,8 @@ interface ChannelContextMenuProps {
     position: { x: number; y: number };
     onClose: () => void;
     // Multiview props
-    currentLayout?: string;
-    onSendToSlot?: (slotId: 2 | 3 | 4, channelName: string, channelUrl: string, sourceName?: string | null) => void;
+    currentLayout?: LayoutMode;
+    onSendToSlot?: (slotId: SlotId, channelName: string, channelUrl: string, sourceName?: string | null) => void;
     // Popout props
     onPlayInPopout?: (channel: StoredChannel) => void;
     // External player prop
@@ -202,7 +205,7 @@ export function ChannelContextMenu({
     // Close on escape
     useEffect(() => {
         function handleEscape(e: KeyboardEvent) {
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
         }
         document.addEventListener('keydown', handleEscape);
         return () => document.removeEventListener('keydown', handleEscape);
@@ -677,13 +680,9 @@ export function ChannelContextMenu({
 
     // ── MAIN MENU VIEW ──
     // Determine which secondary slots are available based on the current layout
-    const viewerSlots: Array<2 | 3 | 4> = (() => {
-        if (!onSendToSlot || !currentLayout || currentLayout === 'main') return [];
-        if (currentLayout === 'pip' || currentLayout === 'sbs') return [2];
-        return [2, 3, 4]; // 2x2 and bigbottom have 3 secondary slots
-    })();
+    const viewerSlots = onSendToSlot ? slotsOf(currentLayout) : [];
 
-    const handleSendToSlot = async (slotId: 2 | 3 | 4) => {
+    const handleSendToSlot = async (slotId: SlotId) => {
         if (!onSendToSlot) return;
         let url = channel.direct_url ?? '';
 

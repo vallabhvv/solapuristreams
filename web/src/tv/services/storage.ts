@@ -1,4 +1,6 @@
 import { loadingPart, loadingRows } from '../../loading';
+import { getParental, replaceLocked } from '../../parental';
+import { dropReminders } from '../../reminders';
 import type {
   AppSettings,
   Channel,
@@ -20,6 +22,7 @@ const FAVOURITES_KEY = 'solapuri.favourites.v1';
 const RECENT_KEY = 'solapuri.recent.v1';
 const GROUP_CUSTOM_PREFIX = 'solapuri.groupcustom.v1.';
 const CHANNEL_RENAMES_KEY = 'solapuri.renames.v1';
+const ORDER_PREFIX = 'solapuri.order.v1.';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   activePlaylistId: null,
@@ -84,7 +87,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   epgUpdateOnStart: true,
   searchShowHistory: true,
   searchFavoritesFirst: false,
-  searchStay: false,
+  searchStay: true,
+  streamHistory: true,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -186,6 +190,7 @@ export async function savePlaylistData(
   movies: Movie[] = [],
   series: Series[] = [],
 ): Promise<void> {
+  await followMoved(playlist, channels, movies).catch((err) => console.warn('[Playlist]', err));
   const db = await openDb();
   const tx = db.transaction(
     ['playlists', 'groups', 'channels', 'vodGroups', 'movies', 'series'],
@@ -217,6 +222,9 @@ export async function savePlaylistData(
   loadingPart('opening', { state: 'running' });
 }
 
+/** What the viewer set for a playlist, which its update must not lose. */
+export const ownSettings = ({ updateIntervalHours, updateOnStart, disabled, catchupDays, catchupOffsetSec }: Playlist): Partial<Playlist> => ({ updateIntervalHours, updateOnStart, disabled, catchupDays, catchupOffsetSec });
+
 export async function updatePlaylistRecord(playlist: Playlist): Promise<void> {
   const db = await openDb();
   const tx = db.transaction('playlists', 'readwrite');
@@ -224,6 +232,71 @@ export async function updatePlaylistRecord(playlist: Playlist): Promise<void> {
   await txDone(tx);
 }
 
+/** Everything the viewer set that names a channel, film or episode by its id. `to` gives the new id, or null to forget it. */
+async function renameIds(playlistId: string, to: (id: string) => string | null): Promise<void> {
+  const list = (ids: string[]) => ids.map(to).filter((id): id is string => id !== null);
+  const keys = <T>(o: Record<string, T>, id = (k: string) => k, back = (k: string, n: string) => (void k, n)): Record<string, T> =>
+    Object.fromEntries(Object.entries(o).flatMap(([k, v]) => {
+      const n = to(id(k));
+      return n === null ? [] : [[back(k, n), v]];
+    }));
+  saveFavourites(list(loadFavourites()));
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list(loadRecent())));
+  localStorage.setItem(CHANNEL_RENAMES_KEY, JSON.stringify(keys(loadChannelRenames())));
+  for (const key of Object.keys(localStorage)) if (key.startsWith(`${ORDER_PREFIX}${playlistId}/`)) localStorage.setItem(key, JSON.stringify(list(JSON.parse(localStorage.getItem(key)!) as string[])));
+  const settings = loadSettings();
+  saveSettings({
+    ...settings,
+    lastChannelId: settings.lastChannelId && to(settings.lastChannelId),
+    aspectItems: keys(settings.aspectItems, (k) => k.slice(k.indexOf('/') + 1), (k, n) => k.slice(0, k.indexOf('/') + 1) + n),
+  });
+}
+
+/**
+ * M3U channels and films are numbered in the order of the file. When the provider puts one in between, favourites, own names and
+ * watch positions would belong to the one before: they follow their stream, by its address or else its name.
+ */
+async function followMoved(playlist: Playlist, channels: Channel[], movies: Movie[]): Promise<void> {
+  if (playlist.kind !== 'm3u') return;
+  const own = `${playlist.id}:`;
+  const settings = loadSettings();
+  const progress = [...(await getWatchProgressMap(playlist.id)).values()];
+  const used = new Set([...loadFavourites(), ...loadRecent(), ...Object.keys(loadChannelRenames()), settings.lastChannelId ?? '', ...Object.keys(settings.aspectItems).map((k) => k.slice(k.indexOf('/') + 1)), ...progress.map((w) => w.id),
+    ...Object.keys(localStorage).filter((k) => k.startsWith(`${ORDER_PREFIX}${playlist.id}/`)).flatMap((k) => JSON.parse(localStorage.getItem(k)!) as string[])].filter((id) => id.startsWith(own)));
+  if (used.size === 0) return;
+  const db = await openDb();
+  const tx = db.transaction(['channels', 'movies'], 'readonly');
+  const moved = new Map<string, string>();
+  for (const [store, mark, rows] of [['channels', ':ch:', channels], ['movies', ':mv:', movies]] as const) {
+    const ids = [...used].filter((id) => id.includes(mark));
+    if (ids.length === 0) continue;
+    const before = await Promise.all(ids.map((id) => reqToPromise(tx.objectStore(store).get(id)) as Promise<Channel | Movie | undefined>));
+    const byUrl = new Map<string, string>();
+    const byName = new Map<string, string>();
+    for (const r of rows) {
+      if (!byUrl.has(r.streamUrl)) byUrl.set(r.streamUrl, r.id);
+      if (!byName.has(r.name)) byName.set(r.name, r.id);
+    }
+    before.forEach((old, i) => {
+      const now = old && (byUrl.get(old.streamUrl) ?? byName.get(old.name));
+      if (now && now !== ids[i]) moved.set(ids[i], now);
+    });
+  }
+  if (moved.size === 0) return;
+  await renameIds(playlist.id, (id) => moved.get(id) ?? id);
+  const changed = progress.filter((w) => moved.has(w.id));
+  await deleteWatchProgress(changed.map((w) => w.id));
+  for (const w of changed) await saveWatchProgress({ ...w, id: moved.get(w.id)! });
+}
+/** What was set for one playlist or its channels, films and groups goes with it. */
+async function forgetSettings(playlistId: string): Promise<void> {
+  await renameIds(playlistId, (id) => (id.startsWith(`${playlistId}:`) ? null : id));
+  for (const key of Object.keys(localStorage)) if (key === GROUP_CUSTOM_PREFIX + playlistId || key.startsWith(`${ORDER_PREFIX}${playlistId}/`)) localStorage.removeItem(key);
+  if (loadSettings().activePlaylistId === playlistId) saveSettings({ ...loadSettings(), activePlaylistId: null });
+  const { [playlistId]: _gone, ...locked } = getParental().locked;
+  replaceLocked(locked);
+  dropReminders((r) => r.playlistId === playlistId);
+}
 export async function deletePlaylist(playlistId: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(
@@ -241,45 +314,87 @@ export async function deletePlaylist(playlistId: string): Promise<void> {
     deleteByIndex(tx.objectStore('watchProgress').index('byPlaylist'), playlistId, tx.objectStore('watchProgress')),
   ]);
   await txDone(tx);
+  await forgetSettings(playlistId);
 }
 
-export async function getPlaylistContent(playlistId: string): Promise<{
-  groups: Group[];
-  channels: Channel[];
-  vodGroups: VodGroup[];
-  movies: Movie[];
-  series: Series[];
-}> {
-  const db = await openDb();
-  const tx = db.transaction(['groups', 'channels', 'vodGroups', 'movies', 'series'], 'readonly');
-  const [groups, channels, vodGroups, movies, series] = await Promise.all([
-    reqToPromise(tx.objectStore('groups').index('byPlaylist').getAll(playlistId)) as Promise<Group[]>,
-    reqToPromise(tx.objectStore('channels').index('byPlaylist').getAll(playlistId)) as Promise<Channel[]>,
-    reqToPromise(tx.objectStore('vodGroups').index('byPlaylist').getAll(playlistId)) as Promise<VodGroup[]>,
-    reqToPromise(tx.objectStore('movies').index('byPlaylist').getAll(playlistId)) as Promise<Movie[]>,
-    reqToPromise(tx.objectStore('series').index('byPlaylist').getAll(playlistId)) as Promise<Series[]>,
-  ]);
+/** Rows read before the page gets a moment to draw: 100,000 channels in one piece stop a TV for a second. */
+const READ_STEP = 3000;
+async function readRows<T extends { id: string }>(store: IDBObjectStore, playlistId: string): Promise<T[]> {
+  const out: T[] = [];
+  for (let range = playlistRows(playlistId); ; ) {
+    const part = (await reqToPromise(store.getAll(range, READ_STEP))) as T[];
+    for (const row of part) out.push(row);
+    if (part.length < READ_STEP) return out;
+    range = IDBKeyRange.bound(part[part.length - 1].id, `${playlistId};`, true, true);
+  }
+}
+
+export async function getPlaylistLive(playlistId: string): Promise<{ groups: Group[]; channels: Channel[] }> {
+  const tx = (await openDb()).transaction(['groups', 'channels'], 'readonly');
+  const [groups, channels] = await Promise.all([readRows<Group>(tx.objectStore('groups'), playlistId), readRows<Channel>(tx.objectStore('channels'), playlistId)]);
   groups.sort((a, b) => a.order - b.order);
   channels.sort((a, b) => a.number - b.number);
+  return { groups, channels };
+}
+export async function getPlaylistVod(playlistId: string): Promise<{ vodGroups: VodGroup[]; movies: Movie[]; series: Series[] }> {
+  const tx = (await openDb()).transaction(['vodGroups', 'movies', 'series'], 'readonly');
+  const [vodGroups, movies, series] = await Promise.all([
+    readRows<VodGroup>(tx.objectStore('vodGroups'), playlistId), readRows<Movie>(tx.objectStore('movies'), playlistId), readRows<Series>(tx.objectStore('series'), playlistId),
+  ]);
   vodGroups.sort((a, b) => a.order - b.order);
-  return { groups, channels, vodGroups, movies, series };
+  return { vodGroups, movies, series };
+}
+export async function getPlaylistContent(playlistId: string): Promise<{ groups: Group[]; channels: Channel[]; vodGroups: VodGroup[]; movies: Movie[]; series: Series[] }> {
+  return { ...(await getPlaylistLive(playlistId)), ...(await getPlaylistVod(playlistId)) };
+}
+
+/** One channel's programmes are one row: a guide of 25,000 programmes is read in a moment. Up to 1.0.1 each had a row. */
+interface GuideRow {
+  id: string;
+  playlistId: string;
+  list: Programme[];
+}
+
+export async function getPlaylistChannels(playlistId: string): Promise<Channel[]> {
+  const db = await openDb();
+  const list = await readRows<Channel>(db.transaction('channels', 'readonly').objectStore('channels'), playlistId);
+  return list.sort((a, b) => a.number - b.number);
+}
+
+/** Channels by their ids, of any playlist. */
+export async function getChannels(ids: string[]): Promise<Channel[]> {
+  const store = (await openDb()).transaction('channels', 'readonly').objectStore('channels');
+  const list = await Promise.all(ids.map((id) => reqToPromise(store.get(id)) as Promise<Channel | undefined>));
+  return list.filter((c): c is Channel => Boolean(c));
 }
 
 export async function saveProgrammes(playlistId: string, programmes: Programme[]): Promise<void> {
+  const rows = new Map<string, GuideRow>();
+  for (const p of programmes) {
+    const row = rows.get(p.channelEpgId);
+    if (row) row.list.push(p);
+    else rows.set(p.channelEpgId, { id: `${playlistId}:guide:${p.channelEpgId}`, playlistId, list: [p] });
+  }
   const db = await openDb();
   const tx = db.transaction('programmes', 'readwrite');
   const store = tx.objectStore('programmes');
   const done = txDone(tx);
   done.catch(() => {}); // a failed write is reported by the write itself
   store.delete(playlistRows(playlistId));
-  await putAll(store, programmes);
+  await putAll(store, [...rows.values()]);
   await done;
 }
 
 export async function getProgrammes(playlistId: string): Promise<Programme[]> {
   const db = await openDb();
   const tx = db.transaction('programmes', 'readonly');
-  return (await reqToPromise(tx.objectStore('programmes').index('byPlaylist').getAll(playlistId))) as Programme[];
+  const rows = (await reqToPromise(tx.objectStore('programmes').index('byPlaylist').getAll(playlistId))) as Array<GuideRow | Programme>;
+  const out: Programme[] = [];
+  for (const r of rows) {
+    if (!('list' in r)) out.push(r);
+    else for (const p of r.list) out.push(p);
+  }
+  return out;
 }
 
 export function buildNowNextMap(programmes: Programme[], nowMs = Date.now()): Map<string, NowNextEpg> {
@@ -379,6 +494,19 @@ export function loadFavourites(): string[] {
 
 export function saveFavourites(ids: string[]): void {
   localStorage.setItem(FAVOURITES_KEY, JSON.stringify(ids));
+}
+
+/** The viewer's own order of the channels in a group; channels that are not in it (new ones) follow. */
+export function loadChannelOrder(playlistId: string, groupId: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(`${ORDER_PREFIX}${playlistId}/${groupId}`) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+}
+
+export function saveChannelOrder(playlistId: string, groupId: string, ids: string[]): void {
+  localStorage.setItem(`${ORDER_PREFIX}${playlistId}/${groupId}`, JSON.stringify(ids));
 }
 
 export function loadRecent(): string[] {

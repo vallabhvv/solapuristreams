@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SettingsTabId } from '../components/settings/SettingsSidebar';
 import { Bridge } from '../services/tauri-bridge';
 
-export type View = 'none' | 'guide' | 'movies' | 'series' | 'downloads' | 'calendar' | 'settings';
+export type View = 'none' | 'guide' | 'movies' | 'series' | 'downloads' | 'catchup' | 'stream' | 'calendar' | 'settings';
+/** The pages a full-window player returns to. */
+export type SourceView = Extract<View, 'movies' | 'series' | 'downloads' | 'catchup' | 'stream'>;
 
 // Auto-hide controls after this many milliseconds of inactivity
 const CONTROLS_AUTO_HIDE_MS = 3000;
@@ -23,6 +25,8 @@ export interface NavigationState {
   searchQuery: string;
   debouncedSearchQuery: string;
   isSearchMode: boolean;
+  /** The top bar search drop-down is open: keep the bar on screen while typing. */
+  masterSearchOpen: boolean;
 
   // Watchlist mode
   isWatchlistMode: boolean;
@@ -44,6 +48,7 @@ export interface NavigationState {
   setShowSettingsPopup: (show: boolean | ((prev: boolean) => boolean)) => void;
   setCategoriesOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   setSearchQuery: (query: string | ((prev: string) => string)) => void;
+  setMasterSearchOpen: (open: boolean) => void;
   setIsWatchlistMode: (isWatchlist: boolean | ((prev: boolean) => boolean)) => void;
   setShowControls: (show: boolean | ((prev: boolean) => boolean)) => void;
   setCursorHidden: (hidden: boolean | ((prev: boolean) => boolean)) => void;
@@ -77,6 +82,7 @@ export function useNavigation(options: UseNavigationOptions): NavigationState {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [isSearchMode, setIsSearchMode] = useState(false);
+  const [masterSearchOpen, setMasterSearchOpen] = useState(false);
 
   // Watchlist mode
   const [isWatchlistMode, setIsWatchlistMode] = useState(categoryId === '__watchlist__');
@@ -157,7 +163,7 @@ export function useNavigation(options: UseNavigationOptions): NavigationState {
 
   // Auto-hide controls and cursor after inactivity during bare fullscreen playback
   useEffect(() => {
-    if (!playing || activeView !== 'none' || categoriesOpen) return;
+    if (!playing || activeView !== 'none' || categoriesOpen || masterSearchOpen) return;
 
     const timer = setTimeout(() => {
       if (!controlsHoveredRef.current) {
@@ -169,7 +175,7 @@ export function useNavigation(options: UseNavigationOptions): NavigationState {
     }, (overlayAutohideTimer ?? 3) * 1000);
 
     return () => clearTimeout(timer);
-  }, [lastActivity, playing, activeView, categoriesOpen, overlayAutohideTimer, overlayOnClickOnly]);
+  }, [lastActivity, playing, activeView, categoriesOpen, masterSearchOpen, overlayAutohideTimer, overlayOnClickOnly]);
 
   // Always restore cursor on mouse movement; reveal UI controls unless click-only mode is set
   // Throttled to avoid re-rendering the root App on every high-rate mousemove event.
@@ -220,6 +226,7 @@ export function useNavigation(options: UseNavigationOptions): NavigationState {
     searchQuery,
     debouncedSearchQuery,
     isSearchMode,
+    masterSearchOpen,
     isWatchlistMode,
     showControls,
     cursorHidden,
@@ -233,6 +240,7 @@ export function useNavigation(options: UseNavigationOptions): NavigationState {
     setShowSettingsPopup,
     setCategoriesOpen,
     setSearchQuery,
+    setMasterSearchOpen,
     setIsWatchlistMode,
     setShowControls,
     setCursorHidden,

@@ -222,10 +222,10 @@ export function ViewAllProgramsModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !menu) onClose();
+      if (e.key === 'Escape' && !menu) { e.preventDefault(); onClose(); }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [isOpen, onClose, menu]);
 
   // Group programs into ascending per-day buckets.
